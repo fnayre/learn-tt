@@ -1,0 +1,248 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 02-lambda
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+
+Chapter 1's language had built-in booleans and numbers, and no way to define anything. This chapter goes to the other extreme: no built-in data at all, only functions. In the 1930s, Alonzo Church designed the **λ-calculus** as a foundation for mathematics. That use failed, but what was left turned out to be a complete programming language, with three constructs, and the core of every functional language since. It is also the language that every type system of this course will put types on, so it's worth knowing well.
+
+## Three constructs
+
+A λ-term is one of:
+
+| Term | Name | In JavaScript |
+|------|------|---------------|
+| `x` | variable | `x` |
+| `λx. t` | abstraction (a function) | `x => t` |
+| `t u` | application (a call) | `t(u)` |
+
+That's all. Functions take exactly one argument, and a function of two arguments is a function that returns a function: `λx. λy. x` is `x => y => x`. This is **currying**, and the syntax makes it painless:
+
+- application associates to the left: `f a b` is `(f a) b`;
+- the body of a λ extends as far right as possible: `λx. f x y` is `λx. (f x y)`;
+- `λx y. t` is short for `λx. λy. t`.
+
+In the widgets, type `\` for λ. A program can start with **definitions**, `let name = term`, and ends with the term to evaluate. Definitions are not part of the calculus: they are abbreviations, and a name is replaced by its definition when evaluation needs it (a **δ-step**, for delta). A definition can only use the names defined above it, so it can't call itself. We'll see how to get recursion anyway.
+
+## Computing is substituting
+
+There is a single computation rule. A function applied to an argument reduces to its body, with the argument substituted for the parameter:
+
+$$
+(\lambda x.\ t)\ u \ \longrightarrow\ [x \mapsto u]\,t \qquad (\beta)
+$$
+
+This is **β-reduction**, and a term of the form $(\lambda x.\ t)\ u$ is a **β-redex**. Step through some reductions below.
+
+<Lab level="untyped" tabs="run" example="lc-id" examples="lc-id,lc-apply,lc-capture" />
+
+All the subtlety is in the substitution $[x \mapsto u]\,t$, "replace the free occurrences of $x$ in $t$ by $u$". Two things can go wrong.
+
+First, not every occurrence of $x$ is to be replaced. In $\lambda x.\ x$, the $x$ in the body refers to the λ's own parameter. An occurrence of a variable is **bound** if it sits inside a λ for that name, and **free** otherwise. In $\lambda y.\ x\ y$, $y$ is bound and $x$ is free. Substitution only replaces free occurrences: $[x \mapsto u](\lambda x.\ x) = \lambda x.\ x$.
+
+Second, a free variable of $u$ may be **captured**. Take $[x \mapsto y](\lambda y.\ x)$. Naively, we get $\lambda y.\ y$: the identity function. But $\lambda y.\ x$ was a constant function, returning $x$ whatever its argument, and after substitution it should return $y$, the outer $y$, whatever its argument. The inner λ has captured it. The fix is to rename the bound variable first: $\lambda y.\ x$ and $\lambda y_1.\ x$ are the same function, so
+
+$$
+[x \mapsto y](\lambda y.\ x) = [x \mapsto y](\lambda y_1.\ x) = \lambda y_1.\ y
+$$
+
+Pick *Variable capture* in the widget above, and step through it with normal order: the widget announces the renaming.
+
+<Insight title="α-equivalence and substitution">
+Two terms are **α-equivalent** if they differ only in the names of bound variables: $\lambda x.\ x =_\alpha \lambda y.\ y$, but $\lambda x.\ \lambda y.\ x \neq_\alpha \lambda x.\ \lambda y.\ y$. From now on, α-equivalent terms are considered the same term: formally, a λ-term is an equivalence class.
+
+**Capture-avoiding substitution** is then defined by structural recursion:
+
+$$
+\begin{aligned}
+[x \mapsto u]\,x &= u \\
+[x \mapsto u]\,y &= y && (y \neq x) \\
+[x \mapsto u]\,(t_1\ t_2) &= ([x \mapsto u]\,t_1)\ ([x \mapsto u]\,t_2) \\
+[x \mapsto u]\,(\lambda y.\ t) &= \lambda y.\ [x \mapsto u]\,t && (y \neq x,\ y \notin FV(u))
+\end{aligned}
+$$
+
+where $FV(u)$ is the set of free variables of $u$. The side condition $y \notin FV(u)$ can always be met by first renaming $y$ to a fresh name. That's what makes the definition well-defined on α-classes.
+</Insight>
+
+Getting substitution right is famously error-prone. Implementations of real languages often avoid names altogether, as we'll see at the end of this chapter.
+
+## Some terms never finish
+
+A term with no redex is in **normal form**: it is the result of the computation. Not every term has one. The simplest example is
+
+$$
+\Omega = (\lambda x.\ x\ x)\ (\lambda x.\ x\ x)
+$$
+
+Its only redex is the whole term. Substituting $\lambda x.\ x\ x$ for $x$ in $x\ x$ gives… $\Omega$ again. It reduces to itself, forever.
+
+<Lab level="untyped" tabs="run" example="lc-omega" examples="lc-omega" />
+
+In chapter 1, every program terminated. Here, a program can loop, which is the price of being expressive enough to compute anything. Types will take a position on that trade-off in chapter 3.
+
+## Which redex first?
+
+A term can contain several redexes. In $(\lambda x.\ y)\ ((\lambda z.\ z)\ w)$, we can reduce the outer application, or the inner one first. An **evaluation strategy** picks one. Four classic strategies:
+
+- **Call-by-value**: evaluate the argument to a value before the call. A value is a λ. It never reduces inside a λ: functions are values, their bodies wait until they are called. JavaScript, Python, OCaml, Java and Rust all do this.
+- **Call-by-name**: call first, with the argument unevaluated; it is evaluated each time it's used. Also stops at λs. Haskell uses a refinement, *call-by-need*, which shares the work between uses.
+- **Normal order**: always reduce the leftmost-outermost redex, including inside λs, until no redex is left.
+- **Applicative order**: always reduce the leftmost-innermost redex, so arguments are fully reduced (even under λs) before the call.
+
+The first two are **weak** strategies: they stop at a λ, so the answer may still contain redexes inside a function body. The last two compute full normal forms. Run the program below under each strategy, using the *Strategies* tab:
+
+<Lab level="untyped" tabs="strategies,run" example="lc-lazy" examples="lc-lazy,lc-omega,lc-apply" />
+
+`K I Ω` throws its argument away. Call-by-name and normal order never evaluate it and finish quickly. Call-by-value and applicative order evaluate the argument first and get stuck in Ω's loop. So the strategy can decide whether a program terminates at all. Can it also change the *answer*? No:
+
+<Insight title="Confluence (Church–Rosser theorem)">
+If $t \longrightarrow^* u_1$ and $t \longrightarrow^* u_2$ (by any choice of redexes), there is a term $v$ with $u_1 \longrightarrow^* v$ and $u_2 \longrightarrow^* v$.
+
+Consequence: a term has **at most one normal form** (up to α-equivalence). If two reductions both finish, they finish with the same result; strategies only differ in whether they get there and how fast.
+
+And there is a strategy that always gets there if anything does. **Standardization theorem**: if $t$ has a normal form, normal order reaches it. Normal order is the safe choice for computing results. It's not the efficient one: it may evaluate the same argument many times, which is why real languages use call-by-value or call-by-need.
+</Insight>
+
+## Data from functions alone
+
+There are no booleans in the λ-calculus. We can define them, by deciding what a boolean is *for*: choosing between two things.
+
+```
+let true  = λt f. t        -- choose the first
+let false = λt f. f        -- choose the second
+let if    = λb t f. b t f  -- just let the boolean choose
+```
+
+`if true a b` reduces to `true a b`, then to `a`. Logical operators follow: `and a b` is "if `a` then `b` else `false`", which is `a b false`.
+
+<Lab level="untyped" tabs="run,strategies" example="lc-bools" examples="lc-bools,lc-pairs" />
+
+When the result is in normal form, the widget recognizes Church booleans and numerals, and definitions it is equal to. A **pair** is a function waiting for a selector: `pair a b = λs. s a b`, and `fst p = p true`.
+
+Numbers work the same way. What is a natural number *for*? Doing something $n$ times. The **Church numeral** $n$ takes a function $f$ and a starting point $x$, and applies $f$ $n$ times:
+
+```
+let zero = λf x. x
+let one  = λf x. f x
+let two  = λf x. f (f x)
+```
+
+In the widgets, the literal `3` stands for the Church numeral `λf x. f (f (f x))`. Arithmetic is about composing iterations: `succ n` applies $f$ once more than $n$; `plus m n` applies $f$ $n$ times, then $m$ more times; `mult m n` repeats "apply $f$ $n$ times", $m$ times.
+
+<Lab level="untyped" tabs="run,strategies" example="lc-numerals" examples="lc-numerals,lc-pred" />
+
+<Insight title="Data as its own eliminator">
+A Church encoding represents a piece of data by **what you can do with it**: a boolean is a two-way choice, a pair is "give me a function and I'll pass it both components", a number is an iteration (a `fold` over the number). If you have used the visitor pattern, this is the same idea: an object that accepts a visitor and calls the method that matches its own case.
+
+This idea comes back in a typed form in chapter 9, where System F gives these encodings types (the type of Church numerals is $\forall X.\ (X \to X) \to X \to X$), and again in chapter 19, where an inductive type is *defined* by its eliminator.
+</Insight>
+
+Not everything is easy. The **predecessor** is notoriously hard: iteration can only go forward. Stephen Kleene found the trick in 1932 (at the dentist's, according to the story): iterate on pairs, $(a, b) \mapsto (b, b + 1)$, starting from $(0, 0)$. After $n$ steps the pair is $(n - 1, n)$, and the first component is the predecessor. Pick *The predecessor* above. Its normal-order reduction is long, which is the point: Church numerals are a beautiful encoding and a terrible data structure.
+
+## Recursion without names
+
+Definitions can't refer to themselves, so how can we write `fact`? We want a term `fact` such that
+
+```
+fact = λn. if (iszero n) then 1 else mult n (fact (pred n))
+```
+
+Abstract over the recursive call: let `F = λfact n. if (iszero n) then 1 else mult n (fact (pred n))`. We are looking for a `fact` with `fact = F fact`: a **fixed point** of `F`. And there is a term that computes fixed points of any function, the **Y combinator**:
+
+$$
+Y = \lambda f.\ (\lambda x.\ f\ (x\ x))\ (\lambda x.\ f\ (x\ x))
+$$
+
+It's Ω's self-application, with $f$ slipped in. Watch it: $Y\,F \longrightarrow (\lambda x.\ F\ (x\ x))\ (\lambda x.\ F\ (x\ x)) \longrightarrow F\ ((\lambda x.\ F\ (x\ x))\ (\lambda x.\ F\ (x\ x)))$, and the argument of $F$ is the term we started from after one step. So $Y\,F$ behaves like $F\,(Y\,F)$: $F$ gets itself as the recursive call, unfolded once each time it's needed.
+
+<Lab level="untyped" tabs="strategies,run" example="lc-fact" examples="lc-fact,lc-fact-cbv" />
+
+Under normal order, `fact 3` computes `6` in a few thousand steps. Under call-by-value it never finishes: call-by-value evaluates `x x` inside `Y` eagerly, and unfolds the recursion forever before `F` gets a chance to stop it. The fix, the **Z combinator**, delays the self-application behind a λ: `λv. x x v` is only evaluated when called. Pick *Recursion under call-by-value* to see it work (the branches of `if` need delaying too, for the same reason).
+
+<Insight title="Fixed points and Turing completeness">
+**Fixed-point theorem**: every λ-term $F$ has a fixed point, namely $Y\,F$: $Y\,F =_\beta F\,(Y\,F)$, where $=_\beta$ is the equivalence generated by β-reduction.
+
+With fixed points we get general recursion, and with it, every computable function: the λ-calculus is **Turing complete** (Turing proved in 1937 that λ-definable functions are exactly the Turing-computable ones). The flip side, as in chapter 1: everything interesting about λ-terms is undecidable. In particular, whether a term has a normal form is undecidable, since it is the halting problem in disguise.
+
+Recursion came from self-application, `x x`. Remember that: in chapter 3, it's exactly what types forbid.
+</Insight>
+
+## Names are a nuisance: de Bruijn indices
+
+We spent a whole section on capture and renaming. In 1972, Nicolaas de Bruijn, writing one of the first proof checkers, found a way to get rid of the problem: don't name bound variables at all. Replace each bound occurrence by a number, its **de Bruijn index**: how many λs you cross, going outwards, before reaching its binder.
+
+$$
+\lambda x.\ \lambda y.\ x \quad\text{becomes}\quad \lambda.\ \lambda.\ 1
+\qquad\qquad
+\lambda f.\ \lambda x.\ f\ (f\ x) \quad\text{becomes}\quad \lambda.\ \lambda.\ 1\ (1\ 0)
+$$
+
+<Lab level="untyped" tabs="debruijn" example="lc-numerals" examples="lc-numerals,lc-bools,lc-capture" />
+
+With indices, α-equivalent terms are *identical*: `λx. x` and `λy. y` are both `λ. 0`. Equality is a simple structural comparison, and there is nothing to rename. The price is that indices are unreadable, and that substitution must shift the indices of a term when it moves under a λ. Most real implementations of type theory (Coq, Lean, Agda) use de Bruijn indices or a variant inside, and names for display. We'll do the same in chapter 18.
+
+## What's missing
+
+The λ-calculus has no errors: every term is a function, so every application makes sense, and the pure calculus has no stuck terms. But nothing stops us from writing `plus true 2` or `if 3 then …`: the encodings are just functions, and they happily compute garbage when given each other's arguments. And nothing stops a term from looping forever.
+
+The next chapter brings back chapter 1's booleans and numbers, puts them next to functions, and gives the result a type system. The rule for application will need to know the type of a function's argument. That's where the λ-calculus gets types, and loses Ω and Y.
+
+<Exercise n="1" title="Free and bound">
+Which variables are free in `λx. x (λy. y z) y`? Rename the bound variables so that every λ has a different name and no bound name equals a free one.
+
+<Fragment slot="solution">
+`z` and the last `y` are free. (The `y` inside `λy. y z` is bound by that λ.) A renaming: `λa. a (λb. b z) y`.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Logic">
+Define `or` and `xor` on Church booleans, and check them in the boolean widget (edit the program's last line).
+
+<Fragment slot="solution">
+`let or = λa b. a true b` ("if `a` then true else `b`") and `let xor = λa b. a (not b) b`. For example, `xor true true` reduces to `false`.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Exponentiation">
+The numeral widget defines `exp = λm n. n m`. Explain why `exp m n` computes $m^n$. What does `exp 2 3` reduce to, and roughly how does the number of normal-order steps grow with $n$?
+
+<Fragment slot="solution">
+`n m` applies "multiply the number of applications by $m$" $n$ times. More precisely, `n m f` is `m (m (… (m f)))` with $n$ copies of `m`, and `m f` is $f^m$, so `m (m f)` is $(f^m)^m = f^{m^2}$, and so on: `n m` is $\lambda f.\ f^{m^n}$. `exp 2 3` reduces to the numeral 8. Normal order needs a number of steps proportional to the size of the result, so exponential in $n$.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Strategies">
+Find a term that reaches a normal form under call-by-value, but in more steps than under normal order. Then one where normal order takes more steps than call-by-value.
+
+<Fragment slot="solution">
+Call-by-value does wasted work when an argument is discarded: `(λx y. y) ((λz. z) (λz. z))` evaluates the argument (one step) and then throws it away. Normal order does wasted work when an argument is duplicated: in `(λx. x x) ((λz. z) (λz. z))`, normal order copies the unevaluated argument and reduces it twice, call-by-value reduces it once. With bigger arguments, the difference can be exponential either way.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Y is a fixed point combinator">
+Show that $Y\,F =_\beta F\,(Y\,F)$. Is it true that $Y\,F \longrightarrow^* F\,(Y\,F)$?
+
+<Fragment slot="solution">
+$Y\,F \longrightarrow W\,W$ where $W = \lambda x.\ F\ (x\ x)$, and $W\,W \longrightarrow F\,(W\,W)$. Also $F\,(Y\,F) \longrightarrow F\,(W\,W)$. Both sides reduce to $F\,(W\,W)$, so they are β-equivalent. But $Y\,F$ does *not* reduce to $F\,(Y\,F)$: it reduces to $F\,(W\,W)$, and $W\,W$ is not $Y\,F$. Turing's combinator $\Theta = (\lambda x\, f.\ f\ (x\ x\ f))\ (\lambda x\, f.\ f\ (x\ x\ f))$ has the stronger property $\Theta\,F \longrightarrow^* F\,(\Theta\,F)$.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Benjamin C. Pierce, *Types and Programming Languages*, chapters 5 (the untyped λ-calculus) and 6 (de Bruijn indices).
+- Peter Selinger, *Lecture Notes on the Lambda Calculus* (2008, free online): sections 2–4 cover this chapter with full proofs, including Church–Rosser.
+- Raúl Rojas, *A Tutorial Introduction to the Lambda Calculus* (1997): ten pages, very gentle.
+- Henk Barendregt, *The Lambda Calculus: Its Syntax and Semantics* (1984): the encyclopedia.
+- Felice Cardone and J. Roger Hindley, *History of Lambda-calculus and Combinatory Logic* (2006).
+</Deeper>
+
+<InTheCode>
+- `src/lib/syntax.ts`: free variables, capture-avoiding substitution (with renaming), α-equivalence.
+- `src/lib/eval.ts`: the four strategies, β- and δ-steps.
+- `src/lib/church.ts`: reading normal forms back as booleans and numbers; de Bruijn indices.
+- `src/lib/examples.ts`: the programs of this chapter.
+</InTheCode>

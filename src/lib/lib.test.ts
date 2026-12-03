@@ -1,0 +1,306 @@
+import { describe, expect, it } from 'vitest';
+import { applyRule, hint, isComplete, openNode, type GameNode, GAME_RULES } from './builder';
+import { decodeBool, decodeNumeral, deBruijn, readBack } from './church';
+import { type Strategy, run, step, STRATEGIES } from './eval';
+import { EXAMPLES, RULE_PUZZLES, SAFETY_PROGRAMS, exampleById } from './examples';
+import { parseProgram, parseTerm, parseType, tryParse } from './parser';
+import { print, printMarked, printType } from './print';
+import { type Term, type Type, Bool, Nat, alphaEq, app, arrow, freeVars, lam, subst, typeEq, v } from './syntax';
+import { checkProgram, derive, firstError, typeOf } from './typecheck';
+
+const defsOf = (src: string, level: 'untyped' | 'stlc' = 'untyped') => {
+  const p = parseProgram(src, level);
+  return { defs: new Map(p.defs.map((d) => [d.name, d.term])), main: p.main!.term };
+};
+
+describe('parser and printer', () => {
+  it('parses λ with several binders and prints it back', () => {
+    const t = parseTerm('\\f x. f (f x)', 'untyped');
+    expect(print(t)).toBe('λf x. f (f x)');
+    expect(print(t, { ascii: true })).toBe('\\f x. f (f x)');
+  });
+
+  it('application is left-associative, λ extends right', () => {
+    const t = parseTerm('\\a b c. a b c', 'untyped');
+    expect(t.tag === 'Lam' && t.body.tag === 'Lam' && t.body.body.tag === 'Lam' && t.body.body.body.tag === 'App' && t.body.body.body.fn.tag === 'App').toBe(true);
+    expect(print(app(lam('x', v('x')), lam('y', v('y'))))).toBe('(λx. x) (λy. y)');
+    expect(print(app(v('f'), app(v('g'), v('x'))))).toBe('f (g x)');
+  });
+
+  it('round-trips printed terms', () => {
+    for (const src of ['\\x:Nat->Nat. \\y:Nat. x (x y)', 'if iszero 0 then succ 2 else pred 1', '(\\x:Bool. x) true', '\\f:(Nat->Nat)->Nat. f (\\n:Nat. n)']) {
+      const t = parseTerm(src, 'stlc');
+      expect(alphaEq(parseTerm(print(t, { ascii: true }), 'stlc'), t)).toBe(true);
+    }
+  });
+
+  it('numerals: naturals in stlc, Church numerals in the untyped calculus', () => {
+    expect(print(parseTerm('3', 'stlc'))).toBe('3');
+    expect(print(parseTerm('3', 'untyped'))).toBe('λf x. f (f (f x))');
+  });
+
+  it('types', () => {
+    expect(printType(parseType('(Nat -> Bool) -> Nat -> Bool'))).toBe('(Nat → Bool) → Nat → Bool');
+    expect(typeEq(parseType('Nat -> Nat -> Nat'), arrow(Nat, arrow(Nat, Nat)))).toBe(true);
+  });
+
+  it('reports errors with a position', () => {
+    const r = tryParse('let x = \\y y', 'untyped');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.line).toBe(1);
+    expect(tryParse('x', 'untyped').ok).toBe(false); // unbound
+    expect(tryParse('\\x:Nat. x', 'untyped').ok).toBe(false); // annotation in untyped
+    expect(tryParse('\\x. x', 'arith').ok).toBe(false);
+    expect(tryParse('let a = 1\n  let b = 2', 'stlc').ok).toBe(false);
+  });
+
+  it('items are separated by layout', () => {
+    const p = parseProgram('let f = \\x:Nat.\n  succ x\n-- comment\nf 1', 'stlc');
+    expect(p.defs.map((d) => d.name)).toEqual(['f']);
+    expect(p.main?.line).toBe(4);
+  });
+
+  it('marks a subterm', () => {
+    const t = parseTerm('succ (pred (succ 0))', 'arith');
+    const m = printMarked(t, [0]);
+    expect(m.text.slice(m.start, m.end)).toBe('(pred 1)');
+  });
+
+  it('every example parses', () => {
+    for (const e of EXAMPLES) expect(tryParse(e.source, e.level).ok, e.id).toBe(true);
+  });
+});
+
+describe('substitution', () => {
+  it('avoids capture by renaming', () => {
+    const t = lam('y', v('x')); // λy. x
+    const renamings: { from: string; to: string }[] = [];
+    const r = subst(t, 'x', v('y'), renamings); // [x ↦ y] λy. x
+    expect(print(r)).toBe('λy₁. y');
+    expect(renamings).toEqual([{ from: 'y', to: 'y₁' }]);
+  });
+
+  it('respects shadowing', () => {
+    expect(print(subst(lam('x', v('x')), 'x', v('z')))).toBe('λx. x');
+  });
+
+  it('free variables and α-equivalence', () => {
+    expect([...freeVars(lam('x', app(v('y'), v('x'))))]).toEqual(['y']);
+    expect(alphaEq(lam('x', v('x')), lam('y', v('y')))).toBe(true);
+    expect(alphaEq(lam('x', lam('y', v('x'))), lam('x', lam('y', v('y'))))).toBe(false);
+  });
+});
+
+describe('evaluation', () => {
+  it('arith: step-by-step with named rules', () => {
+    const t = parseTerm('if iszero (pred 1) then succ 0 else 0', 'arith');
+    const s = step(t, 'cbv')!;
+    expect(s.rules).toEqual(['E-If', 'E-IsZero', 'E-PredSucc']);
+    const r = run(t, 'cbv');
+    expect(r.outcome).toBe('value');
+    expect(print(r.final)).toBe('1');
+  });
+
+  it('arith: stuck terms', () => {
+    const r = run(parseTerm('succ (if iszero 0 then false else 1)', 'arith'), 'cbv');
+    expect(r.outcome).toBe('stuck');
+    expect(print(r.final)).toBe('succ false');
+    expect(r.stuckAt).toEqual([]);
+  });
+
+  it('Ω diverges under every strategy', () => {
+    const { defs, main } = defsOf(exampleById('lc-omega')!.source);
+    for (const { id } of STRATEGIES) expect(run(main, id, defs, { maxSteps: 200 }).outcome).toBe('diverged');
+  });
+
+  it('strategies disagree on K I Ω', () => {
+    const { defs, main } = defsOf(exampleById('lc-lazy')!.source);
+    const outcome = (s: Strategy) => run(main, s, defs, { maxSteps: 300 }).outcome;
+    expect(outcome('cbv')).toBe('diverged');
+    expect(outcome('applicative')).toBe('diverged');
+    expect(outcome('cbn')).toBe('value');
+    expect(outcome('normal')).toBe('normal');
+  });
+
+  it('capture-avoiding substitution under λ', () => {
+    const { defs, main } = defsOf(exampleById('lc-capture')!.source);
+    const r = run(main, 'normal', defs);
+    expect(print(r.final)).toBe('λy y₁. y');
+    expect(r.steps[0].renamings).toEqual([{ from: 'y', to: 'y₁' }]);
+  });
+
+  it('Church encodings compute', () => {
+    const value = (id: string, strategy: Strategy = 'normal') => {
+      const { defs, main } = defsOf(exampleById(id)!.source);
+      const r = run(main, strategy, defs, { maxSteps: 20000, maxSize: 20000 });
+      return { r, defs };
+    };
+    expect(decodeBool(value('lc-bools').r.final)).toBe(true);
+    expect(decodeNumeral(value('lc-numerals').r.final)).toBe(8);
+    expect(decodeNumeral(value('lc-pairs').r.final)).toBe(2);
+    expect(decodeNumeral(value('lc-pred').r.final)).toBe(2);
+    const fact = value('lc-fact');
+    expect(fact.r.outcome).toBe('normal');
+    expect(decodeNumeral(fact.r.final)).toBe(6);
+    expect(readBack(fact.r.final, fact.defs)).toContain('the Church numeral 6');
+  });
+
+  it('Y loops under call-by-value, Z does not', () => {
+    const { defs, main } = defsOf(exampleById('lc-fact')!.source);
+    expect(run(main, 'cbv', defs, { maxSteps: 3000 }).outcome).not.toBe('value');
+    const z = defsOf(exampleById('lc-fact-cbv')!.source);
+    const r = run(z.main, 'cbv', z.defs, { maxSteps: 20000, maxSize: 20000 });
+    expect(r.outcome).toBe('value');
+    const nf = run(r.final, 'normal', z.defs, { maxSteps: 20000, maxSize: 20000 });
+    expect(decodeNumeral(nf.final)).toBe(6);
+  });
+
+  it('readBack recognizes definitions', () => {
+    const { defs } = defsOf(exampleById('lc-bools')!.source);
+    expect(readBack(lam('a', lam('b', v('b'))), defs)).toEqual(['the Church numeral 0', 'the Church boolean false', 'the same as `false`']);
+  });
+
+  it('de Bruijn indices', () => {
+    expect(deBruijn(parseTerm('\\f x. f (f x)', 'untyped'))).toBe('λ. λ. 1 (1 0)');
+    expect(deBruijn(parseTerm('\\x. \\y. x', 'untyped'))).toBe(deBruijn(parseTerm('\\a. \\b. a', 'untyped')));
+  });
+
+  it('STLC evaluation is call-by-value with δ-steps', () => {
+    const { defs, main } = defsOf(exampleById('st-twice')!.source, 'stlc');
+    const r = run(main, 'cbv', defs);
+    expect(r.outcome).toBe('value');
+    expect(print(r.final)).toBe('5');
+    expect(r.steps.some((s) => s.unfolded === 'add2')).toBe(true);
+  });
+});
+
+describe('type checking', () => {
+  const ty = (src: string, level: 'arith' | 'stlc' = 'stlc') => {
+    const t = typeOf(parseTerm(src, level));
+    return t && printType(t);
+  };
+
+  it('arith', () => {
+    expect(ty('if iszero 0 then 1 else 2', 'arith')).toBe('Nat');
+    expect(ty('iszero (pred 0)', 'arith')).toBe('Bool');
+    expect(ty('succ true', 'arith')).toBe(null);
+    expect(ty('if true then 0 else false', 'arith')).toBe(null);
+  });
+
+  it('stlc', () => {
+    expect(ty('\\f:Nat->Nat. \\x:Nat. f (f x)')).toBe('(Nat → Nat) → Nat → Nat');
+    expect(ty('(\\x:Nat. iszero x) 0')).toBe('Bool');
+    expect(ty('\\x:Nat->Nat. x x')).toBe(null);
+  });
+
+  it('derivations have one node per rule and locate errors', () => {
+    const d = derive(parseTerm('(\\x:Nat. succ x) true', 'stlc'));
+    expect(d.rule).toBe('T-App');
+    expect(d.premises.map((p) => p.rule)).toEqual(['T-Abs', 'T-True']);
+    expect(d.premises[0].premises[0].premises[0].side).toBe('x:Nat ∈ Γ');
+    expect(firstError(d)?.error).toMatch(/expects an argument of type Nat/);
+  });
+
+  it('programs: definitions are typed in order', () => {
+    for (const id of ['st-twice', 'st-bool', 'st-compose', 'st-k']) {
+      const res = checkProgram(parseProgram(exampleById(id)!.source, 'stlc'));
+      expect(res.every((r) => r.type), id).toBe(true);
+    }
+    const bad = checkProgram(parseProgram(exampleById('st-goes-wrong')!.source, 'stlc'));
+    expect(bad[0].type).toBe(null);
+    expect(firstError(bad[1].derivation)?.error).toMatch(/definition has an error/);
+  });
+});
+
+// ---------- soundness, tested: well-typed terms don't get stuck ----------
+
+function rng(seed: number) {
+  return () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+}
+
+function randomTerm(r: () => number, depth: number, ctx: string[]): Term {
+  const k = depth <= 0 ? Math.floor(r() * 4) : Math.floor(r() * 10);
+  const sub = () => randomTerm(r, depth - 1, ctx);
+  switch (k) {
+    case 0: return { tag: 'True' };
+    case 1: return { tag: 'False' };
+    case 2: return { tag: 'Zero' };
+    case 3: return ctx.length ? v(ctx[Math.floor(r() * ctx.length)]) : { tag: 'Zero' };
+    case 4: return { tag: 'Succ', arg: sub() };
+    case 5: return { tag: 'Pred', arg: sub() };
+    case 6: return { tag: 'IsZero', arg: sub() };
+    case 7: return { tag: 'If', cond: sub(), then: sub(), else: sub() };
+    case 8: {
+      const x = `x${ctx.length}`;
+      const T: Type = [Nat, Bool, arrow(Nat, Nat)][Math.floor(r() * 3)];
+      return lam(x, randomTerm(r, depth - 1, [...ctx, x]), T);
+    }
+    default: return app(sub(), sub());
+  }
+}
+
+describe('soundness (randomized)', () => {
+  it('closed well-typed terms evaluate to a value of the same type', () => {
+    const r = rng(42);
+    let typed = 0;
+    for (let i = 0; i < 4000; i++) {
+      const t = randomTerm(r, 5, []);
+      const T = typeOf(t);
+      if (!T) continue;
+      typed++;
+      const res = run(t, 'cbv', new Map(), { maxSteps: 2000 });
+      expect(res.outcome, print(t)).toBe('value');
+      // preservation: every intermediate term has the same type
+      for (const s of res.steps) expect(typeEq(typeOf(s.after)!, T), print(s.after)).toBe(true);
+    }
+    expect(typed).toBeGreaterThan(200);
+  });
+});
+
+describe('the rule game', () => {
+  const solve = (n: GameNode): boolean => {
+    const h = hint(n.goal);
+    const res = applyRule(n.goal, h.rule, h.argType);
+    if (!res.ok) return false;
+    n.rule = h.rule;
+    n.children = res.premises.map(openNode);
+    return n.children.every(solve);
+  };
+
+  it('the hints solve every provable puzzle, and fail on the unprovable one', () => {
+    for (const { term, type } of RULE_PUZZLES) {
+      const goal = { ctx: [], term: parseTerm(term, 'stlc'), type: parseType(type) };
+      const n = openNode(goal);
+      const provable = typeOf(goal.term) !== null && typeEq(typeOf(goal.term)!, goal.type);
+      expect(solve(n) && isComplete(n), term).toBe(provable);
+    }
+  });
+
+  it('wrong rules are rejected with a reason', () => {
+    const goal = { ctx: [], term: parseTerm('succ 0', 'stlc'), type: Bool };
+    const r = applyRule(goal, 'T-Succ');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/goal asks for Bool/);
+    for (const rule of GAME_RULES.filter((x) => x !== 'T-Succ')) expect(applyRule(goal, rule).ok).toBe(false);
+  });
+
+  it('T-App asks for the argument type', () => {
+    const goal = { ctx: [], term: parseTerm('(\\x:Nat. x) 0', 'stlc'), type: Nat };
+    const r = applyRule(goal, 'T-App');
+    expect(r.ok === false && r.needsArgType).toBe(true);
+    const r2 = applyRule(goal, 'T-App', Nat);
+    expect(r2.ok && r2.premises.map((p) => printType(p.type))).toEqual(['Nat → Nat', 'Nat']);
+  });
+});
+
+describe('safety grid programs', () => {
+  it('every program parses, and none is well typed and stuck', () => {
+    for (const src of SAFETY_PROGRAMS) {
+      const t = parseTerm(src, 'arith');
+      const stuck = run(t, 'cbv').outcome === 'stuck';
+      const typed = typeOf(t) !== null;
+      expect(typed && stuck, src).toBe(false);
+    }
+  });
+});
+

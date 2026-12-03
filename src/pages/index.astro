@@ -1,0 +1,55 @@
+---
+import Base from '../layouts/Base.astro';
+import { CHAPTERS, PARTS, chapterUrl } from '../chapters';
+---
+<Base title="Learn Type Theory" description="An interactive course on type systems and type theory for programmers, from the λ-calculus to dependent types, linear types and separation logic.">
+  <h1>Learn type theory</h1>
+  <p class="lede">An interactive course on type systems for programmers: from “why types?” to dependent types, linear types and separation logic.</p>
+  <p class="intro">
+    You build the type checker yourself, one language at a time. Every chapter adds a feature to a small
+    language that runs in your browser: you can step through evaluations, check programs, and see the
+    derivation trees behind every verdict. The math is stated precisely, and the proofs are part of the subject.
+    Halfway through, the programs you write start being proofs.
+  </p>
+
+  {PARTS.map((part, i) => (
+    <section>
+      <h2>Part {['I', 'II', 'III', 'IV', 'V', 'VI'][i]} · {part}</h2>
+      <ol class="chapters">
+        {CHAPTERS.filter((c) => c.part === part).map((c) => (
+          <li class:list={{ soon: !c.ready }}>
+            <span class="n">{c.n}</span>
+            <div>
+              {c.ready ? <a href={chapterUrl(c)}>{c.title}</a> : <span class="t">{c.title} <em>coming soon</em></span>}
+              <p>{c.blurb}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  ))}
+
+  <h2>Books</h2>
+  <ul class="books">
+    <li>Benjamin C. Pierce, <i>Types and Programming Languages</i> (MIT Press, 2002)</li>
+    <li>Robert Harper, <i>Practical Foundations for Programming Languages</i> (2nd ed., Cambridge, 2016)</li>
+    <li>Morten Heine Sørensen &amp; Paweł Urzyczyn, <i>Lectures on the Curry–Howard Isomorphism</i> (Elsevier, 2006)</li>
+    <li>Benjamin C. Pierce (ed.), <i>Advanced Topics in Types and Programming Languages</i> (MIT Press, 2005)</li>
+    <li>The Univalent Foundations Program, <i>Homotopy Type Theory</i> (2013)</li>
+  </ul>
+</Base>
+
+<style>
+  h1 { margin-top: 0.4rem; }
+  .lede { color: var(--muted); max-width: 44rem; font-size: 1.2rem; }
+  .intro { max-width: 44rem; }
+  .chapters { list-style: none; padding: 0; max-width: 46rem; }
+  .chapters li { display: flex; gap: 1rem; padding: 0.8rem 0; border-bottom: 1px solid var(--border); }
+  .chapters .n { font-family: var(--sans); font-weight: 700; color: var(--accent); min-width: 1.5rem; font-size: 1.1rem; }
+  .chapters a, .chapters .t { font-family: var(--sans); font-weight: 600; font-size: 1.05rem; }
+  .chapters .soon .n, .chapters .t { color: var(--muted); }
+  .chapters em { font-style: normal; font-weight: 400; font-size: 0.75rem; border: 1px solid var(--border); border-radius: 99px; padding: 0 0.45rem; margin-left: 0.4rem; }
+  .chapters p { margin: 0.2rem 0 0; font-size: 1rem; color: var(--muted); }
+  .books { max-width: 46rem; padding-left: 1.2rem; }
+  .books li { margin: 0.4rem 0; font-size: 1rem; }
+</style>

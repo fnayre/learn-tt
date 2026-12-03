@@ -1,1 +1,55 @@
-# learn-tt
+# Learn Type Theory
+
+An interactive course on type systems and type theory for programmers: from
+"why types?" through the λ-calculus, polymorphism and Curry–Howard, to dependent
+types, linear types and separation logic.
+
+You build the type checker one language at a time. Each chapter's widgets run
+that chapter's real implementation in the browser: step through evaluations,
+compare evaluation strategies, type-check programs, and build typing derivations
+yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
+
+## Status
+
+| # | Chapter | Status |
+|---|---------|--------|
+| 1 | Why types? | ✅ |
+| 2 | The untyped λ-calculus | ✅ |
+| 3 | The simply typed λ-calculus | ✅ |
+| 4–26 | Type safety … separation logic | planned (see PLAN.md) |
+
+## Development
+
+Requires Node 22.23.4 or later.
+
+```sh
+npm install
+npm run dev      # local site at http://localhost:4321/learn-tt/
+npm test         # unit tests (vitest), including randomized type safety checks
+npm run check    # type-check the library and browser scripts
+npm run build    # static site in dist/
+```
+
+Pushing to `main` deploys to GitHub Pages (`.github/workflows/deploy.yml`).
+
+## Layout
+
+```
+src/lib/              the languages, framework-free TypeScript with tests
+  syntax.ts           terms and types, free variables, capture-avoiding substitution, α-equivalence
+  parser.ts           lexer + parser; language levels arith / untyped / stlc
+  print.ts            pretty-printer with minimal parentheses
+  eval.ts             small-step evaluation with named rules, four strategies, δ-steps
+  church.ts           reading back Church numerals and booleans, de Bruijn indices
+  typecheck.ts        type checking as derivation trees
+  builder.ts          goal-directed derivation building (the rule game)
+  examples.ts         every example program used by the chapters
+src/scripts/          browser widgets (custom elements)
+  lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn tabs
+  safety.ts           the soundness grid of chapter 1
+  rules.ts            the rule game of chapter 3
+  tree.ts             derivation tree rendering
+  editor.ts           CodeMirror setup
+src/components/       Astro wrappers: Lab, SafetyGrid, RuleGame, Insight, Exercise, Deeper, InTheCode
+src/pages/chapters/   the chapters, in MDX
+```

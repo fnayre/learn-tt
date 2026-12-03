@@ -1,0 +1,329 @@
+// The Lab: an editor for a program, and tabs to run it step by step, compare evaluation
+// strategies, type-check it, and see its typing derivation.
+
+import { deBruijn, readBack } from '../lib/church';
+import { type Defs, type Run, type Strategy, STRATEGIES, isFull, run } from '../lib/eval';
+import { EXAMPLES, exampleById, type Example } from '../lib/examples';
+import { type Program, tryParse } from '../lib/parser';
+import { print, printMarked, printType } from '../lib/print';
+import type { Level, Path, Term } from '../lib/syntax';
+import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
+import { h } from './dom';
+import { type Annotation, createEditor } from './editor';
+import { derivationView, renderTree, stepView } from './tree';
+
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn' };
+const DEFAULT_TABS: Record<Level, Tab[]> = { arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'] };
+
+const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
+const TRACE_SHOWN = 400;
+
+/** A term, with the subterm at `mark` wrapped in a span of class `cls`. */
+export function termView(t: Term, mark?: Path | null, cls = 'redex'): HTMLElement {
+  if (!mark) return h('div', { class: 'term' }, print(t));
+  const m = printMarked(t, mark);
+  if (m.start < 0) return h('div', { class: 'term' }, m.text);
+  return h('div', { class: 'term' }, m.text.slice(0, m.start), h('span', { class: cls }, m.text.slice(m.start, m.end)), m.text.slice(m.end));
+}
+
+const OUTCOME_TEXT: Record<Run['outcome'], string> = {
+  value: 'a value',
+  normal: 'a normal form',
+  stuck: 'stuck',
+  diverged: 'no answer: the evaluator gave up',
+  'too-big': 'the term grew too large',
+};
+
+class Lab extends HTMLElement {
+  private level: Level = 'stlc';
+  private tabs: Tab[] = [];
+  private tab: Tab = 'run';
+  private strategy: Strategy = 'cbv';
+  private examples: Example[] = [];
+  private editor!: ReturnType<typeof createEditor>;
+  private program: Program | null = null;
+  private checked: ItemResult[] = [];
+  private runs = new Map<Strategy, Run>();
+  private pos = 0;
+  private treeItem = -1;
+  private timer: number | undefined;
+  private tabBar!: HTMLElement;
+  private controls!: HTMLElement;
+  private panel!: HTMLElement;
+  private select!: HTMLSelectElement;
+
+  connectedCallback() {
+    if (this.editor) return;
+    this.level = (this.dataset.level as Level) ?? 'stlc';
+    this.tabs = (this.dataset.tabs?.split(',') as Tab[] | undefined) ?? DEFAULT_TABS[this.level];
+    this.tab = (this.dataset.tab as Tab) ?? this.tabs[0];
+    this.strategy = (this.dataset.strategy as Strategy) ?? (this.level === 'untyped' ? 'normal' : 'cbv');
+    const ids = this.dataset.examples?.split(',');
+    this.examples = ids ? ids.map((id) => exampleById(id)!).filter(Boolean) : EXAMPLES.filter((e) => e.level === this.level);
+    const first = exampleById(this.dataset.example ?? '') ?? this.examples[0];
+
+    this.select = h('select', { 'aria-label': 'Example' });
+    for (const e of this.examples) this.select.append(h('option', { value: e.id }, e.title));
+    if (this.examples.length < 2) this.select.hidden = true;
+    this.select.value = first.id;
+    this.select.addEventListener('change', () => {
+      this.editor.setDoc(exampleById(this.select.value)!.source);
+      this.analyze();
+    });
+
+    this.tabBar = h('div', { class: 'tabs', role: 'tablist' });
+    for (const t of this.tabs) {
+      const b = h('button', { role: 'tab', 'aria-selected': String(t === this.tab) }, TAB_NAMES[t]);
+      b.addEventListener('click', () => { this.tab = t; this.render(); });
+      this.tabBar.append(b);
+    }
+    if (this.tabs.length < 2) this.tabBar.hidden = true;
+
+    const editorBox = h('div', { class: 'editor' });
+    this.controls = h('div', { class: 'controls' });
+    this.panel = h('div', { class: 'panel' });
+    this.replaceChildren(h('div', { class: 'toolbar' }, this.select, this.tabBar), editorBox, this.controls, this.panel);
+    this.editor = createEditor(editorBox, first.source, () => {
+      clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => this.analyze(), 350);
+    }, { untyped: this.level === 'untyped' });
+    this.analyze();
+  }
+
+  private get defs(): Defs {
+    return new Map(this.program?.defs.map((d) => [d.name, d.term]) ?? []);
+  }
+
+  private runWith(s: Strategy): Run | null {
+    if (!this.program?.main) return null;
+    let r = this.runs.get(s);
+    if (!r) {
+      r = run(this.program.main.term, s, this.defs, LIMITS);
+      this.runs.set(s, r);
+    }
+    return r;
+  }
+
+  private analyze() {
+    const src = this.editor.getDoc();
+    const res = tryParse(src, this.level);
+    this.runs.clear();
+    this.pos = 0;
+    if (!res.ok) {
+      this.program = null;
+      this.checked = [];
+      const ann = new Map<number, Annotation>([[res.error.line, { text: res.error.message, cls: 'bad' }]]);
+      this.editor.decorate(ann, new Map([[res.error.line, 'cm-line-error']]));
+    } else {
+      this.program = res.program;
+      const typed = this.level !== 'untyped' && (this.tabs.includes('types') || this.tabs.includes('tree'));
+      this.checked = typed ? checkProgram(res.program) : [];
+      const ann = new Map<number, Annotation>();
+      const lines = new Map<number, string>();
+      for (const it of this.checked) {
+        if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${printType(it.type)}`, cls: 'good' });
+        else {
+          const e = firstError(it.derivation);
+          ann.set(it.line, { text: e?.error ?? 'type error', cls: 'bad' });
+          lines.set(it.line, 'cm-line-error');
+        }
+      }
+      this.editor.decorate(ann, lines);
+      if (this.treeItem >= this.checked.length) this.treeItem = -1;
+    }
+    this.render();
+  }
+
+  private render() {
+    for (const [i, b] of [...this.tabBar.children].entries()) b.setAttribute('aria-selected', String(this.tabs[i] === this.tab));
+    this.controls.replaceChildren();
+    this.panel.replaceChildren();
+    if (!this.program) {
+      this.panel.append(h('p', { class: 'status bad' }, 'Syntax error'), h('p', { class: 'hint' }, 'Fix the highlighted line to continue.'));
+      return;
+    }
+    switch (this.tab) {
+      case 'run': return this.renderRun();
+      case 'strategies': return this.renderStrategies();
+      case 'types': return this.renderTypes();
+      case 'tree': return this.renderTree();
+      case 'debruijn': return this.renderDeBruijn();
+    }
+  }
+
+  // ---------- Run ----------
+
+  private renderRun() {
+    if (this.level !== 'arith') {
+      const sel = h('select', { 'aria-label': 'Evaluation strategy' });
+      for (const s of STRATEGIES) sel.append(h('option', { value: s.id }, s.name));
+      sel.value = this.strategy;
+      sel.addEventListener('change', () => { this.strategy = sel.value as Strategy; this.pos = 0; this.render(); });
+      this.controls.append(h('label', {}, 'Strategy ', sel));
+    }
+    const r = this.runWith(this.strategy);
+    if (!r) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to run: end the program with an expression (a line that is not a definition).'));
+      return;
+    }
+    const n = r.steps.length;
+    this.pos = Math.min(this.pos, n);
+
+    const btn = (label: string, title: string, to: () => number) => {
+      const b = h('button', { title, 'aria-label': title }, label);
+      b.addEventListener('click', () => { this.pos = Math.max(0, Math.min(n, to())); this.render(); });
+      return b;
+    };
+    const range = h('input', { type: 'range', min: '0', max: String(n), value: String(this.pos), 'aria-label': 'Step' });
+    range.addEventListener('input', () => { this.pos = Number(range.value); this.render(); });
+    this.controls.append(h('div', { class: 'stepper' },
+      btn('⏮', 'Start', () => 0), btn('◀', 'Previous step', () => this.pos - 1), btn('▶', 'Next step', () => this.pos + 1), btn('⏭', 'End', () => n),
+      range, h('span', { class: 'counter' }, `step ${this.pos} / ${n}`)));
+
+    if (this.checked.some((it) => !it.type)) {
+      this.panel.append(h('p', { class: 'hint warn-note' }, '⚠ The type checker rejects this program. Evaluation ignores types, so you can run it anyway.'));
+    }
+
+    const cur = this.pos === 0 ? this.program!.main!.term : r.steps[this.pos - 1].after;
+    const next = r.steps[this.pos];
+    if (next) {
+      this.panel.append(termView(cur, next.path));
+      const chain = h('p', { class: 'next-step' }, h('span', { class: 'muted' }, 'next step: '), h('span', { class: 'rulechain' }, next.rules.join(' ← ')));
+      if (next.unfolded) chain.append(h('span', { class: 'muted' }, `  (unfold the definition of ${next.unfolded})`));
+      for (const rn of next.renamings) chain.append(h('span', { class: 'rename' }, `  rename ${rn.from} to ${rn.to} to avoid capture`));
+      this.panel.append(chain);
+      const why = h('details', { class: 'why' }, h('summary', {}, 'Why this step? (its derivation)'));
+      why.addEventListener('toggle', () => {
+        if (why.open && why.children.length === 1) why.append(h('div', { class: 'dt-scroll' }, renderTree(stepView(next))));
+      }, { once: false });
+      this.panel.append(why);
+    } else {
+      this.panel.append(termView(cur, r.outcome === 'stuck' ? r.stuckAt : null, 'stuck'));
+      this.panel.append(this.outcomeLine(r));
+    }
+
+    // The whole trace, clickable.
+    const list = h('ol', { class: 'trace', start: '0' });
+    const shown = Math.min(n, TRACE_SHOWN);
+    for (let k = 0; k <= shown; k++) {
+      const t = k === 0 ? this.program!.main!.term : r.steps[k - 1].after;
+      const text = print(t);
+      const li = h('li', { class: k === this.pos ? 'current' : '' },
+        h('span', { class: 'arrow' }, k === 0 ? ' ' : '⟶'), h('code', {}, text.length > 160 ? text.slice(0, 157) + '…' : text),
+        k > 0 ? h('span', { class: 'rulechain' }, r.steps[k - 1].rules[r.steps[k - 1].rules.length - 1]) : '');
+      li.addEventListener('click', () => { this.pos = k; this.render(); });
+      list.append(li);
+    }
+    if (n > shown) list.append(h('li', { class: 'muted' }, `… ${n - shown} more steps (use the slider)`));
+    this.panel.append(h('details', { class: 'trace-box', ...(n <= 40 ? { open: '' } : {}) }, h('summary', {}, `Trace (${n} step${n === 1 ? '' : 's'})`), list));
+    list.querySelector('.current')?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  private outcomeLine(r: Run): HTMLElement {
+    const p = h('div', { class: 'outcome' });
+    const good = r.outcome === 'value' || r.outcome === 'normal';
+    p.append(h('p', { class: `status ${good ? 'good' : 'bad'}` }, `Result: ${OUTCOME_TEXT[r.outcome]}`));
+    if (r.outcome === 'stuck') {
+      p.append(h('p', { class: 'hint' }, 'No rule applies, but this is not a value: the program went wrong. The highlighted part is where it is stuck.'));
+    } else if (r.outcome === 'diverged') {
+      p.append(h('p', { class: 'hint' }, 'The evaluator gave up. This program may run forever.'));
+    } else if (r.outcome === 'value' && isFull(this.strategy) === false && this.level === 'untyped') {
+      const nf = run(r.final, 'normal', this.defs, LIMITS);
+      const reading = nf.outcome === 'normal' ? readBack(nf.final, this.defs) : [];
+      p.append(h('p', { class: 'hint' }, 'Weak strategies stop at the first λ: they don\'t evaluate function bodies.'));
+      if (reading.length) p.append(h('p', {}, `Its normal form is ${reading.join(', ')}.`));
+    }
+    if (r.outcome === 'normal' && this.level === 'untyped') {
+      const reading = readBack(r.final, this.defs);
+      if (reading.length) p.append(h('p', {}, `This is ${reading.join(', ')}.`));
+    }
+    return p;
+  }
+
+  // ---------- Strategies ----------
+
+  private renderStrategies() {
+    if (!this.program?.main) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to run: end the program with an expression.'));
+      return;
+    }
+    const table = h('table', { class: 'strategies' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Strategy'), h('th', {}, 'Steps'), h('th', {}, 'Outcome'), h('th', {}, 'Result'))));
+    const body = h('tbody');
+    for (const s of STRATEGIES) {
+      const r = this.runWith(s.id)!;
+      const good = r.outcome === 'value' || r.outcome === 'normal';
+      let result = r.outcome === 'diverged' || r.outcome === 'too-big' ? '—' : print(r.final);
+      if (result.length > 70) result = result.slice(0, 67) + '…';
+      let reading: string[] = [];
+      if (this.level === 'untyped' && r.outcome === 'normal') reading = readBack(r.final, this.defs);
+      if (this.level === 'untyped' && r.outcome === 'value') {
+        const nf = run(r.final, 'normal', this.defs, LIMITS);
+        if (nf.outcome === 'normal') reading = readBack(nf.final, this.defs).map((x) => `normal form: ${x}`);
+      }
+      const tr = h('tr', {}, h('td', {}, s.name), h('td', { class: 'num' }, r.steps.length.toLocaleString('en')),
+        h('td', { class: good ? 'good' : 'bad' }, OUTCOME_TEXT[r.outcome]),
+        h('td', {}, h('code', {}, result), reading.length ? h('div', { class: 'muted small' }, reading.join(', ')) : ''));
+      tr.addEventListener('click', () => { this.strategy = s.id; this.tab = 'run'; this.pos = 0; this.render(); });
+      body.append(tr);
+    }
+    table.append(body);
+    this.panel.append(table, h('p', { class: 'hint' }, 'Click a row to step through that run.'));
+  }
+
+  // ---------- Types ----------
+
+  private renderTypes() {
+    const ok = this.checked.every((it) => it.type);
+    this.panel.append(h('p', { class: `status ${ok ? 'good' : 'bad'}` }, ok ? 'Well typed' : 'Ill typed'));
+    const list = h('ul', { class: 'types-list' });
+    for (const [i, it] of this.checked.entries()) {
+      const name = it.name ?? (this.level === 'arith' ? 'the program' : 'the result');
+      const li = h('li', {}, h('span', { class: 'ln' }, `line ${it.line}`), ' ', h('strong', {}, name), ' ');
+      if (it.type) li.append(h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, printType(it.type)));
+      else li.append(h('span', { class: 'bad' }, firstError(it.derivation)?.error ?? 'type error'));
+      if (this.tabs.includes('tree')) {
+        const b = h('button', { class: 'linkish' }, 'derivation');
+        b.addEventListener('click', () => { this.treeItem = i; this.tab = 'tree'; this.render(); });
+        li.append(' ', b);
+      }
+      list.append(li);
+    }
+    this.panel.append(list);
+  }
+
+  // ---------- Derivation ----------
+
+  private renderTree() {
+    if (!this.checked.length) return;
+    const idx = this.treeItem >= 0 ? this.treeItem : this.checked.length - 1;
+    if (this.checked.length > 1) {
+      const sel = h('select', { 'aria-label': 'Which definition' });
+      for (const [i, it] of this.checked.entries()) sel.append(h('option', { value: String(i) }, it.name ?? 'the result'));
+      sel.value = String(idx);
+      sel.addEventListener('change', () => { this.treeItem = Number(sel.value); this.render(); });
+      this.controls.append(h('label', {}, 'Derivation of ', sel));
+    }
+    const it = this.checked[idx];
+    const view = derivationView(it.derivation, { showCtx: this.level !== 'arith', foldBelow: 7 });
+    this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(view)));
+    this.panel.append(h('p', { class: 'hint' }, this.level === 'arith'
+      ? 'Read it bottom-up: each judgment holds because of the ones above its bar. Click a judgment to fold it.'
+      : 'Γ lists the variables bound by λ. Definitions are part of the context too, but are not shown. Click a judgment to fold it.'));
+  }
+
+  // ---------- de Bruijn ----------
+
+  private renderDeBruijn() {
+    const rows: [string, Term][] = this.program!.defs.map((d) => [d.name, d.term]);
+    if (this.program!.main) rows.push(['the result', this.program!.main.term]);
+    const table = h('table', { class: 'debruijn' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'with names'), h('th', {}, 'with indices'))));
+    const body = h('tbody');
+    for (const [name, t] of rows) body.append(h('tr', {}, h('td', {}, h('strong', {}, name)), h('td', {}, h('code', {}, print(t))), h('td', {}, h('code', {}, deBruijn(t)))));
+    table.append(body);
+    this.panel.append(table, h('p', { class: 'hint' }, 'Each bound variable becomes the number of λs between it and its binder; names of definitions stay as they are.'));
+  }
+}
+
+customElements.define('tt-lab', Lab);

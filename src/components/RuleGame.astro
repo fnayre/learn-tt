@@ -1,0 +1,27 @@
+---
+// Build a typing derivation goal-first, one rule at a time (chapter 3).
+interface Props { caption?: string }
+const { caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-rules><noscript>This widget needs JavaScript.</noscript></tt-rules>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/rules';
+</script>
+
+<style is:global>
+  tt-rules .toolbar select { max-width: 100%; font-family: var(--mono); font-size: 0.82rem; }
+  tt-rules .custom { margin-bottom: 0.4rem; font-family: var(--mono); }
+  tt-rules .dt-scroll { min-height: 4rem; display: flex; justify-content: center; }
+  tt-rules .msg { min-height: 2.4em; }
+  tt-rules .msg p { margin: 0.3em 0; }
+  tt-rules .msg .hint { font-size: 0.88rem; }
+  tt-rules .argform { font-family: var(--mono); }
+  tt-rules .palette { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  tt-rules .rule { display: inline-flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.35rem 0.7rem !important; font-size: 0.85rem !important; }
+  tt-rules .rule .katex { font-size: 1.25em; }
+  tt-rules .rule-name { font-variant: small-caps; color: var(--muted); font-size: 0.75rem; }
+</style>

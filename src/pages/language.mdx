@@ -1,0 +1,63 @@
+---
+layout: ../layouts/Page.astro
+title: Language reference
+---
+
+The widgets of this course run small languages that share one syntax. Each chapter uses a **level** of it: the level says which constructs are allowed.
+
+| Level | Chapter | Allowed |
+|-------|---------|---------|
+| arith | 1 | `true`, `false`, `if … then … else …`, numbers, `succ`, `pred`, `iszero` |
+| untyped | 2 | variables, `\x. t`, application, definitions; numbers are Church numerals |
+| stlc | 3 | everything above; every λ declares the type of its parameter |
+
+## Programs
+
+A program is a list of items. An item starts on a line that is **not indented**; indented lines continue the item above. Items are definitions, and at most one final expression, which is what the program computes.
+
+```
+-- a comment runs to the end of the line
+let twice = \f:Nat->Nat. \x:Nat.
+  f (f x)
+twice (\n:Nat. succ n) 0
+```
+
+Definitions are abbreviations: a name can only be used after its definition, and a definition can't mention itself (recursion comes from fixed-point combinators in chapter 2, and from `fix` in chapter 4). During evaluation, a name is replaced by its definition when it is needed, in a step called δ (delta).
+
+## Terms
+
+| Syntax | Meaning |
+|--------|---------|
+| `x` | a variable |
+| `\x. t` or `λx. t` | a function of `x` (untyped) |
+| `\x:T. t` | a function whose parameter has type `T` |
+| `\x y z. t` | short for `\x. \y. \z. t` |
+| `\(x:Nat) (f:Nat->Nat). t` | several typed parameters |
+| `t u` | application; `t u v` is `(t u) v` |
+| `true`, `false` | booleans |
+| `if t then u else v` | conditional |
+| `0`, `1`, `2`, … | numbers: `succ (succ 0)` is written `2` |
+| `succ t`, `pred t`, `iszero t` | successor, predecessor (`pred 0` is `0`), test for zero |
+
+A λ and an `if` extend as far to the right as possible: `\x. f x y` is `\x. (f x y)`. Application binds tighter than anything else. `succ`, `pred` and `iszero` take one argument, written like an application: `succ (pred x)`. They are not functions themselves: to pass "successor" as an argument, write `\n:Nat. succ n`.
+
+In the untyped level, `true`, `if`, `succ`, … are ordinary names you can define yourself, and the number `n` stands for the Church numeral `\f x. f (… (f x))` with `n` applications of `f`.
+
+## Types
+
+| Syntax | Meaning |
+|--------|---------|
+| `Bool` | booleans |
+| `Nat` | natural numbers |
+| `T -> U` or `T → U` | functions from `T` to `U`; `A -> B -> C` is `A -> (B -> C)` |
+
+## Evaluation strategies
+
+| Strategy | Evaluates arguments first? | Evaluates under λ? |
+|----------|------|------|
+| call-by-value | yes | no |
+| call-by-name | no | no |
+| normal order | no (leftmost-outermost redex first) | yes |
+| applicative order | yes (leftmost-innermost redex first) | yes |
+
+Chapters 1 and 3 use call-by-value, the strategy of most programming languages. Chapter 2 compares all four.
