@@ -1,0 +1,162 @@
+# Learn Type Theory: course plan
+
+An interactive course on type systems and type theory for programmers, from "why
+types?" to dependent types, linear types and separation logic. It follows the
+format of [Learn Abstract Interpretation](https://github.com/yelouafi/learn-abstract-interpretation):
+prose chapters in MDX, a tested TypeScript implementation in `src/lib`, and widgets
+that run that implementation in the browser.
+
+## The backbone
+
+The course is held together by one idea: **you implement the type checker, one
+language at a time**. Every chapter adds one feature to a family of small
+languages that share a syntax, a parser, an evaluator and a derivation-tree
+renderer. Each chapter's playground runs that chapter's real checker, so every
+rule the text states is a rule the reader can poke at.
+
+```
+arith → untyped λ → STLC → STLC + data → HM → System F → Fω → λΠ → CoC → mini proof assistant
+                       └──→ linear λ → ownership → Hoare logic → separation logic
+```
+
+Curry–Howard is the turning point. In Part II the playground starts showing
+proof trees next to programs; from Part V on, the reader stops writing programs
+and starts writing proofs, in the same editor, with the same checker.
+
+## Audience and tone
+
+- Programmers who know at least one typed language (TypeScript, Rust, Haskell,
+  OCaml, Java…). No prior logic or PL theory is assumed.
+- Every new formal notion is introduced through code first, then stated
+  precisely in a **Math insight** box.
+- Unlike the abstract interpretation course, proofs are part of the subject.
+  Short proofs (or proof sketches) go in the text or in a "Why it's true"
+  collapsible; long pen-and-paper proofs (type safety, logical relations) are
+  given in full in collapsible sections. From Part II on, many proofs become
+  programs the reader writes in the playground.
+- Each chapter ends with exercises (solutions hidden) and a **Go deeper** box
+  pointing to the books.
+
+## Curriculum
+
+Status: ✅ written · 🚧 in progress · ⬜ planned
+
+### Part I · Foundations
+
+| # | Chapter | Language | Key ideas | Status |
+|---|---------|----------|-----------|--------|
+| 1 | Why types? | arith (booleans + naturals) | small-step semantics, stuck terms, a first type system, soundness vs completeness, false alarms, Rice's theorem, "well-typed programs don't go wrong" | ✅ |
+| 2 | The untyped λ-calculus | untyped λ | syntax, α-equivalence, capture-avoiding substitution, β-reduction, evaluation strategies, Church encodings, Y combinator, confluence (Church–Rosser), de Bruijn indices | ✅ |
+| 3 | The simply typed λ-calculus | STLC + Bool/Nat | judgments, contexts, inference rules, derivation trees, building derivations goal-first, uniqueness of types, inversion, why `λx. x x` has no type | ✅ |
+| 4 | Type safety | STLC + data | progress and preservation, canonical forms, substitution lemma; unit, pairs, sums, records, `let`, `fix`; how adding a feature (or an unsound rule) breaks safety | ⬜ |
+| 5 | Normalization | STLC | every well-typed STLC term terminates; why naive induction fails; Tait's method and logical relations; `fix` breaks it | ⬜ |
+
+### Part II · Logic
+
+| # | Chapter | Language | Key ideas | Status |
+|---|---------|----------|-----------|--------|
+| 6 | Propositions as types | STLC + products/sums/empty | natural deduction, proof trees ≅ derivations, ∧ ∨ → ⊥ as types, proof normalization = β-reduction, intuitionistic logic, BHK interpretation | ⬜ |
+| 7 | Classical logic and control | STLC + `callcc` | Peirce's law as the type of `call/cc`, double-negation translation = CPS, λμ in a nutshell | ⬜ |
+
+### Part III · Polymorphism and abstraction
+
+| # | Chapter | Language | Key ideas | Status |
+|---|---------|----------|-----------|--------|
+| 8 | Type inference (Hindley–Milner) | ML core | constraints, unification, let-polymorphism, algorithm W (short: the abstract interpretation course covers it at length) | ⬜ |
+| 9 | System F | System F | ∀ types, type abstraction/application, typed Church encodings, impredicativity, undecidability of inference, second-order logic | ⬜ |
+| 10 | Parametricity | System F | relational interpretation of types, "Theorems for free!", free theorems derived from signatures | ⬜ |
+| 11 | Existential types | System F + ∃ | abstract data types, modules and interfaces, information hiding, encoding ∃ with ∀ | ⬜ |
+| 12 | Type operators and kinds | Fω | type-level functions, kinds, a λ-calculus one level up, type-level computation | ⬜ |
+
+### Part IV · Type systems in practice
+
+| # | Chapter | Language | Key ideas | Status |
+|---|---------|----------|-----------|--------|
+| 13 | Subtyping | STLC + records + <: | subsumption, width/depth subtyping, variance, arrays and mutability, why TypeScript is deliberately unsound, bounded quantification | ⬜ |
+| 14 | Recursive types | STLC + μ | lists and trees, iso- vs equi-recursive types, typing the Y combinator again, coinduction in one page | ⬜ |
+| 15 | Bidirectional type checking | STLC + annotations | checking vs synthesis, where annotations are needed, how real checkers are written; teaser: gradual typing | ⬜ |
+
+### Part V · Dependent types
+
+| # | Chapter | Language | Key ideas | Status |
+|---|---------|----------|-----------|--------|
+| 16 | Types that depend on values | λΠ | Π and Σ types, vectors with a length, predicate logic as types (∀ and ∃) | ⬜ |
+| 17 | The λ-cube and the Calculus of Constructions | CoC | the three axes of the cube, `Type : Type`?, CoC, impredicative encodings of data | ⬜ |
+| 18 | Implementing dependent types | CoC | normalization by evaluation, definitional equality, conversion checking, bidirectional checking with dependent types | ⬜ |
+| 19 | Inductive types | CoC + inductives | inductive families, eliminators, induction as recursion, structural recursion, positivity | ⬜ |
+| 20 | Equality | CoC + Id | the identity type, J, propositional vs definitional equality, transport; a glimpse of HoTT and univalence | ⬜ |
+| 21 | A tiny proof assistant (capstone) | CoC + inductives + holes | holes and goals, elaboration, universes, Girard's paradox, proving theorems about lists in the browser | ⬜ |
+
+### Part VI · Resources and the heap
+
+| # | Chapter | Language | Key ideas | Status |
+|---|---------|----------|-----------|--------|
+| 22 | Substructural types | linear λ | structural rules (weakening, contraction, exchange), linear and affine types, linear logic's ⊗ ⅋ ! | ⬜ |
+| 23 | Ownership and borrowing | affine λ + regions | Rust's model as an affine type system, borrows and lifetimes as regions | ⬜ |
+| 24 | Hoare logic | imperative | pre/postconditions, weakest preconditions, loop invariants | ⬜ |
+| 25 | Separation logic | imperative + heap | `*` and the frame rule, heap diagrams, verifying in-place list reversal, connection to linear types | ⬜ |
+| 26 | Beyond | — | effects and monads, algebraic effects, session types, quantitative type theory, Iris, where to go next | ⬜ |
+
+## Implementation
+
+### Stack
+
+Same as the abstract interpretation course: Astro + MDX, KaTeX for math,
+CodeMirror 6 for editors, Vitest for tests, deployed to GitHub Pages.
+Widgets are framework-free custom elements in `src/scripts`.
+
+### The language family (`src/lib`)
+
+One surface syntax, one AST, restricted by a **language level**. Each level
+enables a set of constructs and a set of typing rules.
+
+- `syntax.ts`: terms and types, free variables, α-equivalence,
+  capture-avoiding substitution.
+- `parser.ts`: lexer + recursive-descent parser for programs (top-level
+  definitions and a final expression), terms and types.
+- `print.ts`: pretty-printer with minimal parentheses, numeral sugar.
+- `eval.ts`: small-step reduction with named rules (`E-AppAbs`, `E-IfTrue`…),
+  four strategies (call-by-value, call-by-name, normal order, applicative
+  order), lazy unfolding of definitions (δ-steps), stuck-term detection.
+- `church.ts`: decoding Church numerals and booleans, matching normal forms
+  against definitions.
+- `debruijn.ts`: de Bruijn indices.
+- `typecheck.ts`: type checking as **derivation trees**, with errors located
+  at the failing node.
+- `builder.ts`: goal-directed derivation building (the rule game of chapter 3).
+
+Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
+`nbe.ts`, `linear.ts`, `seplogic.ts`…) rather than growing one checker.
+
+### Widgets
+
+| Widget | Chapters | What it does |
+|--------|----------|--------------|
+| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree) |
+| SafetyGrid | 1 | sorts programs into "goes wrong?" × "accepted?", showing soundness and false alarms |
+| RuleGame | 3 | build a typing derivation goal-first by picking rules |
+| ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |
+| BreakIt | 4 | add an unsound rule and find a well-typed program that gets stuck |
+| Unify / NbE steppers | 8, 18 | step through unification, normalization by evaluation |
+| Goals | 19–21 | holes and goal display for the proof assistant |
+| HeapDiagram | 24–25 | heaps, `*` splitting, the frame rule |
+
+### Conventions
+
+- Rules are named as in Pierce's *Types and Programming Languages*
+  (`T-App`, `E-AppAbs`…) so readers can cross-reference.
+- Prose never depends on file or function names; those go in "In the code"
+  boxes.
+- Every example program used in a chapter lives in `src/lib/examples.ts` and is
+  tested.
+
+## Books
+
+- Benjamin C. Pierce, *Types and Programming Languages* (MIT Press, 2002), the main reference for Parts I, III and IV
+- Robert Harper, *Practical Foundations for Programming Languages* (2nd ed., 2016)
+- Morten Heine Sørensen & Paweł Urzyczyn, *Lectures on the Curry–Howard Isomorphism* (2006), Part II
+- Philip Wadler, *Propositions as Types* (CACM, 2015)
+- Benjamin C. Pierce (ed.), *Advanced Topics in Types and Programming Languages* (2005), Parts IV and VI
+- *The HoTT Book* (2013), chapter 20
+- Peter O'Hearn, *Separation Logic* (CACM, 2019); John Reynolds, *Separation Logic: A Logic for Shared Mutable Data Structures* (LICS 2002)
+- Software Foundations, volumes 1–2 (Pierce et al.), for mechanized versions of the proofs

@@ -1,0 +1,53 @@
+export interface Chapter {
+  n: number;
+  part: string;
+  slug: string;
+  title: string;
+  blurb: string;
+  ready: boolean;
+}
+
+const I = 'Foundations', II = 'Logic', III = 'Polymorphism and abstraction', IV = 'Type systems in practice', V = 'Dependent types', VI = 'Resources and the heap';
+
+export const CHAPTERS: Chapter[] = [
+  { n: 1, part: I, slug: '01-why', title: 'Why types?', blurb: 'A tiny language that can go wrong, a type system that predicts when it will, and the promise every type system makes: well-typed programs don’t go wrong.', ready: true },
+  { n: 2, part: I, slug: '02-lambda', title: 'The untyped λ-calculus', blurb: 'Three constructs, and nothing else: functions, variables, application. Enough for booleans, numbers, pairs and recursion, and for programs that never stop.', ready: true },
+  { n: 3, part: I, slug: '03-stlc', title: 'The simply typed λ-calculus', blurb: 'Types for functions: contexts, typing rules, and derivation trees you build yourself. What types forbid, and what that buys.', ready: true },
+  { n: 4, part: I, slug: '04-safety', title: 'Type safety', blurb: 'Progress and preservation, proved. Products, sums, let and fix, and what happens to the proof when a rule is wrong.', ready: false },
+  { n: 5, part: I, slug: '05-normalization', title: 'Normalization', blurb: 'Every well-typed STLC program terminates. Why the obvious proof fails, and logical relations, the technique that works.', ready: false },
+  { n: 6, part: II, slug: '06-curry-howard', title: 'Propositions as types', blurb: 'Natural deduction is the STLC in disguise: proofs are programs, and simplifying a proof is running it.', ready: false },
+  { n: 7, part: II, slug: '07-classical', title: 'Classical logic and control', blurb: 'call/cc has the type of Peirce’s law; the double-negation translation is the CPS transform.', ready: false },
+  { n: 8, part: III, slug: '08-inference', title: 'Type inference', blurb: 'Hindley–Milner: types without annotations, by unification, and let-polymorphism.', ready: false },
+  { n: 9, part: III, slug: '09-system-f', title: 'System F', blurb: 'Polymorphism as an explicit λ over types. Typed Church encodings, impredicativity, and why inference becomes undecidable.', ready: false },
+  { n: 10, part: III, slug: '10-parametricity', title: 'Parametricity', blurb: 'A polymorphic function can’t inspect its type argument, so its type alone tells you what it does: theorems for free.', ready: false },
+  { n: 11, part: III, slug: '11-existentials', title: 'Existential types', blurb: 'Abstract data types, modules and interfaces, and information hiding, as a quantifier.', ready: false },
+  { n: 12, part: III, slug: '12-kinds', title: 'Type operators and kinds', blurb: 'Fω: functions from types to types, and a λ-calculus one level up.', ready: false },
+  { n: 13, part: IV, slug: '13-subtyping', title: 'Subtyping', blurb: 'Subsumption, records, variance, and why TypeScript is unsound on purpose.', ready: false },
+  { n: 14, part: IV, slug: '14-recursive', title: 'Recursive types', blurb: 'Lists and trees, μ-types, iso- versus equi-recursive types, and typing the Y combinator after all.', ready: false },
+  { n: 15, part: IV, slug: '15-bidirectional', title: 'Bidirectional type checking', blurb: 'Checking and synthesis: how real type checkers are written, and where annotations are needed.', ready: false },
+  { n: 16, part: V, slug: '16-pi-sigma', title: 'Types that depend on values', blurb: 'Π and Σ types, vectors that know their length, and predicate logic as types.', ready: false },
+  { n: 17, part: V, slug: '17-coc', title: 'The Calculus of Constructions', blurb: 'The λ-cube’s three axes, and the calculus at its top corner.', ready: false },
+  { n: 18, part: V, slug: '18-nbe', title: 'Implementing dependent types', blurb: 'Normalization by evaluation, definitional equality, and a dependent type checker.', ready: false },
+  { n: 19, part: V, slug: '19-inductive', title: 'Inductive types', blurb: 'Inductive families and eliminators: recursion and induction are the same thing.', ready: false },
+  { n: 20, part: V, slug: '20-equality', title: 'Equality', blurb: 'The identity type, J, transport, and a glimpse of homotopy type theory.', ready: false },
+  { n: 21, part: V, slug: '21-proof-assistant', title: 'A tiny proof assistant', blurb: 'Holes, goals, universes and Girard’s paradox: proving theorems in the browser.', ready: false },
+  { n: 22, part: VI, slug: '22-substructural', title: 'Substructural types', blurb: 'Drop weakening and contraction: linear and affine types, and linear logic.', ready: false },
+  { n: 23, part: VI, slug: '23-ownership', title: 'Ownership and borrowing', blurb: 'Rust’s model as an affine type system with regions.', ready: false },
+  { n: 24, part: VI, slug: '24-hoare', title: 'Hoare logic', blurb: 'Pre- and postconditions, weakest preconditions, and loop invariants.', ready: false },
+  { n: 25, part: VI, slug: '25-separation', title: 'Separation logic', blurb: 'The separating conjunction and the frame rule: local reasoning about the heap.', ready: false },
+  { n: 26, part: VI, slug: '26-beyond', title: 'Beyond', blurb: 'Effects, session types, quantitative type theory, Iris, and where to go next.', ready: false },
+];
+
+export const PARTS = [...new Set(CHAPTERS.map((c) => c.part))];
+
+/** The project's source code: the checkers, the site and the tests. */
+export const REPO = 'https://github.com/fnayre/learn-tt';
+
+export function url(path = '') {
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+  return `${base}/${path.replace(/^\//, '')}`;
+}
+
+export function chapterUrl(c: Chapter) {
+  return url(`chapters/${c.slug}/`);
+}

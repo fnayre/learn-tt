@@ -1,0 +1,99 @@
+// Rendering derivation trees: premises above a bar, the conclusion below, the rule's name on the right.
+
+import { print, printContext, printType } from '../lib/print';
+import type { Step } from '../lib/eval';
+import { type Term, type Type, subtermAt } from '../lib/syntax';
+import type { Ctx, Derivation } from '../lib/typecheck';
+import { h } from './dom';
+
+export interface ViewNode {
+  conclusion: HTMLElement;
+  /** The rule's name; null for an open goal (no bar yet). */
+  rule: string | null;
+  /** A side condition shown above the bar of a leaf, e.g. "x:Nat ∈ Γ". */
+  side?: string;
+  premises: ViewNode[];
+  state?: 'ok' | 'error' | 'open' | 'selected' | 'blocked';
+  message?: string;
+  onClick?: () => void;
+  /** Hide premises behind a "⋯" (toggled by clicking the conclusion when there's no onClick). */
+  collapsed?: boolean;
+}
+
+export function judgment(ctx: Ctx, term: Term, type: Type | null | string, opts: { showCtx?: boolean } = {}): HTMLElement {
+  const parts: (Node | string)[] = [];
+  if (opts.showCtx !== false) {
+    if (ctx.length) parts.push(h('span', { class: 'j-ctx' }, printContext(ctx)), ' ');
+    else parts.push(h('span', { class: 'j-ctx muted' }, 'Γ'), ' ');
+    parts.push(h('span', { class: 'j-turn' }, '⊢'), ' ');
+  }
+  parts.push(h('span', { class: 'j-term' }, print(term)));
+  parts.push(h('span', { class: 'j-colon' }, ' : '));
+  const ty = type === null ? '?' : typeof type === 'string' ? type : printType(type);
+  parts.push(h('span', { class: type === null ? 'j-type unknown' : 'j-type' }, ty));
+  return h('span', { class: 'judgment' }, ...parts);
+}
+
+export function renderTree(n: ViewNode): HTMLElement {
+  const el = h('div', { class: `dt ${n.state ?? ''}` });
+  let collapsed = !!n.collapsed;
+  const prem = h('div', { class: 'dt-prem' });
+  const fill = () => {
+    prem.replaceChildren();
+    if (collapsed && n.premises.length) prem.append(h('span', { class: 'dt-more', title: 'show the premises' }, '⋯'));
+    else if (n.premises.length) prem.append(...n.premises.map(renderTree));
+    else if (n.side) prem.append(h('span', { class: 'dt-side' }, n.side));
+  };
+  fill();
+  if (n.rule !== null) {
+    el.append(prem, h('div', { class: 'dt-bar' }), h('span', { class: 'dt-rule' }, n.rule));
+  }
+  const concl = h('div', { class: 'dt-concl' }, n.conclusion);
+  if (n.onClick) {
+    concl.classList.add('clickable');
+    concl.addEventListener('click', (e) => { e.stopPropagation(); n.onClick!(); });
+  } else if (n.premises.length) {
+    concl.classList.add('toggle');
+    concl.title = 'click to fold or unfold the premises';
+    concl.addEventListener('click', (e) => { e.stopPropagation(); collapsed = !collapsed; fill(); });
+  }
+  el.append(concl);
+  if (n.message) el.append(h('div', { class: 'dt-msg' }, n.message));
+  return el;
+}
+
+/** A typing derivation as a view tree. `foldBelow`: collapse nodes deeper than this. */
+export function derivationView(d: Derivation, opts: { showCtx?: boolean; foldBelow?: number } = {}, depth = 0): ViewNode {
+  return {
+    conclusion: judgment(d.ctx, d.term, d.type, opts),
+    rule: d.rule,
+    side: d.side,
+    premises: d.premises.map((p) => derivationView(p, opts, depth + 1)),
+    state: d.error ? 'error' : d.type ? 'ok' : 'blocked',
+    message: d.error,
+    collapsed: opts.foldBelow !== undefined && depth >= opts.foldBelow && !hasError(d),
+  };
+}
+
+function hasError(d: Derivation): boolean {
+  return !!d.error || d.premises.some(hasError);
+}
+
+/** The derivation of one evaluation step: a congruence rule per level, the computation rule on top. */
+export function stepView(s: Step): ViewNode {
+  let node: ViewNode | null = null;
+  for (let k = s.path.length; k >= 0; k--) {
+    const prefix = s.path.slice(0, k);
+    const before = subtermAt(s.before, prefix), after = subtermAt(s.after, prefix);
+    const concl = h('span', { class: 'judgment' },
+      h('span', { class: 'j-term' }, print(before)), h('span', { class: 'j-turn' }, '  ⟶  '), h('span', { class: 'j-term' }, print(after)));
+    node = {
+      conclusion: concl,
+      rule: s.rules[k],
+      side: k === s.path.length && s.unfolded ? `${s.unfolded} is defined above` : undefined,
+      premises: node ? [node] : [],
+      state: 'ok',
+    };
+  }
+  return node!;
+}

@@ -1,0 +1,231 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 03-stlc
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+import RuleGame from '../../components/RuleGame.astro';
+
+Chapter 1 had data and types but no functions. Chapter 2 had functions and nothing else. This chapter puts them together: λ-abstraction and application, next to chapter 1's booleans and numbers. With built-in data, programs can go wrong again: `succ (λx. x)` is stuck, and so is `true 0`. We'll extend chapter 1's type system to rule this out, and in doing so, meet the central notions of the whole course: **contexts**, **judgments** and **derivations**.
+
+The result is the **simply typed λ-calculus** (STLC), introduced by Alonzo Church in 1940. Almost every typed functional language is the STLC plus features. And, as chapter 6 will show, it's also a system of logic.
+
+## Types for functions
+
+We need a type for functions. A function that takes a `Nat` and returns a `Bool`, like `λn. iszero n`, has type $\mathsf{Nat} \to \mathsf{Bool}$. The types are:
+
+$$
+T ::= \mathsf{Bool} \mid \mathsf{Nat} \mid T \to T
+$$
+
+The arrow associates to the right, like currying: $\mathsf{Nat} \to \mathsf{Nat} \to \mathsf{Bool}$ is $\mathsf{Nat} \to (\mathsf{Nat} \to \mathsf{Bool})$, a function that takes a number and returns a function that takes a number. A function that *takes* a function is written with parentheses: `twice = λf. λx. f (f x)`, on numbers, has type $(\mathsf{Nat} \to \mathsf{Nat}) \to \mathsf{Nat} \to \mathsf{Nat}$.
+
+What is the type of `λx. x`? It could be $\mathsf{Nat} \to \mathsf{Nat}$, or $\mathsf{Bool} \to \mathsf{Bool}$, or $(\mathsf{Nat} \to \mathsf{Bool}) \to (\mathsf{Nat} \to \mathsf{Bool})$: infinitely many. To keep things simple, the STLC asks the programmer to say which: every λ **annotates** its parameter with a type, `λx:Nat. x`. In the widgets, write `\x:Nat. x`. This is called the **Church style**, or explicitly typed. In chapter 8 we'll drop the annotations and have the checker *infer* them (the **Curry style**), and in chapter 9 we'll see how to give `λx. x` a single type that covers all of them.
+
+## Typing open terms: contexts
+
+In chapter 1, a typing rule looked at a term and the types of its parts. Now we have a problem. To type `λx:Nat. succ x`, we have to type its body `succ x`, which means typing `x`. But on its own, `x` has no type: it's a variable, and its type depends on where it is bound.
+
+The solution is to type terms *under assumptions*. A **context** $\Gamma$ is a list of variables with their types, like $x{:}\mathsf{Nat},\ f{:}\mathsf{Nat} \to \mathsf{Bool}$. The typing judgment becomes
+
+$$
+\Gamma \vdash t : T
+$$
+
+read "in context $\Gamma$, the term $t$ has type $T$". The symbol $\vdash$ (*turnstile*) separates assumptions from conclusion. A closed program is typed in the empty context: $\vdash t : T$. We also write $\Gamma, x{:}T$ for $\Gamma$ extended with $x{:}T$ (if $x$ was already in $\Gamma$, the new one shadows it).
+
+## The typing rules
+
+Three new rules, one per construct of the λ-calculus:
+
+$$
+\textsf{T-Var}\ \dfrac{x : T \in \Gamma}{\Gamma \vdash x : T}
+\qquad\qquad
+\textsf{T-Abs}\ \dfrac{\Gamma, x : T_1 \vdash t : T_2}{\Gamma \vdash \lambda x{:}T_1.\ t : T_1 \to T_2}
+\qquad\qquad
+\textsf{T-App}\ \dfrac{\Gamma \vdash t_1 : T_1 \to T_2 \quad \Gamma \vdash t_2 : T_1}{\Gamma \vdash t_1\ t_2 : T_2}
+$$
+
+- **T-Var**: a variable has the type the context gives it. This is the only rule that looks at $\Gamma$.
+- **T-Abs**: to type a function, type its body under the extra assumption that the parameter has the annotated type. If the body has type $T_2$, the function has type $T_1 \to T_2$. This is the only rule that changes $\Gamma$.
+- **T-App**: a function from $T_1$ to $T_2$, applied to an argument of type $T_1$, gives a $T_2$. The argument's type must match the parameter's type exactly.
+
+Chapter 1's rules stay, with a $\Gamma$ added on both sides that they pass along unchanged. For instance:
+
+$$
+\textsf{T-If}\ \dfrac{\Gamma \vdash t_1 : \mathsf{Bool} \quad \Gamma \vdash t_2 : T \quad \Gamma \vdash t_3 : T}{\Gamma \vdash \mathsf{if}\ t_1\ \mathsf{then}\ t_2\ \mathsf{else}\ t_3 : T}
+$$
+
+Here is a derivation for `twice`, built by the checker. The context grows as we go up through the λs (T-Abs), and the leaves are variables looked up in the context (T-Var):
+
+<Lab level="stlc" tabs="tree,types,run" example="st-twice" examples="st-twice,st-bool,st-compose,st-k" />
+
+Use the menu above the derivation to look at the derivation of each definition. Definitions are typed in order, and each one's type is available to the definitions below it, as if it were an extra assumption in $\Gamma$. (The widget doesn't list them in $\Gamma$, to keep the trees readable.)
+
+<Insight title="Judgments, rules and derivations">
+A **judgment** is a statement we may or may not be able to establish, like $\Gamma \vdash t : T$. The **typing relation** is the set of judgments that have a derivation: the smallest relation closed under the rules, exactly like the evaluation relation of chapter 1.
+
+A **derivation** is a finite tree whose nodes are judgments, such that each node follows from its children by one rule (leaves follow from axioms, or from side conditions like $x : T \in \Gamma$). We say $\Gamma \vdash t : T$ is **derivable**, or simply that it holds, when such a tree exists.
+
+Derivations are first-class objects of the theory: proofs about the type system are by induction on them, and from chapter 6 on they will turn out to be proofs in logic.
+</Insight>
+
+## Build a derivation yourself
+
+A type checker builds derivations bottom-up, from the subterms' types to the whole term's type. You can also read the rules in the other direction, **goal-first**: to prove $\Gamma \vdash t : T$, pick a rule whose conclusion matches, and its premises become new goals. Keep going until no goal is left.
+
+In the game below, click a goal (the dashed boxes), then a rule. If the rule's conclusion doesn't match the goal, you'll be told why. Pay attention to **T-App**.
+
+<RuleGame />
+
+T-App is the odd one out. Its premises mention a type, $T_1$, that doesn't appear in its conclusion $\Gamma \vdash t_1\ t_2 : T_2$. Reading the rule goal-first, you have to *guess* the argument's type. Try a wrong guess in goal 4: you get premises that you can't prove, and you must undo.
+
+A type checker doesn't guess. It **synthesizes** the argument's type, by typing $t_2$ first, bottom-up. That's always possible in the STLC because of the annotations: the only place a type has to be invented is a λ's parameter, and the annotation provides it. This is a theme for later. In chapter 8, without annotations, the guesses become unknowns solved by unification. In chapter 15, we'll split typing into two modes, **checking** (the type is given, as in this game) and **synthesis** (the type is computed, as in the checker), which is how most real type checkers are organized.
+
+Goal 7 can't be proven: `(λx:Bool. x) 0` is ill typed, and no choice of $T_1$ will close both premises.
+
+## Properties of the rules
+
+The rules are still **syntax-directed**: one rule for each form of term. That's what made the game easy once you saw the term's shape, and it gives us, almost for free, the following facts.
+
+<Insight title="Inversion and uniqueness">
+**Inversion lemma** (reading the rules backwards):
+
+- if $\Gamma \vdash x : T$, then $x : T \in \Gamma$;
+- if $\Gamma \vdash \lambda x{:}T_1.\ t : T$, then $T = T_1 \to T_2$ for some $T_2$ with $\Gamma, x{:}T_1 \vdash t : T_2$;
+- if $\Gamma \vdash t_1\ t_2 : T_2$, then there is a $T_1$ with $\Gamma \vdash t_1 : T_1 \to T_2$ and $\Gamma \vdash t_2 : T_1$;
+- and similarly for the other constructs.
+
+Each case holds because only one rule could have produced that conclusion.
+
+**Uniqueness of types**: in a given context, a term has at most one type, and if it has one, it has exactly one derivation.
+
+Both depend on the annotations. Without them, `λx. x` would have infinitely many types.
+</Insight>
+
+Two more properties are used everywhere, especially in chapter 4's safety proof. **Weakening**: if $\Gamma \vdash t : T$, then $\Gamma, x{:}S \vdash t : T$ for a fresh $x$; extra assumptions don't hurt. **Substitution**: if $\Gamma, x{:}S \vdash t : T$ and $\Gamma \vdash s : S$, then $\Gamma \vdash [x \mapsto s]\,t : T$; replacing a variable by a term of its type preserves typing. The substitution lemma is exactly what makes β-reduction type-safe. (In chapter 22, we'll meet type systems where weakening is *forbidden*, so that every variable must be used, which is how you get linear types and Rust's ownership.)
+
+## Running typed programs
+
+Evaluation is call-by-value, with chapter 1's rules for booleans and numbers, plus:
+
+$$
+\textsf{E-App1}\ \dfrac{t_1 \longrightarrow t_1'}{t_1\ t_2 \longrightarrow t_1'\ t_2}
+\qquad
+\textsf{E-App2}\ \dfrac{t_2 \longrightarrow t_2'}{v_1\ t_2 \longrightarrow v_1\ t_2'}
+\qquad
+\textsf{E-AppAbs}\ (\lambda x{:}T.\ t)\ v \longrightarrow [x \mapsto v]\,t
+$$
+
+where $v$ is a value: a λ, a boolean or a numeral. First evaluate the function, then the argument, then substitute. Note that **evaluation ignores the types**: E-AppAbs doesn't look at $T$. Types are a static discipline; at run time they could be erased without changing anything.
+
+<Lab level="stlc" tabs="run,types,tree" example="st-goes-wrong" examples="st-goes-wrong,st-bad-arg,st-twice,st-bool" />
+
+*Caught before it runs* is rejected by the checker. Because evaluation ignores types, you can still run it: it takes a few steps, then gets stuck at `succ true`. That's the run that type safety, which holds for the STLC, promises never to happen to a well-typed program. Run the well-typed examples: they always end with a value.
+
+<Insight title="Type erasure">
+Define $\mathit{erase}(t)$ as $t$ with every annotation removed: $\mathit{erase}(\lambda x{:}T.\ t) = \lambda x.\ \mathit{erase}(t)$. Then $t \longrightarrow t'$ in the STLC exactly when $\mathit{erase}(t) \longrightarrow \mathit{erase}(t')$ in the untyped calculus (with booleans and numbers).
+
+So the types are a **static** property, a property of the program text, verified once, before running. Most compiled languages work this way. TypeScript is the extreme case, since its types are erased to plain JavaScript. Other designs keep some type information at run time (Java's casts, reflection, Haskell's type classes passed as dictionaries), but in the STLC, nothing is needed.
+</Insight>
+
+## What types take away
+
+Recall Ω's ingredient, self-application `λx. x x`. Can it have a type? Suppose `λx:A. x x` is typable. Inversion on T-Abs: the body `x x` has some type $B$ in context $x{:}A$. Inversion on T-App: the function `x` must have a type $C \to B$, and the argument `x` must have type $C$. But by T-Var, both have type $A$. So $A = C \to B$ and $A = C$, therefore $A = A \to B$. No type is equal to an arrow containing itself (types are finite trees), so there's no such $A$.
+
+<Lab level="stlc" tabs="types,tree" example="st-self" examples="st-self,st-false-alarm" />
+
+No self-application means no Ω and no Y combinator. In fact, much more is true:
+
+<Insight title="Strong normalization">
+**Theorem** (Tait, 1967): every well-typed term of the STLC terminates, whatever the evaluation strategy, even when reducing under λ.
+
+So the STLC is *not* Turing complete. It's a language where every program halts, which is excellent for a logic (chapter 6) and too restrictive for a programming language. Real languages add general recursion back with a built-in fixed-point operator `fix` (chapter 4), and lose termination. The proof of this theorem needs a technique that's more subtle than it looks, *logical relations*, and is the subject of chapter 5.
+</Insight>
+
+Types also still have false alarms. *Still a false alarm* is chapter 1's example inside a function: `choose` would never return `false` when called with `true`, but the checker can't know with which argument it'll be called. Here the incompleteness is unavoidable even in principle, since the checker must accept or reject `choose` without knowing its arguments.
+
+## A glimpse of logic
+
+Look at the types of `k` and `s` in the first widget (example *Types that look like logic*):
+
+$$
+k : \mathsf{Nat} \to \mathsf{Bool} \to \mathsf{Nat}
+\qquad
+s : (\mathsf{Nat} \to \mathsf{Bool} \to \mathsf{Nat}) \to (\mathsf{Nat} \to \mathsf{Bool}) \to \mathsf{Nat} \to \mathsf{Nat}
+$$
+
+Rename $\mathsf{Nat}$ to $A$, $\mathsf{Bool}$ to $B$, and read $\to$ as "implies". The first is $A \Rightarrow B \Rightarrow A$: "if $A$, then (if $B$ then $A$)". The second is $(A \Rightarrow B \Rightarrow A) \Rightarrow (A \Rightarrow B) \Rightarrow A \Rightarrow A$. Both are true formulas of propositional logic: tautologies. That's not a coincidence. Now try to write a function of type $\mathsf{Nat} \to \mathsf{Bool}$ that doesn't use `iszero` or any constant: you can't, and "$A$ implies $B$" isn't a tautology either. Chapter 6 makes this precise: types are propositions, terms are proofs, and the typing rules T-Var, T-Abs and T-App are the rules of logic for implication.
+
+<Exercise n="1" title="Types">
+Give the type of each term, or explain why it has none. Check your answers in the first widget (replace a definition, or add your own).
+
+1. `λf:Nat->Nat. λx:Nat. f (f (f x))`
+2. `λf:Bool->Nat. λg:Nat->Bool. λx:Nat. f (g x)`
+3. `λx:Nat. λy:Bool. if y then x else 0`
+4. `λf:Nat->Nat. f true`
+
+<Fragment slot="solution">
+1. $(\mathsf{Nat} \to \mathsf{Nat}) \to \mathsf{Nat} \to \mathsf{Nat}$.
+2. $(\mathsf{Bool} \to \mathsf{Nat}) \to (\mathsf{Nat} \to \mathsf{Bool}) \to \mathsf{Nat} \to \mathsf{Nat}$.
+3. $\mathsf{Nat} \to \mathsf{Bool} \to \mathsf{Nat}$.
+4. None: `f` expects a `Nat` and gets a `Bool`. T-App fails.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Find a term">
+Write closed terms with these types, without using `true`, `false`, numbers, `succ`, `pred`, `iszero` or `if`:
+
+1. $\mathsf{Nat} \to \mathsf{Nat}$
+2. $(\mathsf{Nat} \to \mathsf{Bool}) \to \mathsf{Nat} \to \mathsf{Bool}$
+3. $(\mathsf{Nat} \to \mathsf{Nat} \to \mathsf{Bool}) \to \mathsf{Nat} \to \mathsf{Bool}$
+4. $\mathsf{Nat} \to \mathsf{Bool}$
+
+<Fragment slot="solution">
+1. `λx:Nat. x`.
+2. `λf:Nat->Bool. λx:Nat. f x` (or `λf:Nat->Bool. f`).
+3. `λf:Nat->Nat->Bool. λx:Nat. f x x`.
+4. Impossible. Intuitively, there's nothing in scope of type `Bool` to return. (A proof: in a normal form of type $\mathsf{Nat} \to \mathsf{Bool}$, the body must be a variable or an application headed by a variable, and the only variable has type $\mathsf{Nat}$.) Logically, $A \Rightarrow B$ isn't a tautology.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="A derivation by hand">
+Write the full derivation of $\vdash (\lambda f{:}\mathsf{Nat} \to \mathsf{Nat}.\ f\ 0)\ (\lambda n{:}\mathsf{Nat}.\ \mathsf{succ}\ n) : \mathsf{Nat}$. How many times is T-Var used? Then build it in the game ("Your own judgment…").
+
+<Fragment slot="solution">
+The root is T-App with $T_1 = \mathsf{Nat} \to \mathsf{Nat}$. Left premise: T-Abs, then T-App with $T_1 = \mathsf{Nat}$, whose premises are $f{:}\mathsf{Nat}\to\mathsf{Nat} \vdash f : \mathsf{Nat} \to \mathsf{Nat}$ (T-Var) and $f{:}\mathsf{Nat}\to\mathsf{Nat} \vdash 0 : \mathsf{Nat}$ (T-Zero). Right premise: T-Abs, then T-Succ, then $n{:}\mathsf{Nat} \vdash n : \mathsf{Nat}$ (T-Var). T-Var is used twice, once per variable occurrence.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Uniqueness needs annotations">
+Suppose λs had no annotations, and T-Abs were $\dfrac{\Gamma, x{:}T_1 \vdash t : T_2}{\Gamma \vdash \lambda x.\ t : T_1 \to T_2}$ for *any* $T_1$. Which property from this chapter fails? Does type safety still hold?
+
+<Fragment slot="solution">
+Uniqueness of types fails: $\vdash \lambda x.\ x : \mathsf{Nat} \to \mathsf{Nat}$ and $\vdash \lambda x.\ x : \mathsf{Bool} \to \mathsf{Bool}$. The rules are no longer syntax-directed in the same sense (the rule is determined by the term, but not its instance), so a checker has to search for $T_1$. Type safety still holds: the proof of chapter 4 never needs uniqueness, only that each derivation is valid. This is the Curry-style STLC, and finding the $T_1$s is the type inference problem of chapter 8.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Weakening">
+Prove weakening: if $\Gamma \vdash t : T$ and $x$ doesn't occur in $\Gamma$ or in $t$, then $\Gamma, x{:}S \vdash t : T$. What's the induction on? Which case needs the assumption about $x$?
+
+<Fragment slot="solution">
+By induction on the derivation of $\Gamma \vdash t : T$. Each case rebuilds the same rule with the bigger context. For T-Var, $y : T \in \Gamma$ implies $y : T \in \Gamma, x{:}S$, because $y \neq x$ ($x$ doesn't occur in $t$, so the new assumption doesn't shadow $y$). For T-Abs with $t = \lambda y{:}T_1.\ t'$, the premise is $\Gamma, y{:}T_1 \vdash t' : T_2$; the induction hypothesis gives $\Gamma, y{:}T_1, x{:}S \vdash t' : T_2$, and we need $\Gamma, x{:}S, y{:}T_1$: the two can be swapped because $x \neq y$ (**exchange**, also provable by induction). The other cases follow directly from the induction hypotheses.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Benjamin C. Pierce, *Types and Programming Languages*, chapter 9 (this chapter, with full proofs of inversion, uniqueness and substitution).
+- Robert Harper, *Practical Foundations for Programming Languages*, chapters 2–4 (judgments and rules in general) and 9.
+- Alonzo Church, *A Formulation of the Simple Theory of Types* (1940): where it started, as a logic.
+- Philip Wadler, Wen Kokke and Jeremy Siek, *Programming Language Foundations in Agda*, chapters "Lambda" and "Properties": the same material, mechanized.
+</Deeper>
+
+<InTheCode>
+- `src/lib/typecheck.ts`: the checker, one case per typing rule, building a derivation tree.
+- `src/lib/builder.ts`: the rule game: applying a rule to a goal, and hints.
+- `src/lib/eval.ts`: call-by-value evaluation with E-App1, E-App2 and E-AppAbs.
+- `src/lib/lib.test.ts`: tests, including progress and preservation checked on random well-typed terms.
+</InTheCode>

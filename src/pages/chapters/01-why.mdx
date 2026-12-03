@@ -1,0 +1,256 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 01-why
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+import SafetyGrid from '../../components/SafetyGrid.astro';
+
+`undefined is not a function`. `TypeError: unsupported operand type(s) for +: 'int' and 'str'`. `NullPointerException`. Every programmer has seen a program stop in the middle because it did something meaningless: called a number, added a string to an integer, read a field of nothing. A type checker promises to rule some of these out *before the program runs*. This chapter is about what exactly that promise is, and why it can be kept.
+
+We'll answer with the smallest language that can go wrong: booleans, natural numbers and `if`. In this tiny setting, all the important ideas of the course appear: an **operational semantics** that says how programs run, **stuck** programs that go wrong, a **type system** that predicts them, and the theorem connecting the two, **type safety**. Each later chapter adds features to the language. The ideas stay the same.
+
+## A language of booleans and numbers
+
+Here is the whole language. A term is one of:
+
+```
+true                      false
+if t then t else t
+0        succ t        pred t        iszero t
+```
+
+`succ t` is "t plus one", `pred t` is "t minus one" (with `pred 0 = 0`), and `iszero t` tests for zero. Numbers are written in decimal for convenience: `2` is short for `succ (succ 0)`. There are no variables and no functions yet.
+
+Some terms are **values**: the final answers a program can produce. Here, the values are `true`, `false` and the numbers `0`, `1`, `2`, …, that is, `succ` applied any number of times to `0`.
+
+## Running a program, one step at a time
+
+How does `if iszero (pred 1) then succ 0 else 0` compute? One small step at a time. The first step simplifies `pred 1` to `0`, inside the condition. The next one turns `iszero 0` into `true`, and the last one picks the `then` branch:
+
+```
+if iszero (pred 1) then succ 0 else 0
+⟶ if iszero 0 then succ 0 else 0
+⟶ if true then succ 0 else 0
+⟶ succ 0
+```
+
+`succ 0` is a value (it's `1`): we're done. The widget below runs any program of the language this way. Use the arrows or the slider to move through the steps. The highlighted part of the term is the **redex** (reducible expression): the piece that the next step rewrites.
+
+<Lab level="arith" tabs="run" example="arith-first" examples="arith-first,arith-nested,arith-stuck,arith-if0,arith-iszero-bool" />
+
+Each step is labelled with the name of the **evaluation rule** that justifies it. There are two kinds of rules. **Computation rules** do the actual work:
+
+$$
+\begin{array}{ll}
+\textsf{E-IfTrue} & \mathsf{if\ true\ then}\ t_2\ \mathsf{else}\ t_3 \longrightarrow t_2 \\[2pt]
+\textsf{E-IfFalse} & \mathsf{if\ false\ then}\ t_2\ \mathsf{else}\ t_3 \longrightarrow t_3 \\[2pt]
+\textsf{E-PredZero} & \mathsf{pred}\ 0 \longrightarrow 0 \\[2pt]
+\textsf{E-PredSucc} & \mathsf{pred}\ (\mathsf{succ}\ nv) \longrightarrow nv \\[2pt]
+\textsf{E-IszeroZero} & \mathsf{iszero}\ 0 \longrightarrow \mathsf{true} \\[2pt]
+\textsf{E-IszeroSucc} & \mathsf{iszero}\ (\mathsf{succ}\ nv) \longrightarrow \mathsf{false}
+\end{array}
+$$
+
+Here $nv$ stands for any numeric value. **Congruence rules** say where to look for the next step when no computation rule applies to the whole term: evaluate the condition of an `if`, or the argument of `succ`, `pred` or `iszero`. They are written as **inference rules**: if the step above the bar holds, the step below holds too.
+
+$$
+\textsf{E-If}\ \dfrac{t_1 \longrightarrow t_1'}{\mathsf{if}\ t_1\ \mathsf{then}\ t_2\ \mathsf{else}\ t_3 \longrightarrow \mathsf{if}\ t_1'\ \mathsf{then}\ t_2\ \mathsf{else}\ t_3}
+\qquad
+\textsf{E-Succ}\ \dfrac{t \longrightarrow t'}{\mathsf{succ}\ t \longrightarrow \mathsf{succ}\ t'}
+$$
+
+and similarly **E-Pred** and **E-IsZero**. Note what is *not* there: no rule evaluates the branches of an `if` before the condition is known. A step like `if iszero (pred 1) then …` is justified by a little tower of rules: E-If, because E-IsZero, because E-PredSucc. The widget shows that chain as `E-If ← E-IsZero ← E-PredSucc`. Open "Why this step?" to see it drawn as a tree. Try *Inside out*, where the redex is buried three levels deep.
+
+<Insight title="Inference rules define relations">
+An inference rule $\dfrac{P_1 \quad \cdots \quad P_n}{C}$ says: if the premises $P_1, \dots, P_n$ hold, then the conclusion $C$ holds. A rule with no premises is an **axiom**. A set of rules defines a relation: the **smallest** relation closed under the rules. Concretely, $t \longrightarrow t'$ holds exactly when there is a finite tree of rule applications, a **derivation**, whose root is $t \longrightarrow t'$ and whose leaves are axioms.
+
+"Smallest" matters: it is what lets us prove things about $\longrightarrow$ by **induction on derivations**. If a property holds for the conclusions of the axioms, and every rule preserves it from premises to conclusion, then it holds for every step. Almost every proof in this course has this shape.
+</Insight>
+
+The rules are **deterministic**: for any term, at most one rule applies. So "the next step" is well defined, and every program has exactly one run. The relation $\longrightarrow^*$ (zero or more steps) is called **multi-step evaluation**.
+
+## Going wrong
+
+Now pick *Going wrong* in the widget above. `succ (if iszero 0 then false else 1)` takes two steps and arrives at `succ false`. Then nothing happens. `succ false` is not a value (values are `true`, `false` and numerals), but no rule applies to it either: E-Succ needs the argument to take a step, and `false` can't.
+
+<Insight title="Stuck terms">
+A term is in **normal form** if no evaluation rule applies to it. A term is **stuck** if it is in normal form but is not a value.
+
+Every value is in normal form. In this language the converse fails: `succ false`, `pred true`, `iszero false` and `if 0 then 1 else 2` are normal forms that are not values. A stuck term is the semantics' way of saying "the program went wrong": it reached a state where the language has no meaning for what it is asked to do.
+</Insight>
+
+Stuckness is how a semantics on paper models a run-time type error. Real languages do one of three things at that point:
+
+- **raise an error**: Python raises `TypeError`, the JVM throws `ClassCastException`. The language checks, at run time, that every operation gets values it can handle. That's *dynamic* typing;
+- **carry on with something arbitrary**: JavaScript evaluates `1 + {}` to `"1[object Object]"`, and `succ false` would just as well be `1`. The program continues, now computing nonsense;
+- **do anything at all**: in C, reading an `int` through a pointer to a `float` is undefined behaviour. The compiler assumes it never happens, and all bets are off.
+
+None of the three is good news. A static type system offers a fourth option: **reject the program before it runs**, if it could ever get stuck.
+
+## Predicting without running
+
+How could we know that `succ (if iszero 0 then false else 1)` will go wrong, without running it? Look at its shape: `succ` needs a number, and its argument is an `if` whose `then` branch produces a boolean. We don't even need to know which branch will be taken: one of them produces a boolean, and that's suspicious enough.
+
+A **type** is a name for a kind of value. Our language has two: `Bool` and `Nat`. A **typing judgment** $t : T$ says "$t$ evaluates to a value of type $T$" (if it evaluates to anything at all). It is defined by **typing rules**, one per construct:
+
+$$
+\textsf{T-True}\ \dfrac{}{\mathsf{true} : \mathsf{Bool}}
+\qquad
+\textsf{T-False}\ \dfrac{}{\mathsf{false} : \mathsf{Bool}}
+\qquad
+\textsf{T-Zero}\ \dfrac{}{0 : \mathsf{Nat}}
+$$
+
+$$
+\textsf{T-Succ}\ \dfrac{t : \mathsf{Nat}}{\mathsf{succ}\ t : \mathsf{Nat}}
+\qquad
+\textsf{T-Pred}\ \dfrac{t : \mathsf{Nat}}{\mathsf{pred}\ t : \mathsf{Nat}}
+\qquad
+\textsf{T-IsZero}\ \dfrac{t : \mathsf{Nat}}{\mathsf{iszero}\ t : \mathsf{Bool}}
+$$
+
+$$
+\textsf{T-If}\ \dfrac{t_1 : \mathsf{Bool} \quad t_2 : T \quad t_3 : T}{\mathsf{if}\ t_1\ \mathsf{then}\ t_2\ \mathsf{else}\ t_3 : T}
+$$
+
+The interesting rule is T-If. The condition must be a boolean, and the two branches must have the **same** type $T$, which is then the type of the whole `if`. Since we don't know which branch will run, we insist that both produce the same kind of value.
+
+A term is **well typed** if there is some $T$ with $t : T$. As with evaluation, a typing judgment holds when it has a **derivation**: a tree of rule applications. In the widget, the *Types* tab shows the verdict and the *Derivation* tab shows the tree. Read it from the bottom: the conclusion is the whole program, and each judgment holds because of the judgments above its bar. When a rule can't be applied, the node where it fails is shown in red.
+
+<Lab level="arith" tabs="types,tree,run" tab="tree" example="arith-first" examples="arith-first,arith-stuck,arith-iszero-bool,arith-false-alarm" />
+
+Notice that the rules are **syntax-directed**: for each form of term there is exactly one rule that can conclude something about it. So finding a derivation is not a search. To type a term, type its subterms, then apply the only rule there is. That's a recursive function, and it's all the type checker does:
+
+```ts
+function typeOf(t: Term): Type {
+  switch (t.tag) {
+    case 'True': case 'False': return Bool;
+    case 'Zero': return Nat;
+    case 'Succ': case 'Pred':
+      if (typeOf(t.arg) !== Nat) throw new TypeError('expected Nat');
+      return Nat;
+    case 'IsZero':
+      if (typeOf(t.arg) !== Nat) throw new TypeError('expected Nat');
+      return Bool;
+    case 'If': {
+      if (typeOf(t.cond) !== Bool) throw new TypeError('condition must be Bool');
+      const a = typeOf(t.then), b = typeOf(t.else);
+      if (a !== b) throw new TypeError('branches differ');
+      return a;
+    }
+  }
+}
+```
+
+The real checker of this course returns the whole derivation tree instead of a type, so that you can look at it, but it makes the same decisions.
+
+## The promise: well-typed programs don't go wrong
+
+The type checker and the evaluator are two separate pieces of code, written from two separate sets of rules. Nothing so far connects them. The connection is a theorem.
+
+<Insight title="Type safety (soundness)">
+If $t : T$ and $t \longrightarrow^* t'$, then $t'$ is not stuck: either $t'$ is a value (of type $T$), or it can take another step.
+
+The usual proof splits the theorem in two lemmas, both by induction on typing derivations:
+
+- **Progress**: if $t : T$, then $t$ is a value or there is a $t'$ with $t \longrightarrow t'$. A well-typed term is never stuck *now*.
+- **Preservation**: if $t : T$ and $t \longrightarrow t'$, then $t' : T$. Taking a step keeps the term well typed, *with the same type*.
+
+Chain them: a well-typed term can step (progress), the result is still well typed (preservation), so it can step again or is a value, and so on. Chapter 4 proves both, for a much bigger language.
+</Insight>
+
+Robin Milner put it as a slogan in 1978: **well-typed programs cannot "go wrong"**. It's the specification of every type system in this course. When we add a feature, we add evaluation rules and typing rules, and then we check that safety still holds. When it doesn't, the type system is **unsound**: it accepts a program that goes wrong. We'll meet real unsound type systems (TypeScript's, on purpose) in chapter 13.
+
+Below, the same programs are sorted by two questions: does it go wrong when we run it? Does the type checker accept it? Before you click on a program, guess where it goes.
+
+<SafetyGrid />
+
+One cell stays empty: **accepted, yet goes wrong**. That's type safety, tested on a few programs. (The course's test suite also checks it on thousands of random programs, for the bigger language of chapter 3.) Try to put a program of your own there. You can't.
+
+## False alarms
+
+Another cell is not empty: **rejected, yet runs fine**. `if true then 0 else false` evaluates to `0` in one step, but T-If refuses it because its branches have different types. The type checker doesn't run the program, so it doesn't know that the `else` branch is dead. It rejects *every* program whose branches disagree, including this harmless one. Such a rejection is a **false alarm**.
+
+Could a cleverer type system accept it? This one, yes: notice that the condition is the literal `true`. But we could hide the constant behind any computation (`if iszero (pred (pred 1)) then …`) and the checker would need to run that computation to know. In a language where conditions can depend on inputs, or where programs can loop, no checker can always know, and that's not a matter of cleverness.
+
+<Insight title="Rice's theorem: false alarms are unavoidable">
+**Rice's theorem** (1953): every non-trivial property of what a program *does* (as opposed to how it is written) is undecidable, for any Turing-complete language. "This program never gets stuck" is such a property.
+
+So for a real language, a checker that always terminates must make mistakes in one direction or the other. Either it accepts some programs that go wrong (it is **unsound**), or it rejects some programs that don't (it is **incomplete**). A type system chooses soundness and pays with false alarms.
+
+Our little language isn't Turing complete: every program terminates (each step makes the term smaller), so here we *could* decide stuckness by running the program. Types are still worth having: they are fast, they are **compositional** (the type of a term depends only on the types of its parts), and from chapter 3 on, programs have inputs, and running the program on every possible input is not an option.
+</Insight>
+
+If you've followed [Learn Abstract Interpretation](https://yelouafi.github.io/learn-abstract-interpretation/), this is familiar: a type is an **abstract value**, standing for a set of concrete values ($\mathsf{Nat}$ for $\{0, 1, 2, \dots\}$), and the type checker is an abstract interpreter, running the program on types instead of values. T-If, with its demand that the branches agree, is that analysis's join. That view, due to Patrick Cousot (1997), explains *why* there are false alarms. This course takes the other road, the one of logic: types as propositions, derivations as proofs, and the type checker as a proof checker. That road leads to dependent types, where the type of a program can say exactly what it computes.
+
+## Where this is going
+
+The rest of the course grows this language, one feature at a time, and keeps asking the same three questions: what are the evaluation rules, what are the typing rules, and is the combination safe?
+
+- **Chapter 2** throws away booleans and numbers and keeps only functions: the untyped λ-calculus. It is Turing complete, so programs can now run forever.
+- **Chapter 3** puts types on λ-terms: the simply typed λ-calculus. Typing rules for functions need **contexts**, and derivations get interesting.
+- **Chapters 4 and 5** prove safety and termination for it. **Chapter 6** reveals that its typing rules were the rules of logic all along.
+
+<Exercise n="1" title="Evaluate by hand">
+Write down every step of the evaluation of `pred (if iszero (succ 0) then 0 else succ (succ 0))`, with the rules that justify each step. Then check your answer in the first widget (you can paste the program in the editor).
+
+<Fragment slot="solution">
+```
+pred (if iszero 1 then 0 else 2)
+⟶ pred (if false then 0 else 2)     E-Pred ← E-If ← E-IszeroSucc
+⟶ pred 2                            E-Pred ← E-IfFalse
+⟶ 1                                 E-PredSucc
+```
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="A false alarm in disguise">
+Find a program that evaluates to a value, is rejected by the type checker, and in which no `if` has a literal `true` or `false` as its condition.
+
+<Fragment slot="solution">
+`if iszero 0 then 1 else iszero 0` evaluates to `1`, but its branches have types `Nat` and `Bool`. Another one: `pred (if iszero 1 then true else 0)`. The checker has to assume that either branch may run, so a dead branch with the wrong type is enough to be rejected.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Uniqueness of types">
+Show that a term has at most one type: if $t : T$ and $t : T'$ then $T = T'$. Use induction on the derivation of $t : T$.
+
+<Fragment slot="solution">
+Since the rules are syntax-directed, both derivations end with the same rule, the only one for the shape of $t$. For T-True, T-False, T-Zero, T-Succ, T-Pred and T-IsZero, the type in the conclusion is fixed by the rule (`Bool` or `Nat`), so $T = T'$. For T-If, $t = \mathsf{if}\ t_1\ \mathsf{then}\ t_2\ \mathsf{else}\ t_3$, and both derivations have a premise $t_2 : T$ and $t_2 : T'$ respectively. By the induction hypothesis on $t_2$, $T = T'$.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Break the rules">
+Suppose we add the typing rule $\dfrac{t : \mathsf{Bool}}{\mathsf{succ}\ t : \mathsf{Nat}}$. Which of progress and preservation fails? Give a counterexample.
+
+<Fragment slot="solution">
+Progress fails: `succ true : Nat` with the new rule, but `succ true` is stuck. Preservation still holds for the existing terms, but safety is lost anyway. Now suppose instead that we add the *evaluation* rule `pred 0 ⟶ true`: progress holds, but preservation fails, since `pred 0 : Nat` steps to `true : Bool`, and `succ (pred 0)` is then well typed but gets stuck.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Normal forms">
+In this language, are there well-typed terms in normal form that are not values? Are there ill-typed terms that are values?
+
+<Fragment slot="solution">
+No, and no. The first is progress: a well-typed term is a value or can step, so a well-typed normal form is a value. For the second, every value is well typed: `true` and `false` by T-True and T-False, numerals by T-Zero and T-Succ.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Benjamin C. Pierce, *Types and Programming Languages*, chapters 3 (this language, untyped) and 8 (its type system). The quote everybody uses is from chapter 1: "A type system is a tractable syntactic method for proving the absence of certain program behaviors by classifying phrases according to the kinds of values they compute."
+- Robin Milner, *A Theory of Type Polymorphism in Programming* (1978), where "well-typed programs cannot go wrong" first appears.
+- Andrew Wright and Matthias Felleisen, *A Syntactic Approach to Type Soundness* (1994): the progress-and-preservation method.
+- Luca Cardelli, *Type Systems* (1996): a short, readable survey of the field.
+</Deeper>
+
+<InTheCode>
+- `src/lib/syntax.ts`: terms and types, shared by every chapter.
+- `src/lib/parser.ts`: the parser; the arithmetic language is the level `arith`.
+- `src/lib/eval.ts`: small-step evaluation, with the rules named as in this chapter.
+- `src/lib/typecheck.ts`: the type checker, which builds derivation trees.
+- `src/lib/lib.test.ts`: tests, including type safety checked on random programs.
+</InTheCode>
