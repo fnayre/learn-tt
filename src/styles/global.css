@@ -173,7 +173,7 @@ tt-lab .rename { color: var(--insight); font-size: 0.85rem; }
 tt-lab .warn-note { color: var(--warn); }
 tt-lab .why { margin: 0.3em 0; }
 tt-lab .trace-box { margin-top: 0.6em; }
-tt-lab .trace { list-style: none; padding: 0; margin: 0.4em 0 0; max-height: 16rem; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+tt-lab .trace { list-style: none; padding: 0; margin: 0.4em 0 0; max-height: 16rem; position: relative; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
 tt-lab .trace li { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.15rem 0.6rem; cursor: pointer; }
 tt-lab .trace li:hover { background: var(--bg-soft); }
 tt-lab .trace li.current { background: var(--accent-soft); }

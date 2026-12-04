@@ -227,7 +227,14 @@ class Lab extends HTMLElement {
     }
     if (n > shown) list.append(h('li', { class: 'muted' }, `… ${n - shown} more steps (use the slider)`));
     this.panel.append(h('details', { class: 'trace-box', ...(n <= 40 ? { open: '' } : {}) }, h('summary', {}, `Trace (${n} step${n === 1 ? '' : 's'})`), list));
-    list.querySelector('.current')?.scrollIntoView?.({ block: 'nearest' });
+    // Keep the current step visible inside the trace, without scrolling the page
+    // (scrollIntoView would also scroll the window, e.g. when the page loads).
+    const curLi = list.querySelector<HTMLElement>('.current');
+    if (curLi) {
+      const top = curLi.offsetTop, bottom = top + curLi.offsetHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    }
   }
 
   private outcomeLine(r: Run): HTMLElement {
