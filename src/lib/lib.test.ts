@@ -4,8 +4,9 @@ import { decodeBool, decodeNumeral, deBruijn, readBack } from './church';
 import { type Strategy, run, step, STRATEGIES } from './eval';
 import { EXAMPLES, RULE_PUZZLES, SAFETY_PROGRAMS, exampleById } from './examples';
 import { parseProgram, parseTerm, parseType, tryParse } from './parser';
-import { print, printMarked, printType } from './print';
+import { print, printMarked, printSegments, printType } from './print';
 import { BUGS, NO_BUGS } from './bugs';
+import { contract, explore, inlineDefs, measure, measureLess, redexes, turingChoice, typeDegree } from './normalize';
 import { audit, auditTerm, randomProgram, rng as srng, search } from './soundness';
 import { type Term, type Type, Bool, Nat, alphaEq, app, arrow, freeVars, lam, size, subst, typeEq, v } from './syntax';
 import { checkProgram, derive, firstError, typeOf } from './typecheck';
@@ -413,5 +414,73 @@ describe('type safety, with and without bugs', () => {
       expect(res.found !== null, `${b.id}: ${res.found && print(res.found)}`).toBe(!b.safe);
       if (res.found) expect(size(res.found), print(res.found)).toBeLessThan(12);
     }
+  });
+});
+
+// ---------- chapter 5: normalization ----------
+
+describe('normalization', () => {
+  const prog = (id: string) => inlineDefs(parseProgram(exampleById(id)!.source, 'stlc'))!;
+
+  it('lists every redex, including under λ, with its degree', () => {
+    const t = parseTerm('\\x:Nat. (\\y:Nat. y) ((\\f:Nat->Nat. f) (\\z:Nat. z) x)', 'stlc');
+    const rs = redexes(t);
+    expect(rs.map((r) => [r.path.join(''), r.degree])).toEqual([['0', 2], ['010', 3]]);
+    expect(typeDegree(parseType('(Nat -> Nat) -> Nat'))).toBe(3);
+  });
+
+  it("Turing's choice always decreases (degree, count), and reaches the normal form", () => {
+    for (const id of ['nm-dup', 'nm-four', 'nm-tower', 'nm-growth']) {
+      let t = prog(id), m = measure(t), steps = 0;
+      for (;;) {
+        const r = turingChoice(redexes(t));
+        if (!r) break;
+        t = contract(t, r);
+        const m2 = measure(t);
+        expect(measureLess(m2, m) || r.rule !== 'β', id).toBe(true);
+        m = m2; steps++;
+      }
+      expect(steps, id).toBeGreaterThan(0);
+    }
+    // 2^(2^2) = 16
+    let t = prog('nm-tower');
+    for (let r = turingChoice(redexes(t)); r; r = turingChoice(redexes(t))) t = contract(t, r);
+    expect(print(t).split('(').length - 1).toBe(15); // 16 applications: f (f (… (f x)))
+  });
+
+  it('every reduction order ends at the same normal form', () => {
+    for (const id of ['nm-dup', 'nm-four', 'nm-growth']) {
+      const e = explore(prog(id));
+      expect(e.complete, id).toBe(true);
+      expect(e.normalForms.length, id).toBe(1);
+      expect(e.longest, id).toBeGreaterThanOrEqual(e.shortest);
+    }
+    const g = explore(prog('nm-growth'));
+    expect(g.longest).toBeGreaterThan(g.shortest);
+    // too many orders to explore fully, but all of those explored agree
+    const c = explore(prog('nm-constants'), 2000);
+    expect(c.complete).toBe(false);
+    expect(c.normalForms.length).toBe(1);
+  });
+
+  it('printSegments nests marks', () => {
+    const t = parseTerm('(\\x:Nat. x) ((\\y:Nat. y) 0)', 'stlc');
+    const segs = printSegments(t, redexes(t).map((r) => r.path));
+    expect(segs.length).toBe(1);
+    const outer = segs[0] as { id: number; parts: unknown[] };
+    expect(outer.id).toBe(0);
+    expect(outer.parts.some((p) => typeof p === 'object')).toBe(true);
+  });
+
+  it('random well-typed STLC terms normalize under every strategy', () => {
+    const r = rng(11);
+    let typed = 0;
+    for (let i = 0; i < 1500; i++) {
+      const t = randomTerm(r, 5, []);
+      if (!typeOf(t)) continue;
+      typed++;
+      for (const s of STRATEGIES) expect(run(t, s.id, new Map(), { maxSteps: 3000 }).outcome, print(t) + ' ' + s.id).not.toBe('diverged');
+    }
+    expect(typed).toBeGreaterThan(50);
   });
 });

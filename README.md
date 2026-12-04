@@ -17,7 +17,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 2 | The untyped λ-calculus | ✅ |
 | 3 | The simply typed λ-calculus | ✅ |
 | 4 | Type safety | ✅ |
-| 5–26 | Normalization … separation logic | planned (see PLAN.md) |
+| 5 | Normalization | ✅ |
+| 6–26 | Propositions as types … separation logic | planned (see PLAN.md) |
 
 ## Development
 
@@ -46,14 +47,16 @@ src/lib/              the languages, framework-free TypeScript with tests
   builder.ts          goal-directed derivation building (the rule game)
   bugs.ts             deliberately wrong rules for the "break it" game of chapter 4
   soundness.ts        progress and preservation checked along a run; random search and shrinking
+  normalize.ts        every redex and its degree, Turing's measure, exploring all reduction orders
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
   lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn tabs
   safety.ts           the soundness grid of chapter 1
   rules.ts            the rule game of chapter 3
   breakit.ts          the "break it" game of chapter 4
+  reduce.ts           the "any order" reduction widget of chapter 5
   tree.ts             derivation tree rendering
   editor.ts           CodeMirror setup
-src/components/       Astro wrappers: Lab, SafetyGrid, RuleGame, BreakIt, Insight, Exercise, Proof, Deeper, InTheCode
+src/components/       Astro wrappers: Lab, SafetyGrid, RuleGame, BreakIt, Reduce, Insight, Exercise, Proof, Deeper, InTheCode
 src/pages/chapters/   the chapters, in MDX
 ```
