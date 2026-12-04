@@ -16,7 +16,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 1 | Why types? | ✅ |
 | 2 | The untyped λ-calculus | ✅ |
 | 3 | The simply typed λ-calculus | ✅ |
-| 4–26 | Type safety … separation logic | planned (see PLAN.md) |
+| 4 | Type safety | ✅ |
+| 5–26 | Normalization … separation logic | planned (see PLAN.md) |
 
 ## Development
 
@@ -37,19 +38,22 @@ Pushing to `main` deploys to GitHub Pages (`.github/workflows/deploy.yml`).
 ```
 src/lib/              the languages, framework-free TypeScript with tests
   syntax.ts           terms and types, free variables, capture-avoiding substitution, α-equivalence
-  parser.ts           lexer + parser; language levels arith / untyped / stlc
+  parser.ts           lexer + parser; language levels arith / untyped / stlc / data
   print.ts            pretty-printer with minimal parentheses
   eval.ts             small-step evaluation with named rules, four strategies, δ-steps
   church.ts           reading back Church numerals and booleans, de Bruijn indices
   typecheck.ts        type checking as derivation trees
   builder.ts          goal-directed derivation building (the rule game)
+  bugs.ts             deliberately wrong rules for the "break it" game of chapter 4
+  soundness.ts        progress and preservation checked along a run; random search and shrinking
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
   lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn tabs
   safety.ts           the soundness grid of chapter 1
   rules.ts            the rule game of chapter 3
+  breakit.ts          the "break it" game of chapter 4
   tree.ts             derivation tree rendering
   editor.ts           CodeMirror setup
-src/components/       Astro wrappers: Lab, SafetyGrid, RuleGame, Insight, Exercise, Deeper, InTheCode
+src/components/       Astro wrappers: Lab, SafetyGrid, RuleGame, BreakIt, Insight, Exercise, Proof, Deeper, InTheCode
 src/pages/chapters/   the chapters, in MDX
 ```

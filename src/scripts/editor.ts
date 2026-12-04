@@ -6,18 +6,23 @@ import { EditorState, StateEffect, StateField, RangeSetBuilder } from '@codemirr
 import { StreamLanguage, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { indentWithTab } from '@codemirror/commands';
 import { tags as t } from '@lezer/highlight';
+import { keywordsOf } from '../lib/parser';
+import type { Level } from '../lib/syntax';
 
-// The course's languages: `--` comments, λ written \ or λ, types Bool and Nat.
-// In the untyped level, `true`, `if`, `succ`… are ordinary names: only `let` is a keyword.
-const language = (untyped: boolean) => StreamLanguage.define<null>({
+// The course's languages: `--` comments, λ written \ or λ, types Bool, Nat, Unit.
+// Keywords depend on the level: in the untyped level, `true`, `if`, `succ`… are ordinary names.
+const language = (level: Level) => StreamLanguage.define<null>({
   token(stream) {
     if (stream.eatSpace()) return null;
     if (stream.match('--')) { stream.skipToEnd(); return 'comment'; }
-    if (stream.match(untyped ? /^let\b/ : /^(let|if|then|else|true|false|succ|pred|iszero)\b/)) return 'keyword';
-    if (!untyped && stream.match(/^(Bool|Nat)\b/)) return 'typeName';
+    const word = stream.match(/^[A-Za-z_][A-Za-z0-9_']*/) as RegExpMatchArray | null;
+    if (word) {
+      if (keywordsOf(level).has(word[0])) return 'keyword';
+      if (level !== 'untyped' && /^(Bool|Nat|Unit)$/.test(word[0])) return 'typeName';
+      return 'variableName';
+    }
     if (stream.match(/^[0-9]+/)) return 'number';
-    if (stream.match(/^[A-Za-z_][A-Za-z0-9_']*/)) return 'variableName';
-    if (stream.match(/^(->|→|[\\λ.:=])/)) return 'operator';
+    if (stream.match(/^(->|→|=>|⇒|[\\λ.:=*×+|,{}])/)) return 'operator';
     stream.next();
     return null;
   },
@@ -83,7 +88,7 @@ const theme = EditorView.theme({
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { background: 'var(--accent-soft) !important' },
 });
 
-export function createEditor(parent: HTMLElement, doc: string, onChange: (doc: string) => void, opts: { untyped?: boolean } = {}) {
+export function createEditor(parent: HTMLElement, doc: string, onChange: (doc: string) => void, opts: { level?: Level } = {}) {
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -92,7 +97,7 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (doc: s
         minimalSetup,
         lineNumbers(),
         keymap.of([indentWithTab]),
-        language(!!opts.untyped),
+        language(opts.level ?? 'stlc'),
         syntaxHighlighting(highlight),
         decorField,
         theme,

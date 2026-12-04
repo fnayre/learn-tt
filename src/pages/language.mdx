@@ -10,6 +10,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | arith | 1 | `true`, `false`, `if … then … else …`, numbers, `succ`, `pred`, `iszero` |
 | untyped | 2 | variables, `\x. t`, application, definitions; numbers are Church numerals |
 | stlc | 3 | everything above; every λ declares the type of its parameter |
+| data | 4 | everything above, plus unit, pairs, sums, records, `let … in …` and `fix` |
 
 ## Programs
 
@@ -41,6 +42,20 @@ Definitions are abbreviations: a name can only be used after its definition, and
 
 A λ and an `if` extend as far to the right as possible: `\x. f x y` is `\x. (f x y)`. Application binds tighter than anything else. `succ`, `pred` and `iszero` take one argument, written like an application: `succ (pred x)`. They are not functions themselves: to pass "successor" as an argument, write `\n:Nat. succ n`.
 
+The data level adds:
+
+| Syntax | Meaning |
+|--------|---------|
+| `unit` | the only value of type `Unit` |
+| `(t, u)`, `fst t`, `snd t` | a pair and its two components |
+| `inl t as T + U`, `inr t as T + U` | a value of the sum type `T + U`, on the left or the right side |
+| `case t of inl x => u \| inr y => w` | use a sum: `u` if `t` is `inl`, with `x` bound to its content; `w` if it is `inr` |
+| `{x = t, y = u}`, `t.x` | a record, and the projection of its field `x` |
+| `let x = t in u` | evaluate `t`, then `u` with `x` bound to the value |
+| `fix t` | general recursion: `fix (\f:T. t)` is `t` where `f` stands for the whole `fix` expression |
+
+`let`, `case`, `inl` and `inr` extend as far to the right as possible, like λ. `fst`, `snd` and `fix` take one argument, like `succ`. A top-level item that starts with `let` is a definition unless it has a matching `in`.
+
 In the untyped level, `true`, `if`, `succ`, … are ordinary names you can define yourself, and the number `n` stands for the Church numeral `\f x. f (… (f x))` with `n` applications of `f`.
 
 ## Types
@@ -50,6 +65,12 @@ In the untyped level, `true`, `if`, `succ`, … are ordinary names you can defin
 | `Bool` | booleans |
 | `Nat` | natural numbers |
 | `T -> U` or `T → U` | functions from `T` to `U`; `A -> B -> C` is `A -> (B -> C)` |
+| `Unit` | the type with one value, `unit` (data level) |
+| `T * U` or `T × U` | pairs (data level) |
+| `T + U` | either a `T` or a `U` (data level) |
+| `{x: T, y: U}` | records (data level); fields are compared in order |
+
+`*` binds tighter than `+`, which binds tighter than `->`: `A + B * C -> D` is `(A + (B * C)) -> D`.
 
 ## Evaluation strategies
 
@@ -60,4 +81,4 @@ In the untyped level, `true`, `if`, `succ`, … are ordinary names you can defin
 | normal order | no (leftmost-outermost redex first) | yes |
 | applicative order | yes (leftmost-innermost redex first) | yes |
 
-Chapters 1 and 3 use call-by-value, the strategy of most programming languages. Chapter 2 compares all four.
+Chapters 1, 3 and 4 use call-by-value, the strategy of most programming languages. Chapter 2 compares all four.

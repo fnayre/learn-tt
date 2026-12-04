@@ -7,8 +7,14 @@
 //   -- comments run to the end of the line
 //   let twice = \f:Nat->Nat. \x:Nat. f (f x)
 //   twice (\n:Nat. succ n) 0
+//
+// The `data` level of chapter 4 adds:
+//   unit   (t, u)   fst t   snd t   {x = t, y = u}   t.x
+//   inl t as T   inr t as T   case t of inl x => u | inr y => w
+//   let x = t in u   fix t
+// and the types  Unit   T * U   T + U   {x: T, y: U}.
 
-import { type Level, type Term, type Type, Bool, Nat, arrow, app, churchNumeral, freeVars, lam, nat, v } from './syntax';
+import { type Level, type Term, type Type, Bool, Nat, Unit, arrow, app, churchNumeral, freeVars, lam, nat, prod, sum, v } from './syntax';
 
 export class ParseError extends Error {
   constructor(message: string, readonly line: number, readonly col: number) { super(message); }
@@ -22,7 +28,11 @@ const KEYWORDS: Record<Level, Set<string>> = {
   arith: new Set(CONSTANT_KEYWORDS),
   untyped: new Set(['let']),
   stlc: new Set(['let', ...CONSTANT_KEYWORDS]),
+  data: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix']),
 };
+
+/** The keywords of a level (for syntax highlighting). */
+export const keywordsOf = (level: Level): ReadonlySet<string> => KEYWORDS[level];
 
 function tokenize(src: string, level: Level): Token[] {
   const toks: Token[] = [];
@@ -40,7 +50,10 @@ function tokenize(src: string, level: Level): Token[] {
       const num = /^[0-9]+/.exec(s.slice(i));
       if (num) { tok('num', num[0]); continue; }
       if (s.startsWith('->', i)) { tok('sym', '->'); continue; }
-      if ('\\λ.():=→'.includes(c)) { tok('sym', c === 'λ' ? '\\' : c === '→' ? '->' : c); continue; }
+      if (s.startsWith('=>', i)) { tok('sym', '=>'); continue; }
+      const SYMS: Record<string, string> = { 'λ': '\\', '→': '->', '⇒': '=>', '×': '*' };
+      if (SYMS[c]) { toks.push({ kind: 'sym', text: SYMS[c], line: ln + 1, col: i }); i++; continue; }
+      if ('\\.():=,{}*+|'.includes(c)) { tok('sym', c); continue; }
       throw new ParseError(`unexpected character '${c}'`, ln + 1, i);
     }
   }
@@ -68,10 +81,22 @@ class Parser {
     return t.text;
   }
 
-  // type := atype ('->' type)?
+  private get data() { return this.level === 'data'; }
+
+  // type := sumtype ('->' type)?    sumtype := prodtype ('+' sumtype)?    prodtype := atype ('*' prodtype)?
   type(): Type {
-    const left = this.atype();
+    const left = this.sumType();
     if (this.is('->')) { this.next(); return arrow(left, this.type()); }
+    return left;
+  }
+  private sumType(): Type {
+    const left = this.prodType();
+    if (this.data && this.is('+')) { this.next(); return sum(left, this.sumType()); }
+    return left;
+  }
+  private prodType(): Type {
+    const left = this.atype();
+    if (this.data && this.is('*')) { this.next(); return prod(left, this.prodType()); }
     return left;
   }
   private atype(): Type {
@@ -79,7 +104,23 @@ class Parser {
     if (this.is('(')) { this.next(); const ty = this.type(); this.expect(')'); return ty; }
     if (t.kind === 'ident' && t.text === 'Bool') { this.next(); return Bool; }
     if (t.kind === 'ident' && t.text === 'Nat') { this.next(); return Nat; }
-    if (t.kind === 'ident') this.fail(`unknown type '${t.text}' (the types are Bool, Nat and T -> U)`);
+    if (this.data && t.kind === 'ident' && t.text === 'Unit') { this.next(); return Unit; }
+    if (this.data && this.is('{')) {
+      this.next();
+      const fields: { label: string; type: Type }[] = [];
+      while (!this.is('}')) {
+        const lt = this.peek();
+        const label = this.ident('a field name');
+        if (fields.some((f) => f.label === label)) this.fail(`the field '${label}' appears twice`, lt);
+        this.expect(':', "':' and a type");
+        fields.push({ label, type: this.type() });
+        if (!this.is('}')) this.expect(',', "',' or '}'");
+      }
+      this.next();
+      return { tag: 'Record', fields };
+    }
+    const all = this.data ? 'Bool, Nat, Unit, T -> U, T * U, T + U and records {x: T, …}' : 'Bool, Nat and T -> U';
+    if (t.kind === 'ident') this.fail(`unknown type '${t.text}' (the types are ${all})`);
     return this.fail(`expected a type, found ${describe(t)}`);
   }
 
@@ -87,7 +128,51 @@ class Parser {
   term(): Term {
     if (this.is('\\')) return this.lambda();
     if (this.is('if')) return this.ifThenElse();
+    if (this.data) {
+      if (this.is('let')) return this.letIn();
+      if (this.is('case')) return this.caseOf();
+      if (this.is('inl') || this.is('inr')) return this.injection();
+    }
     return this.application();
+  }
+
+  /** Terms that extend as far to the right as possible; allowed as the last argument of an application. */
+  private startsOpenTerm(): boolean {
+    return this.is('\\') || this.is('if') || (this.data && ['let', 'case', 'inl', 'inr'].some((k) => this.is(k)));
+  }
+
+  private letIn(): Term {
+    this.next();
+    const name = this.ident('a name');
+    this.expect('=', "'='");
+    const value = this.term();
+    this.expect('in', "'in'");
+    return { tag: 'Let', name, value, body: this.term() };
+  }
+
+  private caseOf(): Term {
+    this.next();
+    const scrut = this.term();
+    this.expect('of', "'of'");
+    this.expect('inl', "'inl'");
+    const lx = this.ident('a variable name');
+    this.expect('=>', "'=>'");
+    const left = this.term();
+    this.expect('|', "'|'");
+    this.expect('inr', "'inr'");
+    const rx = this.ident('a variable name');
+    this.expect('=>', "'=>'");
+    const right = this.term();
+    return { tag: 'Case', scrut, lx, left, rx, right };
+  }
+
+  private injection(): Term {
+    const kw = this.next();
+    if (!this.startsAtom()) this.fail(`'${kw.text}' needs an argument`);
+    const arg = this.application();
+    this.expect('as', `'as' and the sum type (${kw.text} t as T + U)`);
+    const ann = this.type();
+    return { tag: kw.text === 'inl' ? 'Inl' : 'Inr', arg, ann };
   }
 
   private lambda(): Term {
@@ -135,7 +220,7 @@ class Parser {
     let t = this.atom();
     for (;;) {
       if (this.startsAtom()) t = app(t, this.atom());
-      else if (this.is('\\') || this.is('if')) return app(t, this.term()); // f λx. x  ≡  f (λx. x)
+      else if (this.startsOpenTerm()) return app(t, this.term()); // f λx. x  ≡  f (λx. x)
       else return t;
     }
   }
@@ -143,10 +228,20 @@ class Parser {
   private startsAtom(): boolean {
     const t = this.peek();
     if (t.kind === 'ident' || t.kind === 'num') return true;
-    return ['(', 'true', 'false', 'succ', 'pred', 'iszero'].some((k) => this.is(k));
+    const kws = this.data ? ATOM_KEYWORDS_DATA : ATOM_KEYWORDS;
+    return kws.some((k) => this.is(k));
   }
 
   private atom(): Term {
+    let t = this.simpleAtom();
+    while (this.data && this.is('.') && this.toks[this.i + 1]?.kind === 'ident') {
+      this.next();
+      t = { tag: 'Proj', arg: t, label: this.ident() };
+    }
+    return t;
+  }
+
+  private simpleAtom(): Term {
     const t = this.peek();
     if (t.kind === 'ident') {
       if (this.level === 'arith') this.fail(`the arithmetic language has no variables ('${t.text}')`);
@@ -159,10 +254,37 @@ class Parser {
       if (n > 500) this.fail('numbers above 500 are not supported', t);
       return this.level === 'untyped' ? churchNumeral(n) : nat(n);
     }
-    if (this.is('(')) { this.next(); const e = this.term(); this.expect(')'); return e; }
+    if (this.is('(')) {
+      this.next();
+      const e = this.term();
+      if (this.data && this.is(',')) {
+        this.next();
+        const snd = this.term();
+        this.expect(')');
+        return { tag: 'Pair', fst: e, snd };
+      }
+      this.expect(')', this.data ? "')' or ','" : "')'");
+      return e;
+    }
     if (this.is('true')) { this.next(); return { tag: 'True' }; }
     if (this.is('false')) { this.next(); return { tag: 'False' }; }
-    for (const [kw, tag] of [['succ', 'Succ'], ['pred', 'Pred'], ['iszero', 'IsZero']] as const) {
+    if (this.data && this.is('unit')) { this.next(); return { tag: 'Unit' }; }
+    if (this.data && this.is('{')) {
+      this.next();
+      const fields: { label: string; term: Term }[] = [];
+      while (!this.is('}')) {
+        const lt = this.peek();
+        const label = this.ident('a field name');
+        if (fields.some((f) => f.label === label)) this.fail(`the field '${label}' appears twice`, lt);
+        this.expect('=', "'='");
+        fields.push({ label, term: this.term() });
+        if (!this.is('}')) this.expect(',', "',' or '}'");
+      }
+      this.next();
+      return { tag: 'Record', fields };
+    }
+    const unary = this.data ? UNARY_DATA : UNARY;
+    for (const [kw, tag] of unary) {
       if (this.is(kw)) {
         this.next();
         if (!this.startsAtom()) this.fail(`'${kw}' needs an argument`);
@@ -172,6 +294,11 @@ class Parser {
     return this.fail(`expected a term, found ${describe(t)}`);
   }
 }
+
+const UNARY = [['succ', 'Succ'], ['pred', 'Pred'], ['iszero', 'IsZero']] as const;
+const UNARY_DATA = [...UNARY, ['fst', 'Fst'], ['snd', 'Snd'], ['fix', 'Fix']] as const;
+const ATOM_KEYWORDS = ['(', 'true', 'false', 'succ', 'pred', 'iszero'];
+const ATOM_KEYWORDS_DATA = [...ATOM_KEYWORDS, 'unit', '{', 'fst', 'snd', 'fix'];
 
 function describe(t: Token): string {
   return t.kind === 'eof' ? 'the end of the input' : `'${t.text}'`;
@@ -184,7 +311,7 @@ export interface Program {
 }
 
 /** Parse a whole program. Throws `ParseError`. */
-export function parseProgram(src: string, level: Level): Program {
+export function parseProgram(src: string, level: Level, opts: { open?: boolean } = {}): Program {
   const toks = tokenize(src, level);
   // Group tokens into items: an item starts with the first token of a non-indented line.
   const items: Token[][] = [];
@@ -203,7 +330,7 @@ export function parseProgram(src: string, level: Level): Program {
     const end: Token = { kind: 'eof', text: '', line: last.line, col: last.col + last.text.length };
     const p = new Parser(item, level, end);
     const first = item[0];
-    if (first.kind === 'kw' && first.text === 'let') {
+    if (first.kind === 'kw' && first.text === 'let' && !isLetIn(item, level)) {
       p.next();
       const name = p.ident('a name to define');
       p.expect('=', "'='");
@@ -222,11 +349,23 @@ export function parseProgram(src: string, level: Level): Program {
       }
       const term = p.term();
       if (!p.atEnd()) p.fail(`unexpected ${describe(p.peek())}`);
-      checkScope(term, defined, first.line);
+      if (!opts.open) checkScope(term, defined, first.line);
       prog.main = { term, line: first.line };
     }
   }
   return prog;
+}
+
+/** Is this item, which starts with `let`, a `let x = t in u` expression rather than a definition? */
+function isLetIn(item: Token[], level: Level): boolean {
+  if (level !== 'data') return false;
+  // A definition's `let` is matched by no `in`: count lets and ins at the item's top level.
+  let depth = 0;
+  for (const t of item) {
+    if (t.kind === 'kw' && t.text === 'let') depth++;
+    if (t.kind === 'kw' && t.text === 'in') { depth--; if (depth === 0) return true; }
+  }
+  return false;
 }
 
 function checkScope(t: Term, defined: Set<string>, line: number) {
@@ -235,18 +374,18 @@ function checkScope(t: Term, defined: Set<string>, line: number) {
   }
 }
 
-/** Parse a single term (no definitions). Throws `ParseError`. */
-export function parseTerm(src: string, level: Level): Term {
-  const prog = parseProgram(src.replace(/\n/g, ' '), level);
+/** Parse a single term (no definitions). Throws `ParseError`. With `open`, free variables are allowed. */
+export function parseTerm(src: string, level: Level, opts: { open?: boolean } = {}): Term {
+  const prog = parseProgram(src.replace(/\n/g, ' '), level, opts);
   if (!prog.main || prog.defs.length) throw new ParseError('expected a single term', 1, 0);
   return prog.main.term;
 }
 
 /** Parse a type. Throws `ParseError`. */
-export function parseType(src: string): Type {
-  const toks = tokenize(src, 'stlc');
+export function parseType(src: string, level: Level = 'stlc'): Type {
+  const toks = tokenize(src, level);
   const end: Token = { kind: 'eof', text: '', line: 1, col: src.length };
-  const p = new Parser(toks, 'stlc', end);
+  const p = new Parser(toks, level, end);
   const t = p.type();
   if (!p.atEnd()) throw new ParseError(`unexpected ${describe(toks[p.i])}`, 1, toks[p.i].col);
   return t;

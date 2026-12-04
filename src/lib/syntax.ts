@@ -1,13 +1,17 @@
 // Terms and types shared by every language level of the course.
 //
 // One AST serves the arithmetic language of chapter 1, the untyped λ-calculus of
-// chapter 2 and the simply typed λ-calculus of chapter 3. A language level
-// (see `Level`) says which constructs a program may use.
+// chapter 2, the simply typed λ-calculus of chapter 3 and its extension with data
+// of chapter 4. A language level (see `Level`) says which constructs a program may use.
 
 export type Type =
   | { tag: 'Bool' }
   | { tag: 'Nat' }
-  | { tag: 'Arrow'; from: Type; to: Type };
+  | { tag: 'Unit' }
+  | { tag: 'Arrow'; from: Type; to: Type }
+  | { tag: 'Prod'; left: Type; right: Type }
+  | { tag: 'Sum'; left: Type; right: Type }
+  | { tag: 'Record'; fields: { label: string; type: Type }[] };
 
 export type Term =
   | { tag: 'Var'; name: string }
@@ -19,20 +23,36 @@ export type Term =
   | { tag: 'Zero' }
   | { tag: 'Succ'; arg: Term }
   | { tag: 'Pred'; arg: Term }
-  | { tag: 'IsZero'; arg: Term };
+  | { tag: 'IsZero'; arg: Term }
+  // chapter 4: data, let and fix
+  | { tag: 'Unit' }
+  | { tag: 'Pair'; fst: Term; snd: Term }
+  | { tag: 'Fst'; arg: Term }
+  | { tag: 'Snd'; arg: Term }
+  | { tag: 'Inl'; arg: Term; ann: Type }
+  | { tag: 'Inr'; arg: Term; ann: Type }
+  | { tag: 'Case'; scrut: Term; lx: string; left: Term; rx: string; right: Term }
+  | { tag: 'Record'; fields: { label: string; term: Term }[] }
+  | { tag: 'Proj'; arg: Term; label: string }
+  | { tag: 'Let'; name: string; value: Term; body: Term }
+  | { tag: 'Fix'; arg: Term };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).
  * - `untyped`: the pure λ-calculus with top-level definitions; numerals are Church numerals (chapter 2).
  * - `stlc`: λ-terms with type annotations, booleans and naturals (chapter 3).
+ * - `data`: the STLC with unit, pairs, sums, records, `let` and `fix` (chapter 4).
  */
-export type Level = 'arith' | 'untyped' | 'stlc';
+export type Level = 'arith' | 'untyped' | 'stlc' | 'data';
 
 // ---------- constructors ----------
 
 export const Bool: Type = { tag: 'Bool' };
 export const Nat: Type = { tag: 'Nat' };
+export const Unit: Type = { tag: 'Unit' };
 export const arrow = (from: Type, to: Type): Type => ({ tag: 'Arrow', from, to });
+export const prod = (left: Type, right: Type): Type => ({ tag: 'Prod', left, right });
+export const sum = (left: Type, right: Type): Type => ({ tag: 'Sum', left, right });
 
 export const v = (name: string): Term => ({ tag: 'Var', name });
 export const lam = (param: string, body: Term, ann: Type | null = null): Term => ({ tag: 'Lam', param, ann, body });
@@ -62,9 +82,14 @@ export function churchNumeral(n: number): Term {
 // ---------- types ----------
 
 export function typeEq(a: Type, b: Type): boolean {
-  if (a.tag !== b.tag) return false;
-  if (a.tag === 'Arrow' && b.tag === 'Arrow') return typeEq(a.from, b.from) && typeEq(a.to, b.to);
-  return true;
+  switch (a.tag) {
+    case 'Arrow': return b.tag === 'Arrow' && typeEq(a.from, b.from) && typeEq(a.to, b.to);
+    case 'Prod': case 'Sum': return b.tag === a.tag && typeEq(a.left, b.left) && typeEq(a.right, b.right);
+    case 'Record': // records are equal when they have the same fields in the same order
+      return b.tag === 'Record' && a.fields.length === b.fields.length &&
+        a.fields.every((f, i) => f.label === b.fields[i].label && typeEq(f.type, b.fields[i].type));
+    default: return a.tag === b.tag;
+  }
 }
 
 // ---------- traversal ----------
@@ -75,7 +100,11 @@ export function children(t: Term): Term[] {
     case 'Lam': return [t.body];
     case 'App': return [t.fn, t.arg];
     case 'If': return [t.cond, t.then, t.else];
-    case 'Succ': case 'Pred': case 'IsZero': return [t.arg];
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': return [t.arg];
+    case 'Pair': return [t.fst, t.snd];
+    case 'Case': return [t.scrut, t.left, t.right];
+    case 'Record': return t.fields.map((f) => f.term);
+    case 'Let': return [t.value, t.body];
     default: return [];
   }
 }
@@ -86,7 +115,32 @@ export function withChildren(t: Term, kids: Term[]): Term {
     case 'Lam': return { ...t, body: kids[0] };
     case 'App': return { tag: 'App', fn: kids[0], arg: kids[1] };
     case 'If': return { tag: 'If', cond: kids[0], then: kids[1], else: kids[2] };
-    case 'Succ': case 'Pred': case 'IsZero': return { tag: t.tag, arg: kids[0] };
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': return { tag: t.tag, arg: kids[0] };
+    case 'Inl': case 'Inr': case 'Proj': return { ...t, arg: kids[0] };
+    case 'Pair': return { tag: 'Pair', fst: kids[0], snd: kids[1] };
+    case 'Case': return { ...t, scrut: kids[0], left: kids[1], right: kids[2] };
+    case 'Record': return { tag: 'Record', fields: t.fields.map((f, i) => ({ label: f.label, term: kids[i] })) };
+    case 'Let': return { ...t, value: kids[0], body: kids[1] };
+    default: return t;
+  }
+}
+
+/** For each child (same order as `children`), the variable it binds, or null. */
+export function binders(t: Term): (string | null)[] {
+  switch (t.tag) {
+    case 'Lam': return [t.param];
+    case 'Let': return [null, t.name];
+    case 'Case': return [null, t.lx, t.rx];
+    default: return children(t).map(() => null);
+  }
+}
+
+/** `t` with the variable bound in child `i` renamed to `name` (the child itself is not changed). */
+function rebind(t: Term, i: number, name: string): Term {
+  switch (t.tag) {
+    case 'Lam': return { ...t, param: name };
+    case 'Let': return { ...t, name };
+    case 'Case': return i === 1 ? { ...t, lx: name } : { ...t, rx: name };
     default: return t;
   }
 }
@@ -121,19 +175,17 @@ const fvCache = new WeakMap<Term, ReadonlySet<string>>();
 export function fv(t: Term): ReadonlySet<string> {
   let r = fvCache.get(t);
   if (r) return r;
-  switch (t.tag) {
-    case 'Var': r = new Set([t.name]); break;
-    case 'Lam': {
-      const b = fv(t.body);
-      if (b.has(t.param)) { const s = new Set(b); s.delete(t.param); r = s; } else r = b;
-      break;
-    }
-    default: {
-      const kids = children(t);
-      if (kids.length === 0) r = new Set();
-      else if (kids.length === 1) r = fv(kids[0]);
-      else { const s = new Set<string>(); for (const c of kids) for (const x of fv(c)) s.add(x); r = s; }
-    }
+  if (t.tag === 'Var') r = new Set([t.name]);
+  else {
+    const kids = children(t), bs = binders(t);
+    const of = (i: number): ReadonlySet<string> => {
+      const c = fv(kids[i]), b = bs[i];
+      if (b === null || !c.has(b)) return c;
+      const s = new Set(c); s.delete(b); return s;
+    };
+    if (kids.length === 0) r = new Set();
+    else if (kids.length === 1) r = of(0);
+    else { const s = new Set<string>(); for (let i = 0; i < kids.length; i++) for (const x of of(i)) s.add(x); r = s; }
   }
   fvCache.set(t, r);
   return r;
@@ -146,7 +198,7 @@ export function freeVars(t: Term): Set<string> {
 /** All variable names occurring in `t`, bound or free. */
 export function allNames(t: Term, out = new Set<string>()): Set<string> {
   if (t.tag === 'Var') out.add(t.name);
-  if (t.tag === 'Lam') out.add(t.param);
+  for (const b of binders(t)) if (b !== null) out.add(b);
   for (const c of children(t)) allNames(c, out);
   return out;
 }
@@ -173,21 +225,21 @@ export interface Renaming { from: string; to: string }
  */
 export function subst(t: Term, x: string, s: Term, renamings: Renaming[] = [], fvS: ReadonlySet<string> = fv(s)): Term {
   if (!fv(t).has(x)) return t; // nothing to substitute here: share the subterm
-  switch (t.tag) {
-    case 'Var':
-      return s; // t is x itself
-    case 'Lam': {
-      if (!fvS.has(t.param)) return { ...t, body: subst(t.body, x, s, renamings, fvS) };
-      // t.param would capture a free variable of s: rename it first.
-      const avoid = new Set([...fvS, ...fv(t.body), ...allNames(t.body), x]);
-      const y = fresh(t.param, avoid);
-      renamings.push({ from: t.param, to: y });
-      const body = subst(t.body, t.param, v(y));
-      return { ...t, param: y, body: subst(body, x, s, renamings, fvS) };
-    }
-    default:
-      return withChildren(t, children(t).map((c) => subst(c, x, s, renamings, fvS)));
-  }
+  if (t.tag === 'Var') return s; // t is x itself
+  const bs = binders(t);
+  let node: Term = t;
+  const kids = children(t).map((c, i) => {
+    const b = bs[i];
+    if (b === null) return subst(c, x, s, renamings, fvS);
+    if (b === x) return c; // x is shadowed in this child
+    if (!fvS.has(b) || !fv(c).has(x)) return subst(c, x, s, renamings, fvS);
+    // b would capture a free variable of s: rename it first.
+    const y = fresh(b, new Set([...fvS, ...fv(c), ...allNames(c), x]));
+    renamings.push({ from: b, to: y });
+    node = rebind(node, i, y);
+    return subst(subst(c, b, v(y)), x, s, renamings, fvS);
+  });
+  return withChildren(node, kids);
 }
 
 /** α-equivalence: equal up to the names of bound variables. */
@@ -201,19 +253,36 @@ export function alphaEq(a: Term, b: Term): boolean {
         if (ia === undefined && ib === undefined) return a.name === bb.name;
         return ia === ib;
       }
-      case 'Lam': {
-        const bb = b as typeof a;
-        if ((a.ann === null) !== (bb.ann === null)) return false;
-        if (a.ann && bb.ann && !typeEq(a.ann, bb.ann)) return false;
-        return go(a.body, bb.body, new Map(ea).set(a.param, depth), new Map(eb).set(bb.param, depth), depth + 1);
-      }
       default: {
-        const ka = children(a), kb = children(b);
-        return ka.every((c, i) => go(c, kb[i], ea, eb, depth));
+        if (!sameNode(a, b)) return false;
+        const ka = children(a), kb = children(b), ba = binders(a), bb = binders(b);
+        return ka.every((c, i) => {
+          const x = ba[i], y = bb[i];
+          if (x === null || y === null) return go(c, kb[i], ea, eb, depth);
+          return go(c, kb[i], new Map(ea).set(x, depth), new Map(eb).set(y, depth), depth + 1);
+        });
       }
     }
   };
   return go(a, b, new Map(), new Map(), 0);
+}
+
+/** Same constructor and same non-term data (annotations, labels), ignoring children and bound names. */
+function sameNode(a: Term, b: Term): boolean {
+  if (a.tag !== b.tag) return false;
+  switch (a.tag) {
+    case 'Lam': {
+      const bb = b as typeof a;
+      return a.ann === null ? bb.ann === null : bb.ann !== null && typeEq(a.ann, bb.ann);
+    }
+    case 'Inl': case 'Inr': return typeEq(a.ann, (b as typeof a).ann);
+    case 'Proj': return a.label === (b as typeof a).label;
+    case 'Record': {
+      const bb = b as typeof a;
+      return a.fields.length === bb.fields.length && a.fields.every((f, i) => f.label === bb.fields[i].label);
+    }
+    default: return children(a).length === children(b).length;
+  }
 }
 
 /** If `t` is succ^n 0, return n. */

@@ -6,15 +6,24 @@ import { type Defs, type Run, type Strategy, STRATEGIES, isFull, run } from '../
 import { EXAMPLES, exampleById, type Example } from '../lib/examples';
 import { type Program, tryParse } from '../lib/parser';
 import { print, printMarked, printType } from '../lib/print';
-import type { Level, Path, Term } from '../lib/syntax';
+import { audit } from '../lib/soundness';
+import type { Level, Path, Term, Type } from '../lib/syntax';
 import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, renderTree, stepView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn' };
-const DEFAULT_TABS: Record<Level, Tab[]> = { arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'] };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety' };
+const DEFAULT_TABS: Record<Level, Tab[]> = {
+  arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
+};
+
+/** What the canonical forms lemma says a value of each type looks like. */
+const CANONICAL: Record<Type['tag'], string> = {
+  Bool: 'true or false', Nat: 'a numeral', Unit: 'unit', Arrow: 'a λ-abstraction', Prod: 'a pair of values',
+  Sum: 'inl or inr of a value', Record: 'a record of values',
+};
 
 const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
 const TRACE_SHOWN = 400;
@@ -87,7 +96,7 @@ class Lab extends HTMLElement {
     this.editor = createEditor(editorBox, first.source, () => {
       clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.analyze(), 350);
-    }, { untyped: this.level === 'untyped' });
+    }, { level: this.level });
     this.analyze();
   }
 
@@ -149,13 +158,14 @@ class Lab extends HTMLElement {
       case 'types': return this.renderTypes();
       case 'tree': return this.renderTree();
       case 'debruijn': return this.renderDeBruijn();
+      case 'safety': return this.renderSafety();
     }
   }
 
   // ---------- Run ----------
 
   private renderRun() {
-    if (this.level !== 'arith') {
+    if (this.level === 'untyped' || this.level === 'stlc') {
       const sel = h('select', { 'aria-label': 'Evaluation strategy' });
       for (const s of STRATEGIES) sel.append(h('option', { value: s.id }, s.name));
       sel.value = this.strategy;
@@ -311,6 +321,53 @@ class Lab extends HTMLElement {
     this.panel.append(h('p', { class: 'hint' }, this.level === 'arith'
       ? 'Read it bottom-up: each judgment holds because of the ones above its bar. Click a judgment to fold it.'
       : 'Γ lists the variables bound by λ. Definitions are part of the context too, but are not shown. Click a judgment to fold it.'));
+  }
+
+  // ---------- Safety: preservation and progress along the run ----------
+
+  private renderSafety() {
+    if (!this.program?.main) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to run: end the program with an expression.'));
+      return;
+    }
+    const a = audit(this.program, undefined, LIMITS);
+    if (a.verdict === 'ill-typed') {
+      this.panel.append(h('p', { class: 'status bad' }, 'Ill typed'),
+        h('p', { class: 'hint' }, `${a.error}. Type safety only speaks about well-typed programs: this one may or may not go wrong. Try the Run tab.`));
+      return;
+    }
+    const r = a.run!, T = a.type!;
+    const rows = h('tbody');
+    const n = r.steps.length, shown = Math.min(n, TRACE_SHOWN);
+    for (let k = 0; k <= shown; k++) {
+      const t = k === 0 ? this.program.main.term : r.steps[k - 1].after;
+      const U = a.types[k];
+      const ok = !!U && printType(U) === printType(T);
+      let text = print(t);
+      if (text.length > 110) text = text.slice(0, 107) + '…';
+      rows.append(h('tr', {},
+        h('td', { class: 'num muted' }, String(k)),
+        h('td', { class: 'rulechain' }, k === 0 ? '' : r.steps[k - 1].rules[r.steps[k - 1].rules.length - 1]),
+        h('td', {}, h('code', {}, text)),
+        h('td', { class: ok ? 'good' : 'bad' }, h('code', {}, ': ' + (U ? printType(U) : '?')), ok ? ' ✓' : ' ✗')));
+    }
+    if (n > shown) rows.append(h('tr', {}, h('td', {}, ''), h('td', {}, ''), h('td', { class: 'muted' }, `… ${n - shown} more steps`), h('td', {}, '')));
+    const table = h('table', { class: 'safety-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'rule'), h('th', {}, 'term'), h('th', {}, 'type'))), rows);
+
+    const pres = a.brokenAt === null
+      ? h('p', {}, h('strong', {}, 'Preservation: '), `all ${n + 1} terms have type `, h('code', {}, printType(T)), '.')
+      : h('p', { class: 'bad' }, h('strong', {}, 'Preservation fails '), `at step ${a.brokenAt}.`);
+    let prog: HTMLElement;
+    if (r.outcome === 'value') {
+      prog = h('p', {}, h('strong', {}, 'Progress: '), 'the run ends with a value. As the canonical forms lemma predicts, a value of type ',
+        h('code', {}, printType(T)), ` is ${CANONICAL[T.tag]}.`);
+    } else if (r.outcome === 'stuck') {
+      prog = h('p', { class: 'bad' }, h('strong', {}, 'Progress fails: '), 'the run is stuck.');
+    } else {
+      prog = h('p', {}, h('strong', {}, 'Progress: '), `every one of the ${n.toLocaleString('en')} terms could take a step; the evaluator gave up before an answer. Safety allows this: it doesn't promise termination.`);
+    }
+    this.panel.append(h('div', { class: 'outcome' }, pres, prog), h('div', { class: 'table-scroll' }, table));
   }
 
   // ---------- de Bruijn ----------

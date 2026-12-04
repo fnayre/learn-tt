@@ -1,0 +1,338 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 04-safety
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Proof from '../../components/Proof.astro';
+import Lab from '../../components/Lab.astro';
+import BreakIt from '../../components/BreakIt.astro';
+
+Chapter 1 made a promise: *well-typed programs don't go wrong*. Since then we have checked it, on examples and on thousands of random programs. Testing can find a counterexample but never show there is none. This chapter **proves** the promise, for a language that is big enough to write real programs in: the STLC with pairs, sums, records, `let` and general recursion.
+
+The proof is the standard technique of the field, due to Andrew Wright and Matthias Felleisen (1994). It splits safety into two theorems, **progress** and **preservation**. You'll see that each typing rule shows up as one case of the proof, so a wrong rule breaks one specific case. At the end of the chapter, you'll get to break the rules yourself and watch safety fail.
+
+## The promise, stated
+
+Recall that a term is **stuck** when it is not a value and no evaluation rule applies, like `succ true`. Write $t \longrightarrow^* t'$ for "$t$ evaluates to $t'$ in zero or more steps".
+
+<Insight title="Type safety (soundness)">
+**Progress.** If $\vdash t : T$, then either $t$ is a value, or there is a $t'$ with $t \longrightarrow t'$.
+
+**Preservation.** If $\Gamma \vdash t : T$ and $t \longrightarrow t'$, then $\Gamma \vdash t' : T$.
+
+**Safety.** If $\vdash t : T$ and $t \longrightarrow^* t'$, then $t'$ is not stuck.
+
+Safety follows from the other two by induction on the number of steps. Preservation says $t'$ is still well typed, with the same type. Progress, applied to $t'$, says it isn't stuck.
+</Insight>
+
+Neither theorem is enough alone. Progress says a well-typed term can take a step, but if that step led to an ill-typed term, the next step could get stuck. Preservation says well-typedness survives a step, but a well-typed term that couldn't take any step would satisfy it trivially.
+
+<Insight title="Safety is a loop invariant">
+If you have ever reasoned about a loop with an invariant, you've already done this. The interpreter is a loop, `while (!isValue(t)) t = step(t)`. The invariant is "$t$ is well typed, with type $T$":
+
+- **Preservation** says the loop body maintains the invariant.
+- **Progress** says that whenever the invariant holds, the body can run (`step` doesn't fail) or the loop has finished with a value.
+
+This is what "types are invariants" means. The type checker establishes the invariant once, before the program runs, and the two theorems guarantee that it keeps holding all the way.
+</Insight>
+
+## A bigger language
+
+Before proving anything, let's grow the language. Each feature comes with a new type, the terms that build values of that type (**introduction forms**), the terms that use them (**elimination forms**), typing rules and evaluation rules. Evaluation is call-by-value, from left to right. This is the language of the playgrounds in this chapter.
+
+### Unit and let
+
+The type $\mathsf{Unit}$ has a single value, `unit`. It's the `()` of Rust, Haskell and OCaml, the `void` of C and Java (roughly): the result of something that has nothing interesting to return.
+
+`let x = t₁ in t₂` evaluates `t₁` to a value and substitutes it for `x` in `t₂`. Its typing rule is T-Abs and T-App combined, since `let x = t₁ in t₂` behaves like `(λx:T₁. t₂) t₁`:
+
+$$
+\textsf{T-Unit}\ \dfrac{}{\Gamma \vdash \mathsf{unit} : \mathsf{Unit}}
+\qquad
+\textsf{T-Let}\ \dfrac{\Gamma \vdash t_1 : T_1 \quad \Gamma, x{:}T_1 \vdash t_2 : T_2}{\Gamma \vdash \mathsf{let}\ x = t_1\ \mathsf{in}\ t_2 : T_2}
+\qquad
+\textsf{E-LetV}\ \ \mathsf{let}\ x = v\ \mathsf{in}\ t_2 \longrightarrow [x \mapsto v]\,t_2
+$$
+
+Plus a congruence rule E-Let that evaluates $t_1$ first. From now on, congruence rules go without saying: each construct evaluates its parts from left to right before its computation rule applies.
+
+### Pairs
+
+A pair `(t₁, t₂)` has a **product type** $T_1 \times T_2$, written `T1 * T2` in the playground. `fst` and `snd` take it apart:
+
+$$
+\textsf{T-Pair}\ \dfrac{\Gamma \vdash t_1 : T_1 \quad \Gamma \vdash t_2 : T_2}{\Gamma \vdash (t_1, t_2) : T_1 \times T_2}
+\qquad
+\textsf{T-Proj1}\ \dfrac{\Gamma \vdash t : T_1 \times T_2}{\Gamma \vdash \mathsf{fst}\ t : T_1}
+\qquad
+\textsf{E-PairBeta1}\ \ \mathsf{fst}\ (v_1, v_2) \longrightarrow v_1
+$$
+
+and symmetrically T-Proj2 and E-PairBeta2 for `snd`. A pair is a value when both of its components are values.
+
+### Sums
+
+A **sum type** $T_1 + T_2$ holds *either* a $T_1$, tagged `inl` (inject left), *or* a $T_2$, tagged `inr`. To use one, you must handle both possibilities, with `case`:
+
+$$
+\textsf{T-Inl}\ \dfrac{\Gamma \vdash t : T_1}{\Gamma \vdash \mathsf{inl}\ t\ \mathsf{as}\ T_1 + T_2 : T_1 + T_2}
+\qquad
+\textsf{T-Case}\ \dfrac{\Gamma \vdash t_0 : T_1 + T_2 \quad \Gamma, x{:}T_1 \vdash t_1 : T \quad \Gamma, y{:}T_2 \vdash t_2 : T}{\Gamma \vdash \mathsf{case}\ t_0\ \mathsf{of}\ \mathsf{inl}\ x \Rightarrow t_1 \mid \mathsf{inr}\ y \Rightarrow t_2 : T}
+$$
+
+$$
+\textsf{E-CaseInl}\ \ \mathsf{case}\ (\mathsf{inl}\ v\ \mathsf{as}\ T)\ \mathsf{of}\ \mathsf{inl}\ x \Rightarrow t_1 \mid \mathsf{inr}\ y \Rightarrow t_2 \longrightarrow [x \mapsto v]\,t_1
+$$
+
+and symmetrically for `inr`. Sums are what TypeScript calls discriminated unions, and what Rust and Swift call enums: `Option<T>` is $T + \mathsf{Unit}$, `Result<T, E>` is $T + E$. A `case` that handles both branches is an exhaustive `match`.
+
+Why the annotation `as T₁ + T₂`? Without it, `inl 0` would have type $\mathsf{Nat} + T_2$ for *every* $T_2$, and we would lose uniqueness of types (chapter 3). The annotation plays the same role as the one on λ's parameter. Real languages avoid writing it with type inference (chapter 8), or by declaring named sum types once (`enum`, `data`).
+
+### Records
+
+A record is a tuple with named fields, `{x = 0, y = true}`, of type `{x: Nat, y: Bool}`. Projection is written `t.x`:
+
+$$
+\textsf{T-Rcd}\ \dfrac{\Gamma \vdash t_i : T_i \ \text{ for each } i}{\Gamma \vdash \{l_1 = t_1, \dots, l_n = t_n\} : \{l_1 : T_1, \dots, l_n : T_n\}}
+\qquad
+\textsf{T-Proj}\ \dfrac{\Gamma \vdash t : \{l_1 : T_1, \dots, l_n : T_n\}}{\Gamma \vdash t.l_j : T_j}
+$$
+
+$$
+\textsf{E-ProjRcd}\ \ \{l_1 = v_1, \dots, l_n = v_n\}.l_j \longrightarrow v_j
+$$
+
+For now, two record types are equal only if they have the same fields in the same order. Chapter 13 relaxes this with *subtyping*, which lets a record with more fields be used where fewer are expected, as TypeScript does.
+
+### General recursion
+
+The STLC can't type the Y combinator, since it needs self-application (chapter 3). So we add a fixed-point operator as a primitive:
+
+$$
+\textsf{T-Fix}\ \dfrac{\Gamma \vdash t : T \to T}{\Gamma \vdash \mathsf{fix}\ t : T}
+\qquad
+\textsf{E-FixBeta}\ \ \mathsf{fix}\ (\lambda x{:}T.\ t) \longrightarrow [x \mapsto \mathsf{fix}\ (\lambda x{:}T.\ t)]\,t
+$$
+
+To define a recursive function, write it with an extra first parameter that stands for "the function itself", and apply `fix`: E-FixBeta substitutes the whole `fix` expression for that parameter, so the function body receives itself. Look at *Recursion with fix* below, and step through it.
+
+<Lab level="data" tabs="run,types,tree" example="data-pairs" examples="data-pairs,data-sums,data-records,data-let,data-fix,data-loop,data-stuck" />
+
+*A term of every type* shows the price of `fix`. `fix (λx:Nat. x)` is well typed: it has type $\mathsf{Nat}$, and changing the annotation gives it any type you want. It runs forever. With `fix`, well-typed programs may no longer terminate, unlike in chapter 3's STLC. Safety allows that: running forever is not getting stuck. In chapter 6, where types are propositions, a term of every type will mean that every proposition is provable, which is why proof assistants don't allow general recursion.
+
+<Insight title="Why they're called algebraic data types">
+Count the values of each type, for finite types. $\mathsf{Unit}$ has 1 and $\mathsf{Bool}$ has 2. A pair holds a value of each component: $|T_1 \times T_2| = |T_1| \cdot |T_2|$. A sum holds a value of one or the other: $|T_1 + T_2| = |T_1| + |T_2|$. Functions from $A$ to $B$ choose one $B$ for each $A$: $|A \to B| = |B|^{|A|}$.
+
+The usual algebraic laws then hold as isomorphisms of types. $T \times \mathsf{Unit} \cong T$, $T_1 + T_2 \cong T_2 + T_1$, and $T \times (A + B) \cong T \times A + T \times B$ (a pair with an either is an either of pairs). $\mathsf{Bool} \cong \mathsf{Unit} + \mathsf{Unit}$. Even $(A \times B) \to C \cong A \to B \to C$, which is $C^{AB} = (C^B)^A$: currying is an exponent law. Products and sums are dual: one has two eliminators (`fst`, `snd`) and one constructor, the other has two constructors and one eliminator (`case`). Category theory makes this duality precise; chapter 6 turns it into logic, where $\times$ is "and" and $+$ is "or".
+</Insight>
+
+## Proving progress
+
+Progress says a closed, well-typed term is never stuck. The key fact is that the type of a *value* tells you its shape.
+
+<Insight title="Canonical forms lemma">
+If $v$ is a value and $\vdash v : T$, then:
+
+| $T$ | $v$ is |
+|-----|--------|
+| $\mathsf{Bool}$ | `true` or `false` |
+| $\mathsf{Nat}$ | a numeral `succ (… (succ 0))` |
+| $\mathsf{Unit}$ | `unit` |
+| $T_1 \to T_2$ | an abstraction $\lambda x{:}T_1.\ t$ |
+| $T_1 \times T_2$ | a pair of values $(v_1, v_2)$ |
+| $T_1 + T_2$ | $\mathsf{inl}\ v'$ or $\mathsf{inr}\ v'$ |
+| $\{l_i : T_i\}$ | a record of values $\{l_i = v_i\}$, with the same labels |
+
+*Why it's true*: each kind of value is typed by exactly one rule, whose conclusion has one shape of type. For instance, a value of type $\mathsf{Nat}$ can't be a λ, which T-Abs gives an arrow type, or `true`, which T-True gives $\mathsf{Bool}$, and so on. Only numerals are left.
+</Insight>
+
+This is what makes elimination forms safe. `if` needs a boolean, and the canonical forms lemma says a value of type $\mathsf{Bool}$ *is* a boolean. An application needs a function, and a value of arrow type *is* a λ. `case` needs an injection, and so on.
+
+<Insight title="Progress theorem">
+If $\vdash t : T$, then $t$ is a value or $t \longrightarrow t'$ for some $t'$.
+
+*Proof*: by induction on the derivation of $\vdash t : T$, one case per typing rule (the full proof is below). For a rule that introduces a value, like T-Abs or T-True, there's nothing to do. For an elimination rule, like T-App, the induction hypothesis says each part is a value or steps. If a part steps, a congruence rule makes the whole term step. If the parts are values, canonical forms says they have the right shape, and a computation rule applies.
+</Insight>
+
+<Proof title="The full proof of progress">
+
+By induction on the derivation of $\vdash t : T$. We show that $t$ is a value or can step.
+
+- **T-Var**: impossible. The context is empty, so no variable has a type. (This is why progress is about *closed* terms: the open term $x$ is not a value and can't step.)
+- **T-True, T-False, T-Zero, T-Unit, T-Abs**: $t$ is a value.
+- **T-Succ**: $t = \mathsf{succ}\ t_1$ with $\vdash t_1 : \mathsf{Nat}$. By induction, $t_1$ steps, and then $t$ steps by E-Succ, or $t_1$ is a value, hence a numeral by canonical forms, and then $t$ is a numeral too, a value.
+- **T-Pred**: $t = \mathsf{pred}\ t_1$. If $t_1$ steps, E-Pred. Otherwise $t_1$ is a numeral: if it's $0$, E-PredZero applies; if it's $\mathsf{succ}\ nv$, E-PredSucc applies. **T-IsZero** is the same.
+- **T-If**: $t = \mathsf{if}\ t_1\ \mathsf{then}\ t_2\ \mathsf{else}\ t_3$ with $\vdash t_1 : \mathsf{Bool}$. If $t_1$ steps, E-If. Otherwise $t_1$ is `true` or `false`, and E-IfTrue or E-IfFalse applies.
+- **T-App**: $t = t_1\ t_2$ with $\vdash t_1 : T_1 \to T$ and $\vdash t_2 : T_1$. If $t_1$ steps, E-App1. If $t_1$ is a value and $t_2$ steps, E-App2. If both are values, $t_1$ is an abstraction by canonical forms, and E-AppAbs applies.
+- **T-Pair, T-Inl, T-Inr, T-Rcd**: by induction, either a part steps, and a congruence rule applies, or all parts are values, and $t$ is a value.
+- **T-Proj1** (and T-Proj2): $t = \mathsf{fst}\ t_1$ with $\vdash t_1 : T \times T_2$. If $t_1$ steps, E-Proj1. Otherwise it's a pair of values, and E-PairBeta1 applies.
+- **T-Case**: $t = \mathsf{case}\ t_0\ \mathsf{of} \dots$ with $\vdash t_0 : T_1 + T_2$. If $t_0$ steps, E-Case. Otherwise $t_0$ is $\mathsf{inl}\ v$ or $\mathsf{inr}\ v$, and E-CaseInl or E-CaseInr applies.
+- **T-Proj**: $t = t_1.l_j$ with $\vdash t_1 : \{l_i : T_i\}$ and $l_j$ one of the $l_i$. If $t_1$ steps, E-Proj. Otherwise $t_1$ is a record of values with the same labels, so it has a field $l_j$, and E-ProjRcd applies.
+- **T-Let**: if $t_1$ steps, E-Let; otherwise E-LetV applies.
+- **T-Fix**: $t = \mathsf{fix}\ t_1$ with $\vdash t_1 : T \to T$. If $t_1$ steps, E-Fix. Otherwise it's an abstraction, and E-FixBeta applies. ∎
+
+</Proof>
+
+## Proving preservation
+
+Preservation says a step doesn't change the type. Most steps are easy: `if true then t₂ else t₃` steps to `t₂`, and T-If required `t₂` to have the type of the whole `if`. The interesting steps are those that **substitute**: E-AppAbs, E-CaseInl, E-CaseInr, E-LetV and E-FixBeta. For those we need the lemma that chapter 3 announced.
+
+<Insight title="Substitution lemma">
+If $\Gamma, x{:}S \vdash t : T$ and $\Gamma \vdash s : S$, then $\Gamma \vdash [x \mapsto s]\,t : T$.
+
+In words: in a well-typed term, replacing a variable by a term *of the variable's type* gives a well-typed term of the same type. Typing is compositional: the type of a term depends only on the types of its parts, not on what they are.
+</Insight>
+
+<Proof title="Proof of the substitution lemma">
+
+By induction on the derivation of $\Gamma, x{:}S \vdash t : T$.
+
+- **T-Var**, $t = x$: then $T = S$, and $[x \mapsto s]\,x = s$, which has type $S$ by assumption.
+- **T-Var**, $t = y \neq x$: then $[x \mapsto s]\,y = y$, and $y : T$ is in $\Gamma$.
+- **T-Abs**, $t = \lambda y{:}T_1.\ t_2$ with $T = T_1 \to T_2$. By α-renaming (chapter 2), assume $y \neq x$ and $y$ is not free in $s$. The premise is $\Gamma, x{:}S, y{:}T_1 \vdash t_2 : T_2$. Swap the two assumptions (exchange, fine since $x \neq y$): $\Gamma, y{:}T_1, x{:}S \vdash t_2 : T_2$. Weaken the assumption on $s$ (fine since $y$ is not free in $s$): $\Gamma, y{:}T_1 \vdash s : S$. The induction hypothesis then gives $\Gamma, y{:}T_1 \vdash [x \mapsto s]\,t_2 : T_2$, and T-Abs gives $\Gamma \vdash \lambda y{:}T_1.\ [x \mapsto s]\,t_2 : T_1 \to T_2$, which is $[x \mapsto s]\,t$ because $y \neq x$ and $y$ is not free in $s$.
+- **T-Let** and **T-Case** bind variables too, and go like T-Abs.
+- **Every other rule**: substitution goes inside each part. Apply the induction hypothesis to each premise and rebuild with the same rule. ∎
+
+The T-Abs case is where capture-avoiding substitution earns its keep. If substitution could capture variables, the lemma would be false: $[x \mapsto y]\,(\lambda y{:}\mathsf{Bool}.\ x)$ would become $\lambda y{:}\mathsf{Bool}.\ y$, of type $\mathsf{Bool} \to \mathsf{Bool}$ instead of $\mathsf{Bool} \to \mathsf{Nat}$ when $y : \mathsf{Nat}$.
+
+</Proof>
+
+<Insight title="Preservation theorem">
+If $\Gamma \vdash t : T$ and $t \longrightarrow t'$, then $\Gamma \vdash t' : T$.
+
+*Proof*: by induction on the derivation of $\Gamma \vdash t : T$, looking at which evaluation rule made the step. Congruence steps follow from the induction hypothesis. Computation steps are handled by inversion (reading the typing rules backwards) and, for the steps that substitute, the substitution lemma.
+</Insight>
+
+<Proof title="The full proof of preservation">
+
+By induction on the derivation of $\Gamma \vdash t : T$. In each case, we look at the rules that could have made the step $t \longrightarrow t'$.
+
+- **T-Var, T-True, T-False, T-Zero, T-Unit, T-Abs**: $t$ is a variable or a value, and doesn't step. Nothing to prove.
+- **Congruence steps**, in every case: one part $t_i$ steps to $t_i'$. By the induction hypothesis, $t_i'$ has the same type as $t_i$, so the same typing rule applies to the new term. For example, with T-If and E-If, $t_1 \longrightarrow t_1'$ gives $\Gamma \vdash t_1' : \mathsf{Bool}$, and T-If gives the whole new `if` the type $T$.
+- **T-If** with E-IfTrue: $t' = t_2$, and T-If's premise says $\Gamma \vdash t_2 : T$. E-IfFalse is the same with $t_3$.
+- **T-Pred** with E-PredZero: $t' = 0 : \mathsf{Nat}$. With E-PredSucc: $t = \mathsf{pred}\ (\mathsf{succ}\ nv)$ and $t' = nv$. By inversion of T-Succ on $\mathsf{succ}\ nv : \mathsf{Nat}$, $nv : \mathsf{Nat}$. T-IsZero's computation steps give `true` or `false`, of type $\mathsf{Bool}$.
+- **T-App** with E-AppAbs: $t = (\lambda x{:}T_1.\ t_{12})\ v_2$ and $t' = [x \mapsto v_2]\,t_{12}$. The premises of T-App say $\Gamma \vdash \lambda x{:}T_1.\ t_{12} : T_1' \to T$ and $\Gamma \vdash v_2 : T_1'$. By inversion of T-Abs, $T_1' = T_1$ and $\Gamma, x{:}T_1 \vdash t_{12} : T$. The substitution lemma gives $\Gamma \vdash t' : T$.
+- **T-Proj1** with E-PairBeta1: $t = \mathsf{fst}\ (v_1, v_2)$ with $(v_1, v_2) : T \times T_2$. By inversion of T-Pair, $v_1 : T$. Same for T-Proj2.
+- **T-Case** with E-CaseInl: $t_0 = \mathsf{inl}\ v\ \mathsf{as}\ T_1 + T_2$ and $t' = [x \mapsto v]\,t_1$. By inversion of T-Inl, $\Gamma \vdash v : T_1$. T-Case's premise says $\Gamma, x{:}T_1 \vdash t_1 : T$. The substitution lemma concludes. Same for E-CaseInr, with $T_2$.
+- **T-Proj** with E-ProjRcd: by inversion of T-Rcd, the field $v_j$ has type $T_j$.
+- **T-Let** with E-LetV: substitution lemma, with T-Let's two premises.
+- **T-Fix** with E-FixBeta: $t = \mathsf{fix}\ (\lambda x{:}T_1.\ t_2)$ and $t' = [x \mapsto t]\,t_2$. T-Fix says the λ has type $T \to T$; by inversion of T-Abs, $T_1 = T$ and $\Gamma, x{:}T \vdash t_2 : T$. And $t$ itself has type $T$. The substitution lemma concludes. ∎
+
+</Proof>
+
+Watch both theorems at work in the **Safety** tab below: it evaluates the program and type-checks every intermediate term. Every one has the starting type (preservation), and the last one is a value whose shape is the one canonical forms predicts (progress).
+
+<Lab level="data" tabs="safety,run,types,tree" example="data-mix" examples="data-mix,data-sums,data-fix,data-records,data-loop,data-stuck" />
+
+Note that preservation would fail if we used the **subject expansion** direction. `if true then 0 else false` steps to `0`, of type $\mathsf{Nat}$, but has no type itself. Types are preserved forward along evaluation, not backward: evaluating can turn an ill-typed term into a well-typed one, which is the false alarm of chapter 1 seen from another angle.
+
+## Break it
+
+The proofs have one case per rule, and each case relies on what its rule says. So if a rule is wrong, the proof fails at a specific case, and there's a program that shows it. In the widget below, pick a modified rule. Then write a program that the modified checker **accepts**, but that **gets stuck** (progress fails), or **changes type** while running (preservation fails). For each bug, first ask yourself which case of which proof breaks: that tells you what program to write.
+
+Careful: two of the modified rules are still safe. For those, press "I think it's still safe".
+
+<BreakIt />
+
+"Search for me" does what a programming language researcher would do before attempting a proof: generate thousands of random well-typed programs, run them, and check both theorems at every step. When it finds a counterexample, it *shrinks* it, by trying to replace parts with smaller parts while it still fails. This is **property-based testing**, the technique of QuickCheck, and of tools like PLT Redex and QuickChick that are built for testing language definitions. It finds most bugs in seconds. But when it finds nothing, as for the two safe bugs, that's evidence, not proof.
+
+The safe bugs teach something too. Swapping the branches of `if` makes the language wrong: every program computes nonsense. But it's still *safe*, because T-If gives both branches the same type. Safety is a weak property: it says nothing about whether a program computes the right answer, only that it never reaches a state that the language definition doesn't cover. Passing arguments unevaluated (call-by-name) is also safe: the substitution lemma holds for any term of the right type, not only for values.
+
+## What safety doesn't promise
+
+**Termination.** `fix (λx:Nat. x)` is well typed and runs forever. Safety only talks about the steps that happen. Without `fix`, every well-typed STLC program terminates (chapter 5), and proving it requires much more than progress and preservation.
+
+**The absence of run-time errors.** Real languages have operations that can fail on well-typed arguments: division by zero, `head` of an empty list, an array index out of bounds. There are two ways to keep safety:
+
+1. Make the operation's type more precise, so the bad case can't be typed. `head` can return an `Option`, a sum type $T + \mathsf{Unit}$, and the caller must handle the empty case with `case`. With dependent types (chapter 16), the type of a list can even contain its length, and `head` can require a non-empty list.
+2. Make the failure an official outcome. Add a term `error`, with rules that propagate it outward, like an exception, and restate progress as: a well-typed term is a value, can step, or *is* `error`. Java's `ArrayIndexOutOfBoundsException` and Rust's `panic!` work this way. They are not stuck states: the language defines what happens.
+
+**Soundness of real languages.** Safety is a theorem about a language *definition*. A real language's definition is large, so proofs are rarely complete, and soundness bugs do happen. In 2016, Nada Amin and Ross Tate showed that Java's and Scala's type systems were unsound, with a short program combining generics, wildcards and `null` that made a cast to an arbitrary type succeed. Some languages are unsound on purpose: TypeScript knowingly accepts programs that can go wrong, in exchange for convenience and compatibility with JavaScript (chapter 13). Others confine unsafety to clearly marked places: Rust's `unsafe`, Haskell's `unsafeCoerce`. The theorems of this chapter then say what the rest of the language guarantees, and what the programmer must guarantee by hand inside the marked places.
+
+<Exercise n="1" title="Programs with data">
+Write these functions in the first playground of the chapter, and check their types:
+
+1. `curry : (Nat * Bool -> Nat) -> Nat -> Bool -> Nat` and `uncurry`, its inverse.
+2. `mirror : Nat + Bool -> Bool + Nat`, which swaps the sides.
+3. `equal : Nat -> Nat -> Bool`, with `fix`.
+
+<Fragment slot="solution">
+1. `let curry = \f:Nat*Bool->Nat. \n:Nat. \b:Bool. f (n, b)` and `let uncurry = \g:Nat->Bool->Nat. \p:Nat*Bool. g (fst p) (snd p)`.
+2. `let mirror = \s:Nat+Bool. case s of inl n => inr n as Bool + Nat | inr b => inl b as Bool + Nat`.
+3. Compare both numbers to 0, and recurse on their predecessors:
+
+```
+let equal = fix (\eq:Nat->Nat->Bool. \m:Nat. \n:Nat.
+  if iszero m then iszero n
+  else if iszero n then false
+  else eq (pred m) (pred n))
+```
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="The sum cases">
+Write out, in full, the T-Case case of the progress proof, and the E-CaseInr case of the preservation proof. Which lemma does each one use?
+
+<Fragment slot="solution">
+**Progress, T-Case.** $t = \mathsf{case}\ t_0\ \mathsf{of}\ \mathsf{inl}\ x \Rightarrow t_1 \mid \mathsf{inr}\ y \Rightarrow t_2$ with $\vdash t_0 : T_1 + T_2$. By induction, $t_0$ is a value or steps. If it steps to $t_0'$, $t$ steps by E-Case. If it's a value, by the **canonical forms lemma** for sums, $t_0 = \mathsf{inl}\ v$ or $\mathsf{inr}\ v$ for a value $v$, and E-CaseInl or E-CaseInr applies.
+
+**Preservation, E-CaseInr.** $t_0 = \mathsf{inr}\ v\ \mathsf{as}\ T_1 + T_2$ and $t' = [y \mapsto v]\,t_2$. T-Case's premises give $\Gamma \vdash t_0 : T_1 + T_2$ and $\Gamma, y{:}T_2 \vdash t_2 : T$. Inversion of T-Inr gives $\Gamma \vdash v : T_2$. The **substitution lemma** gives $\Gamma \vdash [y \mapsto v]\,t_2 : T$.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Safe or not?">
+For each new typing rule, added to the others, decide whether type safety still holds. If it doesn't, give a counterexample. If it does, what other property of chapter 3 is lost?
+
+1. $\dfrac{\Gamma \vdash t : T}{\Gamma \vdash t : \mathsf{Unit}}$, so any well-typed term can also be given the type Unit.
+2. $\dfrac{\Gamma \vdash t : \mathsf{Unit}}{\Gamma \vdash t : \mathsf{Nat}}$, so `unit` can also be used as a number.
+
+<Fragment slot="solution">
+1. Safe. Preservation: if $t$ got the type Unit through the new rule, it also has some type $T$; by induction $t'$ has type $T$, so it gets Unit by the new rule again. Progress: canonical forms fails for Unit, since a value of type Unit can now be `0` or a λ, but no elimination form expects a Unit, so no case of the progress proof uses that part of the lemma. Uniqueness of types is lost: `0` has types Nat and Unit. Chapter 13 calls such a type a *top* type, and the rule is a first instance of subtyping.
+2. Unsafe: `succ unit` is now well typed, of type Nat, and stuck. Progress fails in the T-Succ case: canonical forms for Nat no longer holds.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Errors">
+Add a term `error` that can have any type: $\Gamma \vdash \mathsf{error} : T$. It is not a value. How must the progress theorem be restated? Give the evaluation rules needed for it to hold when `error` appears inside an application. Does preservation still hold?
+
+<Fragment slot="solution">
+Progress becomes: if $\vdash t : T$, then $t$ is a value, or $t \longrightarrow t'$, or $t = \mathsf{error}$. For it to hold, an error inside a term must eventually take over the whole term, like an uncaught exception. For application: $\mathsf{error}\ t_2 \longrightarrow \mathsf{error}$ (E-AppErr1) and $v_1\ \mathsf{error} \longrightarrow \mathsf{error}$ (E-AppErr2), and similar rules for every other construct. Without them, `succ error` would be stuck. Preservation still holds: `error` has every type, so replacing any subterm by it keeps the type, and the new rules produce `error`, which has whatever type is needed. (Uniqueness of types is lost, as in the previous exercise.) Pierce's TAPL, chapter 14, works this out, and adds `try … with …`.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="fix and logic">
+For any type $T$, `fix (λx:T. x)` has type $T$. In chapter 3 we saw that, without constants, there's no closed term of type $\mathsf{Nat} \to \mathsf{Bool}$. Write one with `fix`, without constants. What does that suggest about using a language with `fix` as a logic, where a type is a proposition and a term of that type is its proof?
+
+<Fragment slot="solution">
+`fix (\f:Nat->Bool. f)`, or `\n:Nat. fix (\b:Bool. b)`. Both are well typed. The first runs forever as soon as it's evaluated; the second is a function that runs forever when called. As a logic, the language proves everything: every type has a term, so every proposition has a proof, including false ones like "$A$ implies $B$". The logic is **inconsistent**. Proof assistants like Coq, Agda and Lean therefore forbid general recursion: they only allow recursive definitions that provably terminate (structural recursion, chapter 19).
+</Fragment>
+</Exercise>
+
+<Exercise n="6" title="Subject expansion">
+Preservation says types survive a step forward. Is the converse true: if $t \longrightarrow t'$ and $\vdash t' : T$, then $\vdash t : T$? Prove it or give a counterexample. What does the answer say about using evaluation to decide whether a program is well typed?
+
+<Fragment slot="solution">
+False: `if true then 0 else false` steps to `0`, of type Nat, but has no type. Another: `(λx:Bool. 0) (if true then true else 0)` steps (after a few steps) to `0`. Ill-typed parts can disappear during evaluation. So you can't type-check a program by running it and typing the result. This is chapter 1's false alarm again: the type of a term speaks for all its possible executions, including branches that a given run doesn't take.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Benjamin C. Pierce, *Types and Programming Languages*: chapters 8 (safety for arithmetic), 9.3 (safety for the STLC), 11 (unit, let, pairs, sums, records, fix) and 14 (errors and exceptions).
+- Andrew K. Wright and Matthias Felleisen, *A Syntactic Approach to Type Soundness* (Information and Computation, 1994): the origin of progress and preservation.
+- Robin Milner, *A Theory of Type Polymorphism in Programming* (1978): the origin of the slogan "well-typed programs cannot go wrong", proved with denotational semantics.
+- Robert Harper, *Practical Foundations for Programming Languages*, chapters 6 (safety), 10–11 (products and sums) and 19 (general recursion).
+- *Software Foundations*, volume 2, chapters "StlcProp" and "MoreStlc": these proofs, checked by Coq.
+- Nada Amin and Ross Tate, *Java and Scala's Type Systems are Unsound* (OOPSLA 2016).
+- Koen Claessen and John Hughes, *QuickCheck* (ICFP 2000), and Casey Klein et al., *Run Your Research* (POPL 2012), on testing language definitions by random generation.
+</Deeper>
+
+<InTheCode>
+- `src/lib/syntax.ts`: the new constructs; substitution and free variables handle all binders (λ, `let`, `case`) the same way.
+- `src/lib/eval.ts` and `src/lib/typecheck.ts`: the rules of this chapter, one case each.
+- `src/lib/soundness.ts`: checking progress and preservation along a run, random program generation, search and shrinking.
+- `src/lib/bugs.ts`: the modified rules of the "Break it" widget, with a counterexample for each unsafe one.
+- `src/lib/lib.test.ts`: tests that random well-typed programs are safe with the correct rules, and that the search breaks every unsafe modification.
+</InTheCode>

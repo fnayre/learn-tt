@@ -1,0 +1,9 @@
+---
+// A proof, collapsed by default ("Why it's true").
+interface Props { title?: string; open?: boolean }
+const { title = 'Proof', open = false } = Astro.props;
+---
+<details class="proof" open={open}>
+  <summary>{title}</summary>
+  <slot />
+</details>
