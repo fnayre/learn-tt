@@ -50,6 +50,18 @@ function contractHere(t: Term, ctx: Ctx): Omit<Redex, 'path'> | null {
       if (t.arg.tag === 'Zero') return { rule: 'E-IszeroZero', degree: 0, reduct: { tag: 'True' }, renamings };
       if (t.arg.tag === 'Succ' && numeralValue(t.arg.arg) !== null) return { rule: 'E-IszeroSucc', degree: 0, reduct: { tag: 'False' }, renamings };
       return null;
+    // pairs, sums and let (chapter 6): an introduction immediately followed by its elimination
+    case 'Fst': case 'Snd':
+      if (t.arg.tag !== 'Pair') return null;
+      return { rule: t.tag === 'Fst' ? 'E-PairBeta1' : 'E-PairBeta2', degree: 0, reduct: t.tag === 'Fst' ? t.arg.fst : t.arg.snd, renamings };
+    case 'Case': {
+      const s = t.scrut;
+      if (s.tag === 'Inl') return { rule: 'E-CaseInl', degree: 0, reduct: subst(t.left, t.lx, s.arg, renamings), renamings };
+      if (s.tag === 'Inr') return { rule: 'E-CaseInr', degree: 0, reduct: subst(t.right, t.rx, s.arg, renamings), renamings };
+      return null;
+    }
+    case 'Let':
+      return { rule: 'E-LetV', degree: 0, reduct: subst(t.body, t.name, t.value, renamings), renamings };
     default:
       return null;
   }
@@ -114,7 +126,7 @@ export function alphaKey(t: Term): string {
       const i = env.lastIndexOf(t.name);
       return i < 0 ? t.name : '#' + (env.length - 1 - i);
     }
-    const data = t.tag === 'Lam' ? JSON.stringify(t.ann) : t.tag === 'Inl' || t.tag === 'Inr' ? JSON.stringify(t.ann)
+    const data = t.tag === 'Lam' ? JSON.stringify(t.ann) : t.tag === 'Inl' || t.tag === 'Inr' || t.tag === 'Absurd' ? JSON.stringify(t.ann)
       : t.tag === 'Proj' ? t.label : t.tag === 'Record' ? t.fields.map((f) => f.label).join(',') : '';
     const bs = binders(t);
     return `${t.tag}${data}(${children(t).map((c, i) => go(c, bs[i] === null ? env : [...env, bs[i]!])).join(' ')})`;

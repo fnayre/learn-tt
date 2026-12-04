@@ -4,7 +4,8 @@ import { decodeBool, decodeNumeral, deBruijn, readBack } from './church';
 import { type Strategy, run, step, STRATEGIES } from './eval';
 import { EXAMPLES, RULE_PUZZLES, SAFETY_PROGRAMS, exampleById } from './examples';
 import { parseProgram, parseTerm, parseType, tryParse } from './parser';
-import { print, printMarked, printSegments, printType } from './print';
+import { print, printMarked, printProp, printSegments, printType } from './print';
+import { applyTactic, autoProve, classicallyValid, hintFor, isComplete as proofComplete, namesIn, newProof, openGoals, proofTerm, provable, tacticsFor } from './prover';
 import { BUGS, NO_BUGS } from './bugs';
 import { contract, explore, inlineDefs, measure, measureLess, redexes, turingChoice, typeDegree } from './normalize';
 import { audit, auditTerm, randomProgram, rng as srng, search } from './soundness';
@@ -482,5 +483,59 @@ describe('normalization', () => {
       for (const s of STRATEGIES) expect(run(t, s.id, new Map(), { maxSteps: 3000 }).outcome, print(t) + ' ' + s.id).not.toBe('diverged');
     }
     expect(typed).toBeGreaterThan(50);
+  });
+});
+
+describe('the logic level and the prover', () => {
+  const prop = (s: string) => parseType(s, 'logic');
+  it('parses and type checks every logic example', () => {
+    for (const e of EXAMPLES.filter((e) => e.level === 'logic')) {
+      const prog = parseProgram(e.source, 'logic');
+      const res = checkProgram(prog);
+      expect(res.every((r) => r.type !== null), e.id).toBe(true);
+    }
+  });
+  it('prints propositions in logic notation', () => {
+    expect(printProp(prop('A * B -> ~(B + A)'))).toBe('A ∧ B → ¬(B ∨ A)');
+    expect(printProp(prop('A /\\ True -> False'))).toBe('¬(A ∧ ⊤)');
+  });
+  it('normalizing a proof removes detours and keeps the proposition', () => {
+    for (const id of ['lg-detour', 'lg-case-detour']) {
+      let t = inlineDefs(parseProgram(exampleById(id)!.source, 'logic'))!;
+      const T = typeOf(t)!;
+      for (let i = 0; i < 100; i++) { const rs = redexes(t); if (!rs.length) break; t = contract(t, rs[0]); }
+      expect(redexes(t).length).toBe(0);
+      expect(typeEq(typeOf(t)!, T)).toBe(true);
+    }
+  });
+  const provableOnes = ['A -> A', 'A -> B -> A', 'A * B -> B * A', 'A + B -> B + A', '(A -> B) -> (B -> C) -> A -> C',
+    '(A * B -> C) -> A -> B -> C', '(A -> B) -> ~B -> ~A', 'A -> ~~A', '~~~A -> ~A', '(A + B -> C) -> (A -> C) * (B -> C)',
+    'A * (B + C) -> A * B + A * C', '~(A + B) -> ~A * ~B', '~~(A + ~A)', '~A + ~B -> ~(A * B)', '((A -> B) -> A) -> ~~A'];
+  const classicalOnly = ['A + ~A', '~~A -> A', '((A -> B) -> A) -> A', '~(A * B) -> ~A + ~B', '(A -> B) + (B -> A)'];
+  it('decides intuitionistic provability (G4ip) and classical validity', () => {
+    for (const s of provableOnes) { expect(provable([], prop(s)), s).toBe(true); expect(classicallyValid(prop(s)), s).toBe(true); }
+    for (const s of classicalOnly) { expect(provable([], prop(s)), s).toBe(false); expect(classicallyValid(prop(s)), s).toBe(true); }
+    for (const s of ['A', 'A -> B', '(A -> B) -> A']) { expect(provable([], prop(s)), s).toBe(false); expect(classicallyValid(prop(s)), s).toBe(false); }
+  });
+  it('proves automatically, and the proof term has the right type', () => {
+    for (const s of provableOnes) {
+      const P = prop(s);
+      const root = newProof(P);
+      expect(autoProve(root), s).toBe(true);
+      expect(proofComplete(root)).toBe(true);
+      const t = proofTerm(root);
+      expect(typeEq(typeOf(t)!, P), `${s}: ${print(t)}`).toBe(true);
+    }
+    for (const s of classicalOnly) expect(autoProve(newProof(prop(s))), s).toBe(false);
+  });
+  it('builds proofs with holes, tactic by tactic', () => {
+    const root = newProof(prop('A * B -> B * A'));
+    expect(applyTactic(root, { kind: 'intro', name: 'p' })).toBe(true);
+    const [g] = openGoals(root);
+    expect(applyTactic(g, { kind: 'split' })).toBe(true);
+    expect(print(proofTerm(root))).toBe('λp:A × B. (?1, ?2)');
+    const opts = tacticsFor(openGoals(root)[0], namesIn(root));
+    expect(opts.some((o) => o.tactic.kind === 'destruct')).toBe(true);
+    expect(hintFor(openGoals(root)[0], namesIn(root))).not.toBeNull();
   });
 });

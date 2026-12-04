@@ -138,31 +138,31 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
 .rulechain { font-family: var(--sans); font-size: 0.82rem; font-variant: small-caps; color: var(--muted); }
 
 /* Shared widget chrome (Lab, SafetyGrid, RuleGame). */
-tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce {
+tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover {
   display: block; border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
   background: var(--surface); font-family: var(--sans); font-size: 0.9rem; line-height: 1.45;
 }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; padding: 0.55rem 0.7rem; background: var(--bg-soft); border-bottom: 1px solid var(--border); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) :is(select, input[type=text], button) {
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; padding: 0.55rem 0.7rem; background: var(--bg-soft); border-bottom: 1px solid var(--border); }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) :is(select, input[type=text], button) {
   font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.5rem;
 }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) input[type=text] { font-family: var(--mono); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) button { cursor: pointer; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) button:hover { border-color: var(--accent); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) button:disabled { opacity: 0.5; cursor: default; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .tabs { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-left: auto; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: white; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .controls { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--border); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .controls:empty { display: none; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .hint { color: var(--muted); font-size: 0.82rem; margin: 0.4em 0; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .panel { padding: 0.6rem 0.9rem 0.8rem; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .status { margin: 0.3em 0; font-weight: 600; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .good { color: var(--ok); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .bad { color: var(--err); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) .small { font-size: 0.8rem; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) table { width: 100%; font-size: 0.84rem; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) td code { font-size: 0.82rem; border: none; background: none; padding: 0; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce) summary { cursor: pointer; color: var(--muted); }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) input[type=text] { font-family: var(--mono); }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button { cursor: pointer; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button:hover { border-color: var(--accent); }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button:disabled { opacity: 0.5; cursor: default; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .tabs { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-left: auto; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: white; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .controls { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--border); }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .controls:empty { display: none; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .hint { color: var(--muted); font-size: 0.82rem; margin: 0.4em 0; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .panel { padding: 0.6rem 0.9rem 0.8rem; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .status { margin: 0.3em 0; font-weight: 600; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .good { color: var(--ok); }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .bad { color: var(--err); }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .small { font-size: 0.8rem; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) table { width: 100%; font-size: 0.84rem; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) td code { font-size: 0.82rem; border: none; background: none; padding: 0; }
+:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) summary { cursor: pointer; color: var(--muted); }
 tt-lab .editor { border-bottom: 1px solid var(--border); }
 tt-lab .stepper { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; flex: 1; }
 tt-lab .stepper input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }

@@ -1,0 +1,258 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 06-curry-howard
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Proof from '../../components/Proof.astro';
+import Lab from '../../components/Lab.astro';
+import Prover from '../../components/Prover.astro';
+
+Here is the type of a function you have written many times:
+
+$$
+(A \to B) \to (B \to C) \to (A \to C)
+$$
+
+It composes two functions. Now read $\to$ as "implies": if $A$ implies $B$, and $B$ implies $C$, then $A$ implies $C$. That's a law of logic, the syllogism. And the function `λf. λg. λa. g (f a)` is a proof of it, in a precise sense this chapter explains.
+
+This is the **Curry–Howard correspondence**: propositions are types, proofs are programs, and simplifying a proof is running the program. Haskell Curry noticed it for combinators in 1934 and 1958; William Howard wrote it down for natural deduction and the λ-calculus in 1969. It's not an analogy. The typing rules of chapters 3 and 4 *are* the rules of a logic, once you erase the terms. Every proof assistant built on type theory, like Coq, Agda and Lean, starts from this observation: to check a proof, type-check a program.
+
+## What is a proof?
+
+In the classical view, a proposition is true or false, and truth tables decide which. The **intuitionists** (Brouwer, Heyting, Kolmogorov, around 1930) took a different view: a proposition is true when we have a proof of it, and the meaning of each connective is given by what counts as a proof. This is the **BHK interpretation**:
+
+| A proof of | is |
+|---|---|
+| $A \land B$ | a proof of $A$ **and** a proof of $B$: a pair |
+| $A \lor B$ | a proof of $A$ or a proof of $B$, **and which one it is**: a tagged value |
+| $A \to B$ | a **method** that turns any proof of $A$ into a proof of $B$: a function |
+| $\top$ | nothing to do: a trivial proof |
+| $\bot$ | there is none |
+| $\lnot A$ | a method that turns a proof of $A$ into a proof of $\bot$; that is, $\lnot A$ means $A \to \bot$ |
+
+The right column is a list of types: pairs $A \times B$, sums $A + B$, functions $A \to B$, $\mathsf{Unit}$, and an **empty type** with no values. Chapter 4 gave us all of them but the last one.
+
+So we add a type $\mathsf{Empty}$, written $\bot$, with no constructor at all, and one way to use a value of it:
+
+$$
+\textsf{T-Absurd}\ \dfrac{\Gamma \vdash t : \bot}{\Gamma \vdash \mathsf{absurd}\ t\ \mathsf{as}\ T : T}
+$$
+
+If you hold a value of the empty type, you are in code that can never run, so you may claim any type you like. TypeScript has this type, `never`, and Rust has `!`; Haskell's `Data.Void` has `absurd :: Void -> a`.
+
+In this chapter's language, the **logic level**, types are propositions: any capitalized name like `A` or `B` is a *propositional variable*, a type we know nothing about. You can write `A * B` or `A /\ B` for $A \land B$, `A + B` or `A \/ B` for $A \lor B$, `~A` for $\lnot A$, `False` for $\bot$ and `True` for $\top$. There are no numbers and no booleans: a proof must work for *every* meaning of `A` and `B`, so it can't look inside them.
+
+<Lab level="logic" tabs="types,tree" example="lg-swap" examples="lg-swap,lg-compose,lg-or,lg-dn,lg-contra,lg-exfalso" />
+
+The Types tab reads each type as a proposition. The Tree tab shows the typing derivation with the terms erased and the rules renamed: that's a proof in **natural deduction**.
+
+## Natural deduction
+
+Gerhard Gentzen invented natural deduction in 1935 to formalize the way mathematicians actually reason: from assumptions, using two kinds of rules for each connective. An **introduction** rule says how to prove it; an **elimination** rule says how to use it. Here they are, with $\Gamma$ the list of assumptions:
+
+$$
+\textsf{hyp}\ \dfrac{A \in \Gamma}{\Gamma \vdash A}
+\qquad
+{\to}\textsf{I}\ \dfrac{\Gamma, A \vdash B}{\Gamma \vdash A \to B}
+\qquad
+{\to}\textsf{E}\ \dfrac{\Gamma \vdash A \to B \quad \Gamma \vdash A}{\Gamma \vdash B}
+$$
+
+$$
+{\land}\textsf{I}\ \dfrac{\Gamma \vdash A \quad \Gamma \vdash B}{\Gamma \vdash A \land B}
+\qquad
+{\land}\textsf{E}_1\ \dfrac{\Gamma \vdash A \land B}{\Gamma \vdash A}
+\qquad
+{\land}\textsf{E}_2\ \dfrac{\Gamma \vdash A \land B}{\Gamma \vdash B}
+$$
+
+$$
+{\lor}\textsf{I}_1\ \dfrac{\Gamma \vdash A}{\Gamma \vdash A \lor B}
+\qquad
+{\lor}\textsf{I}_2\ \dfrac{\Gamma \vdash B}{\Gamma \vdash A \lor B}
+\qquad
+{\lor}\textsf{E}\ \dfrac{\Gamma \vdash A \lor B \quad \Gamma, A \vdash C \quad \Gamma, B \vdash C}{\Gamma \vdash C}
+$$
+
+$$
+{\top}\textsf{I}\ \dfrac{}{\Gamma \vdash \top}
+\qquad
+{\bot}\textsf{E}\ \dfrac{\Gamma \vdash \bot}{\Gamma \vdash C}
+$$
+
+→I is the way you prove an implication: *assume* $A$, and derive $B$. →E is *modus ponens*. ∨E is a proof by cases: if $A$ or $B$ holds, and $C$ follows from either, then $C$ holds. ⊥E is *ex falso quodlibet*: from a contradiction, anything follows. There is no ⊥I: nothing proves $\bot$.
+
+Now compare with the typing rules: T-Var, T-Abs, T-App, T-Pair, T-Proj1, T-Proj2, T-Inl, T-Inr, T-Case, T-Unit, T-Absurd. Erase the terms from those, and you get exactly these rules. Going the other way, *decorating* each step of a proof with a term records the whole proof in the term: the derivation can be rebuilt from it by type checking.
+
+| Logic | Types | Programs |
+|---|---|---|
+| proposition $A$ | type $A$ | |
+| proof of $A$ | term of type $A$ | `t : A` |
+| assumption | variable in the context | `x` |
+| $A \to B$, →I, →E | function type | `λx:A. t`, application `f a` |
+| $A \land B$, ∧I, ∧E | product | `(a, b)`, `fst p`, `snd p` |
+| $A \lor B$, ∨I, ∨E | sum | `inl a`, `inr b`, `case s of …` |
+| $\top$ | `Unit` | `unit` |
+| $\bot$, ⊥E | `Empty` | `absurd t` |
+| using a lemma | a definition | `let x = t in u` |
+| $A$ is provable | type $A$ is inhabited | there is a closed term of type $A$ |
+
+<Insight title="The Curry–Howard correspondence">
+A closed term of type $A$ is a proof of the proposition $A$ in intuitionistic natural deduction, and every proof is one. Checking a proof is type checking.
+</Insight>
+
+The correspondence is not only a bijection between two sets of rules. It goes much further: polymorphism (chapter 9) is second-order logic, dependent types (chapter 16) are predicate logic with ∀ and ∃, `call/cc` (chapter 7) is classical logic, and linear types (chapter 24) are linear logic.
+
+## Proving is programming
+
+So proving a proposition means writing a program of its type. You did that in chapter 3's rule game, except that the term was given. Here only the proposition is given: you pick the rules, and each rule writes a piece of the program. Pieces still to write are **holes**, `?1`, `?2`, …: one hole for each goal still open. This is how proof assistants work. In Agda and Lean you literally write `?` or `_` in a program and ask the system what type the hole must have.
+
+<Prover caption="Pick a rule for the selected goal (or click another open goal in the tree). Each rule writes part of the program below; when no hole is left, the program is a proof." />
+
+Some things to notice:
+
+- **→I is a λ.** *Assume $A$* introduces a variable of type $A$. When a hypothesis is used, its variable appears in the program.
+- **Splitting a hypothesis $A \land B$** writes `let a = fst p in let b = snd p in …`, and a **proof by cases** writes a `case`. A proof is a program that takes its hypotheses apart.
+- **Negation is a function to $\bot$.** To prove $\lnot A$, assume $A$ and derive $\bot$. To use a hypothesis $\lnot A$, apply it to a proof of $A$. *Double negation introduction*, $A \to \lnot\lnot A$, is `λa. λk. k a`: "given $a$, and anyone claiming $A$ is false, show them $a$".
+- **Not every rule leads somewhere.** In $A \lor B \to B \lor A$, choosing ∨I₂ first leaves the goal $A$, with only $A \lor B$ known: a dead end, which the prover points out. The proof must first look inside the hypothesis.
+
+"Finish this goal" uses a complete decision procedure. Provability in intuitionistic propositional logic is decidable: Statman showed in 1979 that it is PSPACE-complete. The prover uses **G4ip**, a calculus by Roy Dyckhoff (1992) in which every rule makes the problem smaller, so the search always ends. Since a proof is a program, the same search is a **program synthesizer**: given a type, it writes a function of that type. Lennart Augustsson's tool Djinn does exactly this for Haskell types.
+
+## Detours, and proof normalization
+
+Consider the lemma `swap : A ∧ B → B ∧ A`, used to prove something else:
+
+<Lab level="logic" tabs="proof,tree,types" example="lg-detour" examples="lg-detour,lg-case-detour,lg-lem-nn,lg-exfalso" />
+
+The proof `fst (back (swap p))` takes a pair apart after building it: a **detour**. In logic terms, an introduction rule is immediately followed by an elimination of the same connective, and the formula in between is bigger than both the beginning and the end. Dag Prawitz showed in 1965 that every detour can be removed:
+
+| Detour | Proof | Program | Simplified |
+|---|---|---|---|
+| →I then →E | prove $A \to B$ by assuming $A$, then use it on a proof $a$ of $A$ | `(λx:A. t) a` | `[x ↦ a] t`: the proof of $B$, with $a$ in place of the assumption |
+| ∧I then ∧E₁ | prove $A$ and $B$, then keep only $A$ | `fst (a, b)` | `a` |
+| ∨I₁ then ∨E | prove $A \lor B$ from $A$, then do a case analysis | `case inl a of inl x ⇒ t ∣ inr y ⇒ u` | `[x ↦ a] t` |
+| lemma | prove a lemma, then use it | `let x = t in u` | `[x ↦ t] u` |
+
+The right columns are the β-rules of chapters 2 and 4. **Removing a detour is a computation step**, and a proof without detours, a **normal proof**, is a term in normal form. Open the Normalize tab above and step through: each step is one detour removed, and the proposition stays the same (that's preservation, chapter 4).
+
+Normal proofs have a remarkable property: every formula in them is a subformula of the conclusion or of an assumption. A normal proof never needs an idea that isn't already in its statement. (For ∨ and ⊥ this needs a few more simplification rules, the *commuting conversions*, that move eliminations into the branches of a `case`. We won't need them.)
+
+This gives a short proof that the logic is consistent. Chapter 5's normalization proof extends to products, sums and $\bot$, so every proof can be normalized, and:
+
+<Insight title="Consistency">
+There is no closed proof of $\bot$. Equivalently: the type $\mathsf{Empty}$ has no closed term.
+</Insight>
+
+<Proof title="Proof">
+By normalization, a closed term of type $\bot$ would have a normal form, also closed and of type $\bot$ (preservation). So it's enough to show that no closed *normal* term has type $\bot$.
+
+**Lemma: a closed normal term ends with an introduction rule**: it is a λ, a pair, an `inl`, an `inr` or `unit`. Suppose not. Then it's an elimination: an application `t₁ t₂`, a `fst t₁`, a `snd t₁`, a `case t₁ of …` or an `absurd t₁` (a `let` is always a redex). In each case, the *principal* subterm $t_1$, the one being eliminated, is closed (no variable is bound on the way to it) and normal. By induction on the size of the term, $t_1$ ends with an introduction. By canonical forms (chapter 4), that introduction matches the type: $t_1$ is a λ in an application, a pair under `fst`, an `inl` or `inr` in a `case`. But then the term is a redex, so it's not normal. And under `absurd`, $t_1$ would be an introduction of $\bot$, and there is none.
+
+A closed normal term of type $\bot$ would end with an introduction rule for $\bot$. There is no such rule. ∎
+</Proof>
+
+The same lemma gives the **disjunction property**: from a closed proof of $A \lor B$, normalizing gives `inl a` or `inr b`, so it tells you *which* of $A$ or $B$ holds, together with a proof of it. A proof is not just a certificate of truth; it contains information, and running it extracts that information. Proof assistants use this to *extract* programs from proofs.
+
+<Insight title="Why chapter 5 matters for logic">
+A non-terminating program would make the logic inconsistent: `fix (λx:A. x)` has type $A$, for every $A$, so with `fix`, everything has a "proof", including $\bot$. This is why Agda, Coq and Lean refuse definitions they can't prove terminating, and why `undefined :: a` in Haskell says nothing about `a`. A language can be a good programming language or a consistent logic; to be both, its programs must all terminate.
+</Insight>
+
+## The missing law: excluded middle
+
+Classical logic has a law that the rules above don't give: the **excluded middle**, $A \lor \lnot A$. Pick it in the prover's menu and try. ∨I₁ asks you to prove $A$, with no hypothesis. ∨I₂ asks you to prove $\lnot A$, that is, to derive $\bot$ from $A$. Both are dead ends.
+
+Under BHK, this is no accident. A proof of $A \lor \lnot A$ would be a program that, for *any* proposition $A$, tells you whether $A$ holds, with a proof, or that it's refutable, with a refutation. For an $A$ like "this program halts", no such program can exist. The disjunction property makes this exact: a closed proof of $A \lor \lnot A$ would normalize to `inl` or `inr`, and for a variable $A$ neither can be built.
+
+Try the "Is it provable?" button on the four propositions at the end of the prover's menu: excluded middle, double negation elimination $\lnot\lnot A \to A$, Peirce's law $((A \to B) \to A) \to A$, and one of De Morgan's laws. Truth tables say they are all valid; G4ip says none of them is provable. The logic of programs is **intuitionistic logic**: classical logic without these laws.
+
+What intuitionistic logic can still prove is that excluded middle is not *refutable*:
+
+$$
+\lnot\lnot(A \lor \lnot A) \qquad\text{proved by}\qquad \lambda k{:}\lnot(A \lor \lnot A).\ k\ (\mathsf{inr}\ (\lambda a{:}A.\ k\ (\mathsf{inl}\ a)))
+$$
+
+Read the program as a strategy in a game against $k$, an opponent claiming that $A \lor \lnot A$ is false. First, we answer "$\lnot A$!" (`inr`). If the opponent ever refutes that by producing a proof $a$ of $A$, we *go back in time* and answer "$A$!" instead (`inl a`), with the proof the opponent just handed us. The program changes its answer. That's the idea behind chapter 7: with a control operator like `call/cc`, a program can actually go back to an earlier point, and the excluded middle becomes provable.
+
+Glivenko's theorem (1929) makes this general: if a proposition $A$ is a classical tautology, then $\lnot\lnot A$ is provable intuitionistically. Classical logic embeds into intuitionistic logic by adding double negations.
+
+<Insight title="Intuitionistic is not weaker, it's finer">
+Every classical theorem has an intuitionistic version, its double negation. Intuitionistic logic can say everything classical logic says, and it can also tell apart "$A$ or $B$, and here is which" from "not neither $A$ nor $B$". Only the first one is a program that returns an answer.
+</Insight>
+
+<Exercise n="1" title="flip">
+Write a proof of $(A \to B \to C) \to (B \to A \to C)$ in the first Lab of this chapter (replace the program). What well-known function is it? Then prove the same proposition with the prover, and compare the programs.
+
+<Fragment slot="solution">
+`\f:A -> B -> C. \b:B. \a:A. f a b`. It's `flip`, from Haskell's Prelude. The prover writes the same program (up to the names of the variables): →I three times, then apply `f` with two subgoals, $A$ and $B$, each solved by a hypothesis.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Reading a proof">
+What does this proof of distributivity, $A \land (B \lor C) \to (A \land B) \lor (A \land C)$, do as a program?
+
+```
+\p:A * (B + C). case snd p of inl b => inl (fst p, b) as A * B + A * C
+                            | inr c => inr (fst p, c) as A * B + A * C
+```
+
+<Fragment slot="solution">
+It takes a pair whose second component is a tagged value, and moves the tag outside: `(a, inl b)` becomes `inl (a, b)`, and `(a, inr c)` becomes `inr (a, c)`. In algebra, $A \times (B + C) \cong A \times B + A \times C$, which is distributivity for numbers, read as sizes of finite types: the correspondence goes on to arithmetic.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Inhabited or not?">
+For each type, find a closed term or argue that there is none: (a) $A \to (A \to B) \to B$, (b) $(A \to B) \to A$, (c) $(A \to B) \to (\lnot B \to \lnot A)$, (d) $(\lnot B \to \lnot A) \to (A \to B)$. Check with "Is it provable?" (choose "Your own proposition" in the prover).
+
+<Fragment slot="solution">
+(a) `λa. λf. f a`. (b) None: it's not even classically valid (take $A$ false, $B$ true), and a proof would give a proof of $A$ out of `λx. b` for any $b : B$. (c) `λf. λnb. λa. nb (f a)`: contraposition. (d) None intuitionistically, although it's a classical tautology: from $\lnot B \to \lnot A$ and $A$, one gets $\lnot\lnot B$, and turning $\lnot\lnot B$ into $B$ is double negation elimination.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Normalizing by hand">
+Normalize this proof, and write down each detour you remove:
+
+```
+\a:A. \b:B. (\p:A * B. snd p) ((\x:A. (x, b)) a)
+```
+
+<Fragment slot="solution">
+Two possible first steps, both detours of →I then →E. Reducing the inner one: `(\p:A * B. snd p) (a, b)`, then the outer one: `snd (a, b)`, then the ∧I/∧E₂ detour: `b`. So the normal proof is `λa. λb. b`: the proof of $A \to B \to B$ that ignores $A$. The original proof built a pair only to discard half of it.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Double negation is a monad">
+Prove (a) $A \to \lnot\lnot A$, (b) $(A \to B) \to (\lnot\lnot A \to \lnot\lnot B)$ and (c) $\lnot\lnot\lnot\lnot A \to \lnot\lnot A$. Replace $\bot$ by an arbitrary type $R$: what do these programs become?
+
+<Fragment slot="solution">
+(a) `λa. λk. k a`. (b) `λf. λnna. λkb. nna (λa. kb (f a))`. (c) `λnnnna. λka. nnnna (λknna. knna ka)`. With $\bot$ replaced by $R$, $\lnot\lnot A$ becomes $(A \to R) \to R$: the type of a computation in **continuation-passing style**, waiting for a continuation `k`. (a) is `return`, (b) is `map`, and (c) is `join`, the three operations of the continuation monad. Chapter 7 makes this precise: the double-negation translation of classical logic is the CPS transform.
+</Fragment>
+</Exercise>
+
+<Exercise n="6" title="Glivenko in the prover">
+Double negation elimination $\lnot\lnot A \to A$ is not provable. Prove its double negation, $\lnot\lnot(\lnot\lnot A \to A)$, in the prover (choose "Your own proposition" and type `~~(~~A -> A)`). Try first without "Finish".
+
+<Fragment slot="solution">
+One proof: assume $k : \lnot(\lnot\lnot A \to A)$. Apply $k$; the goal becomes $\lnot\lnot A \to A$. Assume $nna : \lnot\lnot A$; the goal is $A$, which you can't prove directly. Use ⊥E (prove ⊥ instead), apply $nna$, and the goal is $\lnot A$: assume $a : A$, and derive $\bot$ by applying $k$ to `λ_. a`, a proof of $\lnot\lnot A \to A$ that ignores its argument. As a program: `λk. k (λnna. absurd (nna (λa. k (λ_. a))) as A)`. Same trick as for the excluded middle: answer once, and when the opponent hands over an $a$, answer again with it.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Philip Wadler, *Propositions as Types* (Communications of the ACM, 2015): the history and the big picture, very readable.
+- Morten Heine Sørensen and Paweł Urzyczyn, *Lectures on the Curry–Howard Isomorphism* (2006): the reference, from natural deduction to dependent types.
+- Jean-Yves Girard, Yves Lafont and Paul Taylor, *Proofs and Types* (1989), chapters 1–4: natural deduction, the correspondence, and normalization.
+- William A. Howard, *The formulae-as-types notion of construction* (written 1969, published 1980).
+- Dag Prawitz, *Natural Deduction: A Proof-Theoretical Study* (1965): normalization of proofs.
+- Roy Dyckhoff, *Contraction-free sequent calculi for intuitionistic logic* (Journal of Symbolic Logic, 1992): the G4ip calculus used by the prover.
+- *Software Foundations*, volume 1, chapters "Logic" and "ProofObjects": the correspondence as it is used in Coq.
+</Deeper>
+
+<InTheCode>
+- `src/lib/prover.ts`: proofs with holes, the tactics and the terms they write, truth tables, the G4ip decision procedure, and the automatic prover.
+- `src/scripts/prover.ts`: the prover widget.
+- `src/scripts/tree.ts`: `LOGIC_RULES`, the natural deduction names of the typing rules.
+- `src/lib/normalize.ts`: the detour reductions for pairs, sums and `let`, used by the Normalize tab.
+- `src/lib/parser.ts`: the logic level, with propositional variables, `~`, `/\`, `\/`, `False` and `absurd`.
+</InTheCode>

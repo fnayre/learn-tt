@@ -147,6 +147,13 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         return node('T-Let', p2.type, [p1, p2]);
       }
 
+      case 'Absurd': {
+        const p = go(t.arg, ctx);
+        if (!p.type) return node('T-Absurd', null, [p]);
+        if (p.type.tag !== 'Empty') return fail('T-Absurd', `absurd needs a term of type Empty (⊥), but this one has type ${show(p.type)}`, [p]);
+        return node('T-Absurd', t.ann, [p]);
+      }
+
       case 'Fix': {
         const p = go(t.arg, ctx);
         if (!p.type) return node('T-Fix', null, [p]);

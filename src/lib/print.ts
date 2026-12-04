@@ -12,7 +12,31 @@ export function printType(t: Type, ascii = false): string {
       case 'Sum': s = go(t.left, 2) + ' + ' + go(t.right, 1); p = 1; break;
       case 'Prod': s = go(t.left, 3) + times + go(t.right, 2); p = 2; break;
       case 'Record': return `{${t.fields.map((f) => `${f.label}: ${go(f.type, 0)}`).join(', ')}}`;
+      case 'Var': return t.name;
       default: return t.tag;
+    }
+    return p < prec ? `(${s})` : s;
+  };
+  return go(t, 0);
+}
+
+/**
+ * A type read as a proposition: × is ∧, + is ∨, Unit is ⊤, Empty is ⊥, and T → ⊥ is ¬T.
+ * Precedence: → (0) < ∨ (1) < ∧ (2) < ¬ and atoms (3).
+ */
+export function printProp(t: Type): string {
+  const go = (t: Type, prec: number): string => {
+    let s: string, p: number;
+    switch (t.tag) {
+      case 'Arrow':
+        if (t.to.tag === 'Empty') return '¬' + go(t.from, 3);
+        s = go(t.from, 1) + ' → ' + go(t.to, 0); p = 0; break;
+      case 'Sum': s = go(t.left, 2) + ' ∨ ' + go(t.right, 1); p = 1; break;
+      case 'Prod': s = go(t.left, 3) + ' ∧ ' + go(t.right, 2); p = 2; break;
+      case 'Unit': return '⊤';
+      case 'Empty': return '⊥';
+      case 'Var': return t.name;
+      default: return printType(t);
     }
     return p < prec ? `(${s})` : s;
   };
@@ -84,7 +108,7 @@ function render(t: Term, opts: PrintOptions): string {
         const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])}`;
         return prec > 1 ? `(${s})` : s;
       }
-      case 'Inl': case 'Inr': {
+      case 'Inl': case 'Inr': case 'Absurd': {
         const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])} as ${printType(t.ann, opts.ascii)}`;
         return prec > 0 ? `(${s})` : s;
       }

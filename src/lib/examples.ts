@@ -266,6 +266,52 @@ two2 two1 two0
 let step = \\n:Nat. if iszero n then succ n else pred n
 (\\f:Nat->Nat. f (f (f 0))) step
 `),
+
+  // ---------- chapter 6: propositions as types ----------
+  ex('logic', 'lg-swap', 'A ∧ B → B ∧ A', `
+-- A proof is a program. This one swaps a pair.
+-- A, B are propositions: any capitalized name is one.
+\\p:A * B. (snd p, fst p)
+`),
+  ex('logic', 'lg-compose', 'Chaining implications', `
+-- (A → B) → (B → C) → (A → C): function composition.
+\\f:A -> B. \\g:B -> C. \\a:A. g (f a)
+`),
+  ex('logic', 'lg-or', 'A ∨ B → B ∨ A', `
+-- Case analysis: a proof of A ∨ B is either a proof of A or a proof of B.
+\\s:A + B. case s of inl a => inr a as B + A | inr b => inl b as B + A
+`),
+  ex('logic', 'lg-dn', 'A → ¬¬A', `
+-- ¬A is A → ⊥. So ¬¬A is (A → ⊥) → ⊥.
+-- Given a, and a refutation k of A, we get a contradiction.
+\\a:A. \\k:~A. k a
+`),
+  ex('logic', 'lg-contra', 'Contraposition', `
+-- (A → B) → (¬B → ¬A)
+\\f:A -> B. \\nb:~B. \\a:A. nb (f a)
+`),
+  ex('logic', 'lg-exfalso', 'From a contradiction, anything', `
+-- A and ¬A together give ⊥, and from ⊥ we get any B.
+\\p:A * ~A. absurd (snd p (fst p)) as B
+`),
+  ex('logic', 'lg-lem-nn', 'Excluded middle, doubly negated', `
+-- A ∨ ¬A cannot be proved. But it cannot be refuted either:
+-- here is a proof of ¬¬(A ∨ ¬A).
+\\k:~(A + ~A). k (inr (\\a:A. k (inl a as A + ~A)) as A + ~A)
+`),
+  ex('logic', 'lg-detour', 'A proof with a detour', `
+-- Two lemmas, then a proof that uses them. Open the Normalize tab:
+-- normalizing the proof inlines the lemmas and removes the detours.
+-- (A lemma about A × B can't be reused for B × A: no polymorphism yet.)
+let swap = \\p:A * B. (snd p, fst p)
+let back = \\q:B * A. (snd q, fst q)
+\\p:A * B. fst (back (swap p))
+`),
+  ex('logic', 'lg-case-detour', 'An introduction, then its elimination', `
+-- inl, immediately taken apart by case: a detour.
+\\a:A. \\f:A -> C. \\g:B -> C.
+  case (inl a as A + B) of inl x => f x | inr y => g y
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);
@@ -293,4 +339,28 @@ export const RULE_PUZZLES: { term: string; type: string }[] = [
   { term: '\\f:Nat->Bool. \\x:Nat. f (succ x)', type: '(Nat -> Bool) -> Nat -> Bool' },
   { term: '\\f:Nat->Nat. \\x:Nat. f (f x)', type: '(Nat -> Nat) -> Nat -> Nat' },
   { term: '(\\x:Bool. x) 0', type: 'Bool' },
+];
+
+/** Propositions for the prover (chapter 6). `classical`: true classically, but not provable here. */
+export const PROP_PUZZLES: { prop: string; name: string; classical?: boolean }[] = [
+  { prop: 'A -> A', name: 'identity' },
+  { prop: 'A -> B -> A', name: 'weakening' },
+  { prop: 'A * B -> B * A', name: '∧ commutes' },
+  { prop: 'A + B -> B + A', name: '∨ commutes' },
+  { prop: '(A -> B) -> (B -> C) -> A -> C', name: 'syllogism' },
+  { prop: '(A * B -> C) -> A -> B -> C', name: 'currying' },
+  { prop: '(A -> B -> C) -> A * B -> C', name: 'uncurrying' },
+  { prop: '(A -> B) -> ~B -> ~A', name: 'contraposition' },
+  { prop: 'A -> ~~A', name: 'double negation introduction' },
+  { prop: 'A * ~A -> B', name: 'explosion' },
+  { prop: '~~~A -> ~A', name: 'triple negation' },
+  { prop: '(A + B -> C) -> (A -> C) * (B -> C)', name: 'cases' },
+  { prop: 'A * (B + C) -> A * B + A * C', name: 'distributivity' },
+  { prop: '~(A + B) -> ~A * ~B', name: 'De Morgan' },
+  { prop: '~A + ~B -> ~(A * B)', name: 'De Morgan, the easy converse' },
+  { prop: '~~(A + ~A)', name: 'excluded middle, doubly negated' },
+  { prop: 'A + ~A', name: 'excluded middle', classical: true },
+  { prop: '~~A -> A', name: 'double negation elimination', classical: true },
+  { prop: '((A -> B) -> A) -> A', name: "Peirce's law", classical: true },
+  { prop: '~(A * B) -> ~A + ~B', name: 'De Morgan, the hard converse', classical: true },
 ];

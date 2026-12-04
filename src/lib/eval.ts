@@ -170,6 +170,8 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       }
       return under('E-Let', 0);
     }
+    case 'Absurd':
+      return under('E-Absurd', 0); // no value has type Empty, so there is no computation rule
     case 'Fix': {
       const f = t.arg;
       if (f.tag === 'Lam') {
