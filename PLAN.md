@@ -49,7 +49,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 | 2 | The untyped λ-calculus | untyped λ | syntax, α-equivalence, capture-avoiding substitution, β-reduction, evaluation strategies, Church encodings, Y combinator, confluence (Church–Rosser), de Bruijn indices | ✅ |
 | 3 | The simply typed λ-calculus | STLC + Bool/Nat | judgments, contexts, inference rules, derivation trees, building derivations goal-first, uniqueness of types, inversion, why `λx. x x` has no type | ✅ |
 | 4 | Type safety | STLC + data | progress and preservation, canonical forms, substitution lemma; unit, pairs, sums, records, `let`, `fix`; how adding a feature (or an unsound rule) breaks safety | ✅ |
-| 5 | Normalization | STLC | every well-typed STLC term terminates; why naive induction fails; Tait's method and logical relations; `fix` breaks it | ⬜ |
+| 5 | Normalization | STLC | every well-typed STLC term terminates; why naive induction fails; Tait's method and logical relations; `fix` breaks it | ✅ |
 
 ### Part II · Logic
 
@@ -126,6 +126,8 @@ enables a set of constructs and a set of typing rules.
 - `builder.ts`: goal-directed derivation building (the rule game of chapter 3).
 - `bugs.ts`, `soundness.ts`: deliberately wrong rules, checking progress and
   preservation along a run, and random search for counterexamples (chapter 4).
+- `normalize.ts`: all redexes with their degrees, Turing's measure, exploring
+  every reduction order (chapter 5).
 
 Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 `nbe.ts`, `linear.ts`, `seplogic.ts`…) rather than growing one checker.
@@ -139,6 +141,7 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 | RuleGame | 3 | build a typing derivation goal-first by picking rules |
 | ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |
 | BreakIt | 4 | add an unsound rule and find a well-typed program that gets stuck, or let random search (with shrinking) find one |
+| Reduce | 5 | reduce any redex, anywhere; Turing's measure; explore every reduction order |
 | Unify / NbE steppers | 8, 18 | step through unification, normalization by evaluation |
 | Goals | 19–21 | holes and goal display for the proof assistant |
 | HeapDiagram | 24–25 | heaps, `*` splitting, the frame rule |

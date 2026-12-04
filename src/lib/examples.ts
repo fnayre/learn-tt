@@ -232,6 +232,40 @@ let describe = \\s:Nat + Bool.
 let get = \\p:Nat * Nat. fst p
 get 0
 `),
+
+  // ---------- chapter 5: normalization (STLC) ----------
+  ex('stlc', 'nm-dup', 'Copying a redex', `
+-- twice copies its argument, and the redex inside it.
+let twice = \\f:Nat->Nat. \\x:Nat. f (f x)
+twice (\\y:Nat. (\\z:Nat. z) y)
+`),
+  ex('stlc', 'nm-copy', 'Copying a big redex', `
+-- The argument contains a redex of the same degree as the outer one.
+-- Reduce the outer one first: three copies.
+(\\f:Nat->Nat. \\x:Nat. f (f (f x))) ((\\g:Nat->Nat. g) (\\y:Nat. y))
+`),
+  ex('stlc', 'nm-four', 'Two to the two', `
+-- Typed Church numerals: two, used at two different types.
+let two1 = \\f:(Nat->Nat)->Nat->Nat. \\x:Nat->Nat. f (f x)
+let two0 = \\g:Nat->Nat. \\y:Nat. g (g y)
+two1 two0
+`),
+  ex('stlc', 'nm-tower', 'A tower of twos', `
+-- 2^(2^2) = 16 applications of f, from three copies of two.
+-- Each copy needs its own type: there is no polymorphism yet.
+let two2 = \\f:((Nat->Nat)->Nat->Nat)->(Nat->Nat)->Nat->Nat. \\x:(Nat->Nat)->Nat->Nat. f (f x)
+let two1 = \\f:(Nat->Nat)->Nat->Nat. \\x:Nat->Nat. f (f x)
+let two0 = \\f:Nat->Nat. \\x:Nat. f (f x)
+two2 two1 two0
+`),
+  ex('stlc', 'nm-growth', 'Growing before shrinking', `
+-- Reducing the outer redex first makes three copies of the inner one.
+(\\x:Nat->Nat. \\y:Nat. x (x (x y))) (\\z:Nat. (\\w:Nat. w) z)
+`),
+  ex('stlc', 'nm-constants', 'With constants', `
+let step = \\n:Nat. if iszero n then succ n else pred n
+(\\f:Nat->Nat. f (f (f 0))) step
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

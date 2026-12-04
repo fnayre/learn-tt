@@ -1,0 +1,33 @@
+---
+// Reduce a well-typed term in any order, by clicking redexes (chapter 5).
+interface Props { example?: string; examples?: string; caption?: string }
+const { example, examples, caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-reduce data-example={example} data-examples={examples}><noscript>This widget needs JavaScript.</noscript></tt-reduce>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/reduce';
+</script>
+
+<style is:global>
+  tt-reduce .toolbar .hint { margin: 0; }
+  tt-reduce .editor { border-bottom: 1px solid var(--border); }
+  tt-reduce .measures { display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; font-size: 0.84rem; margin-bottom: 0.4rem; font-variant-numeric: tabular-nums; }
+  tt-reduce .rterm { padding: 0.6rem 0.7rem; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); line-height: 2.1; max-height: 22rem; overflow-y: auto; }
+  tt-reduce .rdx { cursor: pointer; border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); padding-bottom: 1px; border-radius: 2px; }
+  tt-reduce .rdx .rdx { padding-bottom: 3px; }
+  tt-reduce .rdx .rdx .rdx { padding-bottom: 5px; }
+  tt-reduce .rdx.deg0 { border-bottom-color: color-mix(in srgb, var(--muted) 70%, transparent); border-bottom-style: dashed; }
+  tt-reduce .rdx.deg3 { border-bottom-color: var(--insight); }
+  tt-reduce .rdx.deg4 { border-bottom-color: var(--err); border-bottom-width: 3px; }
+  tt-reduce .rdx.hot { background: var(--warn-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 50%, transparent); }
+  tt-reduce .msg p, tt-reduce .extra p { margin: 0.4em 0; }
+  tt-reduce .reveal { margin-top: 0.4rem; padding: 0.4rem 0.7rem; border-radius: 8px; background: var(--insight-soft); }
+  tt-reduce .reveal code { white-space: pre-wrap; word-break: break-word; }
+  tt-reduce .logbox { margin-top: 0.5rem; }
+  tt-reduce .rlog { font-size: 0.8rem; max-height: 12rem; overflow-y: auto; margin: 0.3rem 0 0; }
+  tt-reduce .muted { color: var(--muted); }
+</style>

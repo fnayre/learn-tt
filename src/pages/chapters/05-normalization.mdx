@@ -1,0 +1,215 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 05-normalization
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Proof from '../../components/Proof.astro';
+import Lab from '../../components/Lab.astro';
+import Reduce from '../../components/Reduce.astro';
+
+Chapter 2 had Ω, a program that runs forever. Chapter 3 showed that its ingredient, self-application, has no simple type, and stated a much stronger fact: **every well-typed STLC term terminates**, whatever order you reduce it in. This chapter proves it.
+
+Why care about termination, when every real language lets programs loop? Because some uses of a type system need it:
+
+- **Logic** (chapter 6). When types are propositions and programs are proofs, a program that loops would "prove" anything. Normalization is what makes the logic consistent.
+- **Type checking with dependent types** (chapter 18). When types contain programs, the checker has to run them to compare types. If running could loop, type checking would loop too.
+- **Total languages**. Agda, Coq, Lean, Idris and Dhall reject programs that might not terminate, so that every function is a total function in the mathematical sense.
+
+The proof is also a classic: the obvious attempt fails, and the fix, due to William Tait (1967), introduced a technique now used throughout programming language theory: **logical relations**.
+
+## Normal forms
+
+In this chapter we use **full β-reduction**: any redex can be reduced, anywhere in the term, including inside a λ. A term with no redex is a **normal form**. Then:
+
+- $t$ is **weakly normalizing** if *some* sequence of reductions reaches a normal form;
+- $t$ is **strongly normalizing** if *every* sequence does: there is no infinite reduction sequence starting from $t$.
+
+In the untyped λ-calculus, Ω is neither, and `(λx. z) Ω` is weakly normalizing (reduce the outer redex: you get `z`) but not strongly (reduce Ω forever). Chapter 2's strategies found the first by luck or by design: normal order is guaranteed to find a normal form when one exists.
+
+<Insight title="Strong normalization (Tait, 1967)">
+Every well-typed term of the simply typed λ-calculus is strongly normalizing.
+
+Combined with confluence (Church–Rosser, chapter 2), this means that every well-typed term has exactly one normal form, and every way of reducing it ends there.
+</Insight>
+
+The four evaluation strategies of chapter 2 are particular reduction orders, so all four end on any well-typed term. Here they are on the STLC versions of chapter 2's Church numerals. Note that each copy of `two` needs its own type: there is no polymorphism yet (chapter 9).
+
+<Lab level="stlc" tabs="strategies,run,types" example="nm-tower" examples="nm-tower,nm-four,nm-growth,nm-copy" />
+
+## Try to make it loop
+
+Strategies are only four particular orders. The theorem is about **all** of them. In the widget below, every redex is underlined. Click any one to reduce it: an outer one, an inner one, one inside a λ. Try to find an order that runs forever. The term may grow, and redexes may be copied, but you will always reach a normal form, and always the same one.
+
+<Reduce example="nm-growth" />
+
+"Explore every order" tries every possible choice at every step and confirms it for the term on screen: all paths end, at the same normal form. That's a finite check for one term. The theorem says it for all well-typed terms.
+
+## Why the obvious proofs fail
+
+**Induction on the size of the term** fails: a β-step can make a term bigger. In *Growing before shrinking*, reducing the outer redex first copies the argument three times. The size goes up, then down.
+
+**Induction on the typing derivation** looks more promising. We'd prove "if $\vdash t : T$ then $t$ normalizes", one typing rule at a time. Variables and constants are normal. For λx:T₁. t₂, the body normalizes by induction, so the λ does. Then the application $t_1\ t_2$: by induction, $t_1$ normalizes, say to $\lambda x{:}T_1.\ b$, and $t_2$ normalizes, say to $n$. Then the application reduces to $[x \mapsto n]\,b$, and we're stuck: that term is not a subterm of $t_1\ t_2$, so the induction hypothesis says nothing about it.
+
+The untyped calculus shows the gap is real. `λx. x x` is a normal form, and Ω is that normal form applied to itself. Knowing that a function normalizes says nothing about what happens when it's applied. The induction hypothesis is **too weak**: we need to know not just that $t_1$ normalizes, but that it *turns normalizing arguments into normalizing results*. And for a function that takes functions, that its arguments do the same, and so on, following the type.
+
+## A first proof: Turing's measure
+
+Before Tait's method, here's a proof of the weaker property, weak normalization, credited to Alan Turing (published by Gandy in 1980). It's a purely syntactic argument and it explains a lot about what reduction does.
+
+The **degree** of a type is its height: $\partial(\mathsf{Nat}) = \partial(\mathsf{Bool}) = 1$ and $\partial(A \to B) = \max(\partial A, \partial B) + 1$. The degree of a β-redex $(\lambda x{:}A.\ b)\ s$ is the degree of the λ's type, $A \to B$. Now look at what contracting a redex of degree $d$ can do to the other redexes:
+
+1. Redexes inside $b$ are kept, one copy each.
+2. Redexes inside the argument $s$ are **copied**, once per occurrence of $x$ in $b$ (or erased, if $x$ doesn't occur).
+3. New redexes can be **created**, in two ways. If $b$ contains $x\ u$ and $s$ is a λ, then $s\ u$ is a new redex, and its λ has type $A$. If the redex was applied to something, $((\lambda x{:}A.\ b)\ s)\ u$, and $b$ is a λ, the result $b'\ u$ is a new redex, and its λ has type $B$. Either way, the new redex has degree less than $d$, because $A$ and $B$ are parts of $A \to B$.
+
+So contracting a redex of maximal degree $d$ creates only smaller redexes. The only way to increase the number of degree-$d$ redexes is case 2: copying an argument that contains one. **Turing's choice** avoids this: among the redexes of maximal degree, reduce the rightmost one. Since its argument is to the right of it, it contains no redex of degree $d$.
+
+<Insight title="Weak normalization by a measure">
+For a term with β-redexes, let $d$ be the maximal degree of its redexes, and $n$ the number of redexes of degree $d$. Contracting the rightmost redex of degree $d$ makes the pair $(d, n)$ smaller in lexicographic order: $n$ goes down by one, and when $n$ reaches 0, $d$ goes down. Pairs of natural numbers can't decrease forever, so Turing's strategy always reaches a normal form.
+</Insight>
+
+The widget shows this measure. Load *Copying a big redex*: it has two redexes of degree 3, and the outer one's argument is the inner one. Turing's choice reduces the inner one first. Reduce the outer one instead and the measure goes **up**, from $(3, 2)$ to $(3, 3)$: three copies of the inner redex. The term still normalizes, but this argument can't tell you so. That's the limit of the measure: it proves that *one* order terminates, not that all do. (The argument also needs some care with constants: reducing `if true then (λx. b) else …` applied to an argument creates a redex whose degree isn't bounded the same way. The widget gives such redexes degree 0, so with constants the measure can go up even with Turing's choice.)
+
+## Tait's method: logical relations
+
+For strong normalization, and for a proof that works by induction on types, we follow Tait. To keep it short, we prove the property that matters for a programming language: every closed well-typed term **halts** under call-by-value evaluation, i.e. evaluates to a value. This is the version of Pierce's TAPL (chapter 12); the full strong normalization proof follows the same plan, with more bookkeeping (see Go deeper).
+
+The fix for the weak induction hypothesis is to define, **by induction on types**, a stronger property than halting. For each type $T$, define a set $R_T$ of closed terms of type $T$:
+
+$$
+\begin{aligned}
+R_{\mathsf{Nat}}(t) &\iff t \text{ halts} \\
+R_{\mathsf{Bool}}(t) &\iff t \text{ halts} \\
+R_{T_1 \to T_2}(t) &\iff t \text{ halts, and for every } s \text{ with } R_{T_1}(s),\ R_{T_2}(t\ s)
+\end{aligned}
+$$
+
+A function is in $R$ when it halts and maps arguments in $R$ to results in $R$. That's exactly the missing piece of the failed proof: what the function does with its arguments. The definition is well founded because the arrow case refers to $R$ at smaller types, $T_1$ and $T_2$, even though it quantifies over infinitely many terms $s$, which may be bigger than $t$.
+
+<Insight title="Why “logical” relation">
+Read $R_{T_1 \to T_2}$ as: "if $s$ is good at $T_1$, then $t\ s$ is good at $T_2$". The arrow type is interpreted as an implication between the interpretations of its two sides. Each type constructor is interpreted by the corresponding logical connective, hence the name.
+
+This is a **unary** logical relation: a predicate on terms. **Binary** logical relations, which relate two terms at each type, are the standard way to prove that two programs are equivalent, that a compiler preserves meaning, or that a polymorphic function can't inspect its type argument (parametricity, chapter 10). For languages with recursive types and mutable state, the definition at smaller types no longer suffices, and the modern versions index the relation by a number of steps or by possible worlds. That's the basis of Iris (chapter 26).
+</Insight>
+
+The proof then has three parts.
+
+**Lemma 1.** If $R_T(t)$, then $t$ halts. *Immediate, from the definition.*
+
+**Lemma 2.** If $\vdash t : T$ and $t \longrightarrow t'$, then $R_T(t)$ if and only if $R_T(t')$. *Taking a step doesn't change membership in $R$.*
+
+<Proof title="Proof of lemma 2">
+
+By induction on $T$. Call-by-value evaluation is deterministic, so $t$ halts if and only if $t'$ halts: the run from $t$ is the step to $t'$ followed by the run from $t'$.
+
+- $T = \mathsf{Nat}$ or $\mathsf{Bool}$: $R_T$ is just halting, done.
+- $T = T_1 \to T_2$. Suppose $R_T(t)$. Then $t'$ halts, as we just saw. Take $s$ with $R_{T_1}(s)$. We know $R_{T_2}(t\ s)$. And $t\ s \longrightarrow t'\ s$ by E-App1. By the induction hypothesis at the smaller type $T_2$, $R_{T_2}(t'\ s)$. So $R_T(t')$. The other direction is the same, reading the steps backwards. ∎
+
+</Proof>
+
+**Lemma 3** (the main lemma). Every well-typed term is in $R$, even an open one, once its free variables are replaced by terms in $R$: if $x_1{:}T_1, \dots, x_n{:}T_n \vdash t : T$, and $v_1, \dots, v_n$ are closed values with $R_{T_i}(v_i)$, then $R_T([x_1 \mapsto v_1, \dots, x_n \mapsto v_n]\,t)$.
+
+This is the generalization that makes the induction go through. The theorem is about closed terms, but proving it requires going under λ, where the terms are open. The lemma replaces each free variable by a good value, and the result is closed.
+
+<Proof title="Proof of lemma 3">
+
+By induction on the typing derivation. Write $\sigma$ for the substitution $[x_1 \mapsto v_1, \dots, x_n \mapsto v_n]$.
+
+- **T-Var**: $t = x_i$, and $\sigma t = v_i$, which is in $R_{T_i}$ by assumption.
+- **T-True, T-False, T-Zero**: values, so they halt.
+- **T-Succ**: by induction, $R_{\mathsf{Nat}}(\sigma t_1)$, so $\sigma t_1$ halts with a numeral (by preservation and canonical forms, chapter 4), and so does $\mathsf{succ}\ \sigma t_1$. **T-Pred** and **T-IsZero** are similar.
+- **T-If**: by induction, $\sigma t_1$ halts, with `true` or `false`. So $\mathsf{if}\ \sigma t_1 \dots$ steps to $\sigma t_2$ or $\sigma t_3$, both in $R_T$ by induction. By lemma 2 (backwards, once per step), the `if` is in $R_T$.
+- **T-App**: $t = t_1\ t_2$. By induction, $R_{T_1 \to T}(\sigma t_1)$ and $R_{T_1}(\sigma t_2)$. By the definition of $R$ at arrow types, $R_T(\sigma t_1\ \sigma t_2)$. *This is the case that failed before, and now it's one line*: the definition of $R$ was designed for it.
+- **T-Abs**: $t = \lambda x{:}S.\ b$ and $T = S \to U$. The term $\sigma t = \lambda x{:}S.\ \sigma b$ is a value, so it halts. Take $s$ with $R_S(s)$. By lemma 1, $s$ halts with some value $v$, and $R_S(v)$ by lemma 2. Then
+  $$(\lambda x{:}S.\ \sigma b)\ s \longrightarrow^* (\lambda x{:}S.\ \sigma b)\ v \longrightarrow [x \mapsto v]\,\sigma b.$$
+  The last term is $\sigma$ extended with $x \mapsto v$, applied to $b$. The induction hypothesis on the premise $\Gamma, x{:}S \vdash b : U$, with that extended substitution, says it's in $R_U$. By lemma 2 backwards, $R_U((\lambda x{:}S.\ \sigma b)\ s)$. Since $s$ was arbitrary, $R_{S \to U}(\sigma t)$. ∎
+
+The T-Abs case is why the lemma had to be about open terms with substitutions: the body $b$ is open, with the extra free variable $x$.
+
+</Proof>
+
+**Theorem.** If $\vdash t : T$, then $t$ halts. *Proof*: lemma 3 with no variables gives $R_T(t)$, and lemma 1 concludes.
+
+## What breaks it: fix
+
+Chapter 4 added `fix`, with the rule $\dfrac{\Gamma \vdash t : T \to T}{\Gamma \vdash \mathsf{fix}\ t : T}$. Try to add a case T-Fix to the proof of lemma 3. We'd need $R_T(\mathsf{fix}\ \sigma t)$, knowing that $\sigma t$ maps good terms to good terms. But `fix σt` steps to `σt (fix σt)`, and to know that this is good we need `fix σt` to be good as an argument, which is what we were trying to prove. The argument is circular, and the conclusion is false:
+
+<Lab level="data" tabs="run,types" example="data-loop" examples="data-loop,data-fix" />
+
+The same happens with any feature that lets a type refer to itself: recursive types (chapter 14) make `λx. x x` typable again, and Ω comes back. Total languages allow recursion only in restricted forms. Gödel's **System T** (1958) adds natural numbers with a built-in *primitive recursion* operator, which runs a function $n$ times for a number $n$. Every System T program terminates, by the same proof with one more case, yet System T can define every function that Peano arithmetic can prove total, including Ackermann's function. Coq, Agda and Lean generalize this to *structural recursion* on inductive types (chapter 19).
+
+<Insight title="No total language can do everything">
+A total language can't express all total functions. Suppose it could, and consider its own interpreter, $\mathit{eval}(p, n)$, which runs the program with code $p$ on the input $n$. In a total language, $\mathit{eval}$ is a total function. Define $f(n) = \mathit{eval}(n, n) + 1$. It's total, so if the language could express every total function, it would be some program $p$. Then $f(p) = \mathit{eval}(p, p) + 1 = f(p) + 1$, a contradiction. It's the same diagonal argument as for the halting problem (chapter 1).
+
+So termination has a price. Total languages pay it in expressiveness, and in the work of convincing the checker that each recursion terminates. Most programmers never notice, since the total functions that matter in practice are usually expressible.
+</Insight>
+
+## Terminating isn't fast
+
+*A tower of twos* applies `two` to `two` to `two` and gets $2^{2^2} = 16$. With $k$ twos you get a tower of exponentials of height $k$, and evaluation takes at least as many steps as the size of the result. In general, the length of the reductions of STLC terms isn't bounded by any fixed tower of exponentials of their size: Richard Statman showed in 1979 that deciding whether two STLC terms have the same normal form is not elementary recursive. Normalization guarantees an answer, not a quick one.
+
+## Consequences
+
+- **Every type has a canonical form.** A closed term of type $\mathsf{Nat}$ reduces to a numeral, and a closed term of type $\mathsf{Nat} \to \mathsf{Nat}$ to a λ whose body is in normal form. Combined with confluence, two well-typed terms are β-equal exactly when their normal forms are α-equivalent. This makes equality of terms **decidable**, which is what a dependent type checker needs (chapter 18).
+- **Consistency.** In chapter 6, we add an empty type $\bot$, a proposition with no proof. A closed proof of $\bot$ would reduce to a normal form, and a short analysis of normal forms shows there's none of type $\bot$. So no proof of $\bot$ exists, and the logic is consistent. That's the main reason logicians care about normalization.
+- **Not Turing complete.** The STLC with numerals, `if` and Church encodings can only express a small class of functions on numbers: with Church numerals, exactly the *extended polynomials* (Schwichtenberg, 1976): the functions built from $+$, $\times$, constants and a test for zero. Even the predecessor can't be written as a function from Church numerals of some type to Church numerals of the same type.
+
+<Exercise n="1" title="Degrees and Turing's choice">
+In `(\f:Nat->Nat. \x:Nat. f (f x)) ((\g:Nat->Nat. g) (\y:Nat. (\z:Nat. z) y))`, list the redexes with their degrees, and say which one Turing's choice picks. Check in the widget (replace the program in the editor).
+
+<Fragment slot="solution">
+Three β-redexes. The outer one, whose λ has type $(\mathsf{Nat} \to \mathsf{Nat}) \to \mathsf{Nat} \to \mathsf{Nat}$: degree 3. `(\g:Nat->Nat. g) (…)`, whose λ has type $(\mathsf{Nat} \to \mathsf{Nat}) \to \mathsf{Nat} \to \mathsf{Nat}$ too (it returns its argument, a function): degree 3. `(\z:Nat. z) y`, of type $\mathsf{Nat} \to \mathsf{Nat}$: degree 2. The maximal degree is 3, and the rightmost redex of degree 3 is the second one, so Turing's choice reduces it, giving `(\f:Nat->Nat. \x:Nat. f (f x)) (\y:Nat. (\z:Nat. z) y)` with measure $(3, 1)$.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Weak but not strong">
+In the untyped λ-calculus, give a term that is weakly but not strongly normalizing, and a term that is not even weakly normalizing. Why can't such terms be typed in the STLC?
+
+<Fragment slot="solution">
+`(λx. y) Ω` is weakly normalizing (reduce the outer redex: `y`) but has an infinite reduction sequence (keep reducing Ω). Ω itself has no normal form. Both contain Ω, which requires self-application; chapter 3 showed that `λx. x x` has no simple type, and in any case strong normalization says no typed term can have an infinite reduction sequence.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Products">
+Extend the definition of $R$ and the proof of lemma 3 to pairs: types $T_1 \times T_2$, with `(t₁, t₂)`, `fst` and `snd`.
+
+<Fragment slot="solution">
+Define $R_{T_1 \times T_2}(t)$ iff $t$ halts, $R_{T_1}(\mathsf{fst}\ t)$ and $R_{T_2}(\mathsf{snd}\ t)$. (Equivalently: $t$ halts with a pair of values $(v_1, v_2)$ with $R_{T_1}(v_1)$ and $R_{T_2}(v_2)$.) Lemma 2 extends by the congruence rules E-Proj1 and E-Proj2.
+
+T-Pair: by induction, $\sigma t_1$ and $\sigma t_2$ are in $R$, so they halt with values $v_1, v_2$, in $R$ by lemma 2. So $(\sigma t_1, \sigma t_2)$ halts with $(v_1, v_2)$, and $\mathsf{fst}\ (\sigma t_1, \sigma t_2) \longrightarrow^* \mathsf{fst}\ (v_1, v_2) \longrightarrow v_1 \in R_{T_1}$; by lemma 2 backwards, $R_{T_1}(\mathsf{fst}\ (\sigma t_1, \sigma t_2))$. Same for `snd`. T-Proj1: by induction $R_{T_1 \times T_2}(\sigma t)$, so by definition $R_{T_1}(\mathsf{fst}\ \sigma t)$.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Where exactly does fix break the proof?">
+`fix (λx:Nat. x)` loops, but `fix (λx:Nat. 0)` halts. Try to prove $R_{\mathsf{Nat}}(\mathsf{fix}\ (\lambda x{:}\mathsf{Nat}.\ 0))$ directly from the definitions. Then explain why no general T-Fix case can work, using the first term.
+
+<Fragment slot="solution">
+`fix (λx:Nat. 0)` steps by E-FixBeta to `[x ↦ fix (λx:Nat. 0)] 0 = 0`, a value. So it halts, and it's in $R_{\mathsf{Nat}}$. A general T-Fix case would have to prove $R_T(\mathsf{fix}\ \sigma t)$ from $R_{T \to T}(\sigma t)$. For $t = \lambda x{:}\mathsf{Nat}.\ x$, we do have $R_{\mathsf{Nat} \to \mathsf{Nat}}(t)$: it halts, and maps halting terms to halting terms. But `fix t` doesn't halt, so the conclusion is false: no proof can exist. Being a good function is not enough to have a good fixed point.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Why an induction on types">
+The definition of $R_{T_1 \to T_2}$ quantifies over all terms $s$ in $R_{T_1}$, including terms much bigger than $t$. Why is the definition still well founded? What would go wrong if we tried to define $R$ by induction on terms instead?
+
+<Fragment slot="solution">
+$R_{T_1 \to T_2}$ is defined using only $R_{T_1}$ and $R_{T_2}$, which are at strictly smaller types, so the definition is a recursion on the structure of types, which is well founded no matter how many terms each $R_T$ contains. By induction on terms, defining whether $t$ is good would require knowing whether $t\ s$ is good, a bigger term: the definition would be circular. This is the general trick of logical relations: move the induction from the terms, which reduction can make bigger, to the types, which reduction preserves (chapter 4).
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Benjamin C. Pierce, *Types and Programming Languages*, chapter 12: the proof of this chapter, for call-by-value halting.
+- Jean-Yves Girard, Yves Lafont and Paul Taylor, *Proofs and Types* (1989), chapters 4 (Turing's weak normalization argument) and 6 (strong normalization with reducibility candidates). Free online.
+- William W. Tait, *Intensional Interpretations of Functionals of Finite Type I* (Journal of Symbolic Logic, 1967): the original.
+- Robert Harper, *Practical Foundations for Programming Languages*, chapters 9 (System T) and 46–47 (logical relations).
+- Amal Ahmed, *Step-Indexed Syntactic Logical Relations for Recursive and Quantified Types* (ESOP 2006): logical relations that survive recursion.
+- *Software Foundations*, volume 2, chapter "Norm": this chapter's proof, in Coq.
+</Deeper>
+
+<InTheCode>
+- `src/lib/normalize.ts`: all the redexes of a term with their degrees, Turing's choice and measure, and the exploration of every reduction order (with terms compared up to α by de Bruijn indices).
+- `src/scripts/reduce.ts`: the "any order" widget.
+- `src/lib/lib.test.ts`: tests that Turing's choice always decreases the measure, that all orders reach the same normal form, and that random well-typed terms terminate under every strategy.
+</InTheCode>

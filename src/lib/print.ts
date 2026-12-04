@@ -24,19 +24,25 @@ export interface PrintOptions {
   ascii?: boolean;
   /** A subterm to mark: its position in the output is reported by `printMarked`. */
   mark?: Path;
+  /** Several subterms to mark, by their path joined with commas; the value is the mark's id. */
+  marks?: ReadonlyMap<string, number>;
 }
 
-const OPEN = '\u0001', CLOSE = '\u0002';
+const OPEN = '\u0001', CLOSE = '\u0002', MOPEN = '\u0003', MSEP = '\u0004', MCLOSE = '\u0005';
 
 // Precedence: 0 = λ and if (they extend to the right), 1 = application, 2 = atom.
 function render(t: Term, opts: PrintOptions): string {
   const lambda = opts.ascii ? '\\' : 'λ';
   const mark = opts.mark;
-  const isMark = (path: Path) => !!mark && mark.length === path.length && mark.every((x, i) => x === path[i]);
+  const isOne = (path: Path) => !!mark && mark.length === path.length && mark.every((x, i) => x === path[i]);
+  const multi = (path: Path) => opts.marks?.get(path.join(','));
+  const isMark = (path: Path) => isOne(path) || multi(path) !== undefined;
 
   const go = (t: Term, prec: number, path: Path): string => {
     const s = raw(t, prec, path);
-    return isMark(path) ? OPEN + s + CLOSE : s;
+    const id = multi(path);
+    const m = id === undefined ? s : MOPEN + id + MSEP + s + MCLOSE;
+    return isOne(path) ? OPEN + m + CLOSE : m;
   };
 
   const raw = (t: Term, prec: number, path: Path): string => {
@@ -117,4 +123,31 @@ export function printMarked(t: Term, path: Path, opts: PrintOptions = {}): { tex
 
 export function printContext(ctx: readonly (readonly [string, Type])[]): string {
   return ctx.map(([x, t]) => `${x}:${printType(t)}`).join(', ');
+}
+
+/** Printed text with nested marked regions (see `printSegments`). */
+export type Segment = string | { id: number; parts: Segment[] };
+
+/** Print `t` with each subterm of `paths` marked; mark ids are indices into `paths`. Marks nest. */
+export function printSegments(t: Term, paths: Path[], opts: PrintOptions = {}): Segment[] {
+  const marks = new Map(paths.map((p, i) => [p.join(','), i]));
+  const s = render(t, { ...opts, mark: undefined, marks });
+  const root: Segment[] = [];
+  const stack: Segment[][] = [root];
+  let buf = '';
+  const flush = () => { if (buf) stack[stack.length - 1].push(buf); buf = ''; };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === MOPEN) {
+      flush();
+      const j = s.indexOf(MSEP, i);
+      const seg = { id: Number(s.slice(i + 1, j)), parts: [] as Segment[] };
+      stack[stack.length - 1].push(seg);
+      stack.push(seg.parts);
+      i = j;
+    } else if (c === MCLOSE) { flush(); stack.pop(); }
+    else buf += c;
+  }
+  flush();
+  return root;
 }
