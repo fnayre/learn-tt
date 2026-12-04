@@ -13,8 +13,14 @@
 //   inl t as T   inr t as T   case t of inl x => u | inr y => w
 //   let x = t in u   fix t
 // and the types  Unit   T * U   T + U   {x: T, y: U}.
+//
+// The `logic` level of chapter 6 keeps pairs, sums, unit and let, drops booleans,
+// numbers, records and fix, and adds `absurd t as T`, the type Empty, and type
+// variables (atomic propositions) A, B, …. Types can be written as propositions:
+//   A /\ B  or  A ∧ B  for  A * B,   A \/ B  or  A ∨ B  for  A + B,
+//   ~A  or  ¬A  for  A -> Empty,   False / ⊥  for Empty,   True / ⊤  for Unit.
 
-import { type Level, type Term, type Type, Bool, Nat, Unit, arrow, app, churchNumeral, freeVars, lam, nat, prod, sum, v } from './syntax';
+import { type Level, type Term, type Type, Bool, Empty, Nat, Unit, tvar, arrow, app, churchNumeral, freeVars, lam, nat, prod, sum, v } from './syntax';
 
 export class ParseError extends Error {
   constructor(message: string, readonly line: number, readonly col: number) { super(message); }
@@ -29,6 +35,7 @@ const KEYWORDS: Record<Level, Set<string>> = {
   untyped: new Set(['let']),
   stlc: new Set(['let', ...CONSTANT_KEYWORDS]),
   data: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix']),
+  logic: new Set(['let', 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'absurd']),
 };
 
 /** The keywords of a level (for syntax highlighting). */
@@ -50,10 +57,13 @@ function tokenize(src: string, level: Level): Token[] {
       const num = /^[0-9]+/.exec(s.slice(i));
       if (num) { tok('num', num[0]); continue; }
       if (s.startsWith('->', i)) { tok('sym', '->'); continue; }
+      if (s.startsWith('/\\', i)) { toks.push({ kind: 'sym', text: '*', line: ln + 1, col: i }); i += 2; continue; }
+      if (s.startsWith('\\/', i)) { toks.push({ kind: 'sym', text: '+', line: ln + 1, col: i }); i += 2; continue; }
+      if (c === '⊥' || c === '⊤') { toks.push({ kind: 'ident', text: c === '⊥' ? 'Empty' : 'Unit', line: ln + 1, col: i }); i++; continue; }
       if (s.startsWith('=>', i)) { tok('sym', '=>'); continue; }
-      const SYMS: Record<string, string> = { 'λ': '\\', '→': '->', '⇒': '=>', '×': '*' };
+      const SYMS: Record<string, string> = { 'λ': '\\', '→': '->', '⇒': '=>', '×': '*', '∧': '*', '∨': '+', '¬': '~' };
       if (SYMS[c]) { toks.push({ kind: 'sym', text: SYMS[c], line: ln + 1, col: i }); i++; continue; }
-      if ('\\.():=,{}*+|'.includes(c)) { tok('sym', c); continue; }
+      if ('\\.():=,{}*+|~'.includes(c)) { tok('sym', c); continue; }
       throw new ParseError(`unexpected character '${c}'`, ln + 1, i);
     }
   }
@@ -81,7 +91,11 @@ class Parser {
     return t.text;
   }
 
-  private get data() { return this.level === 'data'; }
+  /** Pairs, sums, unit and let. */
+  private get data() { return this.level === 'data' || this.level === 'logic'; }
+  /** Records and fix. */
+  private get records() { return this.level === 'data'; }
+  private get logic() { return this.level === 'logic'; }
 
   // type := sumtype ('->' type)?    sumtype := prodtype ('+' sumtype)?    prodtype := atype ('*' prodtype)?
   type(): Type {
@@ -105,7 +119,14 @@ class Parser {
     if (t.kind === 'ident' && t.text === 'Bool') { this.next(); return Bool; }
     if (t.kind === 'ident' && t.text === 'Nat') { this.next(); return Nat; }
     if (this.data && t.kind === 'ident' && t.text === 'Unit') { this.next(); return Unit; }
-    if (this.data && this.is('{')) {
+    if (this.logic) {
+      if (this.is('~')) { this.next(); return arrow(this.atype(), Empty); }
+      if (t.kind === 'ident' && (t.text === 'Empty' || t.text === 'False')) { this.next(); return Empty; }
+      if (t.kind === 'ident' && t.text === 'True') { this.next(); return Unit; }
+      if (t.kind === 'ident' && /^[A-Z]/.test(t.text)) { this.next(); return tvar(t.text); }
+      if (t.kind === 'ident') this.fail(`propositions are written with capital letters, like A or P ('${t.text}')`);
+    }
+    if (this.records && this.is('{')) {
       this.next();
       const fields: { label: string; type: Type }[] = [];
       while (!this.is('}')) {
@@ -119,7 +140,7 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const all = this.data ? 'Bool, Nat, Unit, T -> U, T * U, T + U and records {x: T, …}' : 'Bool, Nat and T -> U';
+    const all = this.records ? 'Bool, Nat, Unit, T -> U, T * U, T + U and records {x: T, …}' : 'Bool, Nat and T -> U';
     if (t.kind === 'ident') this.fail(`unknown type '${t.text}' (the types are ${all})`);
     return this.fail(`expected a type, found ${describe(t)}`);
   }
@@ -131,14 +152,14 @@ class Parser {
     if (this.data) {
       if (this.is('let')) return this.letIn();
       if (this.is('case')) return this.caseOf();
-      if (this.is('inl') || this.is('inr')) return this.injection();
+      if (this.is('inl') || this.is('inr') || this.is('absurd')) return this.injection();
     }
     return this.application();
   }
 
   /** Terms that extend as far to the right as possible; allowed as the last argument of an application. */
   private startsOpenTerm(): boolean {
-    return this.is('\\') || this.is('if') || (this.data && ['let', 'case', 'inl', 'inr'].some((k) => this.is(k)));
+    return this.is('\\') || this.is('if') || (this.data && ['let', 'case', 'inl', 'inr', 'absurd'].some((k) => this.is(k)));
   }
 
   private letIn(): Term {
@@ -170,6 +191,10 @@ class Parser {
     const kw = this.next();
     if (!this.startsAtom()) this.fail(`'${kw.text}' needs an argument`);
     const arg = this.application();
+    if (kw.text === 'absurd') {
+      this.expect('as', "'as' and the type of the result (absurd t as T)");
+      return { tag: 'Absurd', arg, ann: this.type() };
+    }
     this.expect('as', `'as' and the sum type (${kw.text} t as T + U)`);
     const ann = this.type();
     return { tag: kw.text === 'inl' ? 'Inl' : 'Inr', arg, ann };
@@ -228,13 +253,13 @@ class Parser {
   private startsAtom(): boolean {
     const t = this.peek();
     if (t.kind === 'ident' || t.kind === 'num') return true;
-    const kws = this.data ? ATOM_KEYWORDS_DATA : ATOM_KEYWORDS;
+    const kws = this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
     return kws.some((k) => this.is(k));
   }
 
   private atom(): Term {
     let t = this.simpleAtom();
-    while (this.data && this.is('.') && this.toks[this.i + 1]?.kind === 'ident') {
+    while (this.records && this.is('.') && this.toks[this.i + 1]?.kind === 'ident') {
       this.next();
       t = { tag: 'Proj', arg: t, label: this.ident() };
     }
@@ -249,6 +274,7 @@ class Parser {
       return v(t.text);
     }
     if (t.kind === 'num') {
+      if (this.logic) this.fail('the logic level has no numbers: its types are propositions');
       this.next();
       const n = Number(t.text);
       if (n > 500) this.fail('numbers above 500 are not supported', t);
@@ -269,7 +295,7 @@ class Parser {
     if (this.is('true')) { this.next(); return { tag: 'True' }; }
     if (this.is('false')) { this.next(); return { tag: 'False' }; }
     if (this.data && this.is('unit')) { this.next(); return { tag: 'Unit' }; }
-    if (this.data && this.is('{')) {
+    if (this.records && this.is('{')) {
       this.next();
       const fields: { label: string; term: Term }[] = [];
       while (!this.is('}')) {
@@ -283,7 +309,7 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const unary = this.data ? UNARY_DATA : UNARY;
+    const unary = this.records ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
     for (const [kw, tag] of unary) {
       if (this.is(kw)) {
         this.next();
@@ -299,6 +325,8 @@ const UNARY = [['succ', 'Succ'], ['pred', 'Pred'], ['iszero', 'IsZero']] as cons
 const UNARY_DATA = [...UNARY, ['fst', 'Fst'], ['snd', 'Snd'], ['fix', 'Fix']] as const;
 const ATOM_KEYWORDS = ['(', 'true', 'false', 'succ', 'pred', 'iszero'];
 const ATOM_KEYWORDS_DATA = [...ATOM_KEYWORDS, 'unit', '{', 'fst', 'snd', 'fix'];
+const UNARY_LOGIC = [['fst', 'Fst'], ['snd', 'Snd']] as const;
+const ATOM_KEYWORDS_LOGIC = ['(', 'unit', 'fst', 'snd'];
 
 function describe(t: Token): string {
   return t.kind === 'eof' ? 'the end of the input' : `'${t.text}'`;

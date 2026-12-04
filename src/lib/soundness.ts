@@ -128,6 +128,7 @@ function intro(r: Rng, T: Type, ctx: Ctx, depth: number, slip: number): Term {
     case 'Prod': return { tag: 'Pair', fst: sub(T.left), snd: sub(T.right) };
     case 'Sum': return r() < 0.5 ? { tag: 'Inl', arg: sub(S(T.left)), ann: T } : { tag: 'Inr', arg: sub(S(T.right)), ann: T };
     case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, term: sub(f.type) })) };
+    default: return { tag: 'Unit' }; // type variables and Empty are not generated
   }
 }
 

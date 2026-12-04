@@ -8,6 +8,9 @@ export type Type =
   | { tag: 'Bool' }
   | { tag: 'Nat' }
   | { tag: 'Unit' }
+  | { tag: 'Empty' }
+  /** A type variable: in chapter 6, an atomic proposition A, B, … */
+  | { tag: 'Var'; name: string }
   | { tag: 'Arrow'; from: Type; to: Type }
   | { tag: 'Prod'; left: Type; right: Type }
   | { tag: 'Sum'; left: Type; right: Type }
@@ -35,21 +38,27 @@ export type Term =
   | { tag: 'Record'; fields: { label: string; term: Term }[] }
   | { tag: 'Proj'; arg: Term; label: string }
   | { tag: 'Let'; name: string; value: Term; body: Term }
-  | { tag: 'Fix'; arg: Term };
+  | { tag: 'Fix'; arg: Term }
+  // chapter 6: the empty type's eliminator
+  | { tag: 'Absurd'; arg: Term; ann: Type };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).
  * - `untyped`: the pure λ-calculus with top-level definitions; numerals are Church numerals (chapter 2).
  * - `stlc`: λ-terms with type annotations, booleans and naturals (chapter 3).
  * - `data`: the STLC with unit, pairs, sums, records, `let` and `fix` (chapter 4).
+ * - `logic`: propositions as types (chapter 6): type variables, unit, pairs, sums, the empty
+ *   type and `absurd`, `let`; no booleans, numbers or `fix`.
  */
-export type Level = 'arith' | 'untyped' | 'stlc' | 'data';
+export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic';
 
 // ---------- constructors ----------
 
 export const Bool: Type = { tag: 'Bool' };
 export const Nat: Type = { tag: 'Nat' };
 export const Unit: Type = { tag: 'Unit' };
+export const Empty: Type = { tag: 'Empty' };
+export const tvar = (name: string): Type => ({ tag: 'Var', name });
 export const arrow = (from: Type, to: Type): Type => ({ tag: 'Arrow', from, to });
 export const prod = (left: Type, right: Type): Type => ({ tag: 'Prod', left, right });
 export const sum = (left: Type, right: Type): Type => ({ tag: 'Sum', left, right });
@@ -88,6 +97,7 @@ export function typeEq(a: Type, b: Type): boolean {
     case 'Record': // records are equal when they have the same fields in the same order
       return b.tag === 'Record' && a.fields.length === b.fields.length &&
         a.fields.every((f, i) => f.label === b.fields[i].label && typeEq(f.type, b.fields[i].type));
+    case 'Var': return b.tag === 'Var' && a.name === b.name;
     default: return a.tag === b.tag;
   }
 }
@@ -100,7 +110,7 @@ export function children(t: Term): Term[] {
     case 'Lam': return [t.body];
     case 'App': return [t.fn, t.arg];
     case 'If': return [t.cond, t.then, t.else];
-    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': return [t.arg];
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': return [t.arg];
     case 'Pair': return [t.fst, t.snd];
     case 'Case': return [t.scrut, t.left, t.right];
     case 'Record': return t.fields.map((f) => f.term);
@@ -116,7 +126,7 @@ export function withChildren(t: Term, kids: Term[]): Term {
     case 'App': return { tag: 'App', fn: kids[0], arg: kids[1] };
     case 'If': return { tag: 'If', cond: kids[0], then: kids[1], else: kids[2] };
     case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': return { tag: t.tag, arg: kids[0] };
-    case 'Inl': case 'Inr': case 'Proj': return { ...t, arg: kids[0] };
+    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': return { ...t, arg: kids[0] };
     case 'Pair': return { tag: 'Pair', fst: kids[0], snd: kids[1] };
     case 'Case': return { ...t, scrut: kids[0], left: kids[1], right: kids[2] };
     case 'Record': return { tag: 'Record', fields: t.fields.map((f, i) => ({ label: f.label, term: kids[i] })) };
@@ -275,7 +285,7 @@ function sameNode(a: Term, b: Term): boolean {
       const bb = b as typeof a;
       return a.ann === null ? bb.ann === null : bb.ann !== null && typeEq(a.ann, bb.ann);
     }
-    case 'Inl': case 'Inr': return typeEq(a.ann, (b as typeof a).ann);
+    case 'Inl': case 'Inr': case 'Absurd': return typeEq(a.ann, (b as typeof a).ann);
     case 'Proj': return a.label === (b as typeof a).label;
     case 'Record': {
       const bb = b as typeof a;

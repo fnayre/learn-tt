@@ -5,24 +5,38 @@ import { deBruijn, readBack } from '../lib/church';
 import { type Defs, type Run, type Strategy, STRATEGIES, isFull, run } from '../lib/eval';
 import { EXAMPLES, exampleById, type Example } from '../lib/examples';
 import { type Program, tryParse } from '../lib/parser';
-import { print, printMarked, printType } from '../lib/print';
+import { print, printMarked, printProp, printType } from '../lib/print';
 import { audit } from '../lib/soundness';
-import type { Level, Path, Term, Type } from '../lib/syntax';
+import { inlineDefs, redexes } from '../lib/normalize';
+import { derive } from '../lib/typecheck';
+import { type Level, type Path, type Term, type Type, replaceAt } from '../lib/syntax';
 import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, renderTree, stepView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
+  logic: ['types', 'tree', 'proof'],
 };
+
+/** How each kind of detour looks in logic, for the Normalize tab. */
+const DETOURS: Record<string, string> = {
+  'β': 'an implication proved by →I and immediately used by →E. The proof of the premise is substituted for the hypothesis.',
+  'E-PairBeta1': 'a conjunction proved by ∧I, of which ∧E₁ keeps only the left part.',
+  'E-PairBeta2': 'a conjunction proved by ∧I, of which ∧E₂ keeps only the right part.',
+  'E-CaseInl': 'a disjunction proved from its left side (∨I₁), then used by a case analysis (∨E): only the left case is needed.',
+  'E-CaseInr': 'a disjunction proved from its right side (∨I₂), then used by a case analysis (∨E): only the right case is needed.',
+  'E-LetV': 'a lemma, proved once and used by name. Its proof is copied where it is used.',
+};
+const PROOF_STEPS = 300;
 
 /** What the canonical forms lemma says a value of each type looks like. */
 const CANONICAL: Record<Type['tag'], string> = {
   Bool: 'true or false', Nat: 'a numeral', Unit: 'unit', Arrow: 'a λ-abstraction', Prod: 'a pair of values',
-  Sum: 'inl or inr of a value', Record: 'a record of values',
+  Sum: 'inl or inr of a value', Record: 'a record of values', Empty: 'impossible: no value has type Empty', Var: 'whatever the variable stands for',
 };
 
 const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
@@ -56,6 +70,10 @@ class Lab extends HTMLElement {
   private runs = new Map<Strategy, Run>();
   private pos = 0;
   private treeItem = -1;
+  /** Logic level: show the derivation with its terms (a typing derivation) instead of as a proof. */
+  private showTerms = false;
+  private proofPos = 0;
+  private proofSteps: { term: Term; rule?: string; path?: Path }[] | null = null;
   private timer: number | undefined;
   private tabBar!: HTMLElement;
   private controls!: HTMLElement;
@@ -119,6 +137,7 @@ class Lab extends HTMLElement {
     const res = tryParse(src, this.level);
     this.runs.clear();
     this.pos = 0;
+    this.proofSteps = null;
     if (!res.ok) {
       this.program = null;
       this.checked = [];
@@ -131,7 +150,7 @@ class Lab extends HTMLElement {
       const ann = new Map<number, Annotation>();
       const lines = new Map<number, string>();
       for (const it of this.checked) {
-        if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${printType(it.type)}`, cls: 'good' });
+        if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.level === 'logic' ? printProp(it.type) : printType(it.type)}`, cls: 'good' });
         else {
           const e = firstError(it.derivation);
           ann.set(it.line, { text: e?.error ?? 'type error', cls: 'bad' });
@@ -159,6 +178,7 @@ class Lab extends HTMLElement {
       case 'tree': return this.renderTree();
       case 'debruijn': return this.renderDeBruijn();
       case 'safety': return this.renderSafety();
+      case 'proof': return this.renderProof();
     }
   }
 
@@ -298,7 +318,10 @@ class Lab extends HTMLElement {
     for (const [i, it] of this.checked.entries()) {
       const name = it.name ?? (this.level === 'arith' ? 'the program' : 'the result');
       const li = h('li', {}, h('span', { class: 'ln' }, `line ${it.line}`), ' ', h('strong', {}, name), ' ');
-      if (it.type) li.append(h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, printType(it.type)));
+      if (it.type) {
+        li.append(h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, printType(it.type)));
+        if (this.level === 'logic') li.append(h('span', { class: 'muted' }, ', a proof of '), h('code', { class: 'j-type' }, printProp(it.type)));
+      }
       else li.append(h('span', { class: 'bad' }, firstError(it.derivation)?.error ?? 'type error'));
       if (this.tabs.includes('tree')) {
         const b = h('button', { class: 'linkish' }, 'derivation');
@@ -323,11 +346,71 @@ class Lab extends HTMLElement {
       this.controls.append(h('label', {}, 'Derivation of ', sel));
     }
     const it = this.checked[idx];
-    const view = derivationView(it.derivation, { showCtx: this.level !== 'arith', foldBelow: 7 });
+    const logic = this.level === 'logic' && !this.showTerms;
+    if (this.level === 'logic') {
+      const box = h('input', { type: 'checkbox', ...(this.showTerms ? { checked: '' } : {}) }) as HTMLInputElement;
+      box.addEventListener('change', () => { this.showTerms = box.checked; this.render(); });
+      this.controls.append(h('label', {}, box, ' show the terms (typing derivation)'));
+    }
+    const view = derivationView(it.derivation, { showCtx: this.level !== 'arith', foldBelow: 7, logic });
     this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(view)));
+    if (this.level === 'logic') {
+      this.panel.append(h('p', { class: 'hint' }, logic
+        ? 'A proof in natural deduction: each line is a proposition, proved from the ones above it by the named rule. Tick the box to see the same tree as a typing derivation.'
+        : 'The same tree as a typing derivation: erase the terms and rename the rules, and you get the proof.'));
+      return;
+    }
     this.panel.append(h('p', { class: 'hint' }, this.level === 'arith'
       ? 'Read it bottom-up: each judgment holds because of the ones above its bar. Click a judgment to fold it.'
       : 'Γ lists the variables bound by λ. Definitions are part of the context too, but are not shown. Click a judgment to fold it.'));
+  }
+
+  // ---------- Normalize: proof simplification = reduction ----------
+
+  private renderProof() {
+    if (!this.program?.main) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to normalize: end the program with an expression (the proof to simplify).'));
+      return;
+    }
+    if (this.checked.some((it) => !it.type)) {
+      this.panel.append(h('p', { class: 'status bad' }, 'Not a proof'), h('p', { class: 'hint' }, 'The program is ill typed, so it proves nothing. Fix the type errors first.'));
+      return;
+    }
+    if (!this.proofSteps) {
+      let t = inlineDefs(this.program)!;
+      const steps: { term: Term; rule?: string; path?: Path }[] = [{ term: t }];
+      for (let k = 0; k < PROOF_STEPS; k++) {
+        const r = redexes(t)[0];
+        if (!r) break;
+        steps[steps.length - 1].rule = r.rule;
+        steps[steps.length - 1].path = r.path;
+        t = replaceAt(t, r.path, r.reduct);
+        steps.push({ term: t });
+      }
+      this.proofSteps = steps;
+      this.proofPos = 0;
+    }
+    const steps = this.proofSteps, n = steps.length - 1;
+    const btn = (label: string, title: string, to: () => number) => {
+      const b = h('button', { title, 'aria-label': title }, label);
+      b.addEventListener('click', () => { this.proofPos = Math.max(0, Math.min(n, to())); this.render(); });
+      return b;
+    };
+    this.controls.append(h('div', { class: 'stepper' },
+      btn('⏮', 'Start', () => 0), btn('◀', 'Previous step', () => this.proofPos - 1), btn('▶', 'Next step', () => this.proofPos + 1), btn('⏭', 'End', () => n),
+      h('span', { class: 'counter' }, `step ${this.proofPos} / ${n}`)));
+    const cur = steps[this.proofPos];
+    const d = derive(cur.term);
+    const rules = (x: typeof d): number => 1 + x.premises.reduce((k, p) => k + rules(p), 0);
+    this.panel.append(termView(cur.term, cur.rule ? cur.path : null));
+    if (cur.rule) {
+      this.panel.append(h('p', { class: 'next-step' }, h('span', { class: 'muted' }, 'next: remove a detour: '), DETOURS[cur.rule] ?? cur.rule,
+        h('span', { class: 'rulechain' }, `  (${cur.rule})`)));
+    } else {
+      this.panel.append(h('p', { class: 'status good' }, n ? `A normal proof: no detours left, after ${n} step${n === 1 ? '' : 's'}.` : 'Already a normal proof: it has no detours.'));
+    }
+    this.panel.append(h('p', { class: 'muted small' }, `The proof below uses ${rules(d)} rules. It proves `, h('code', {}, printProp(d.type!)), ' at every step.'));
+    this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(derivationView(d, { logic: true, showCtx: false, foldBelow: 9 }))));
   }
 
   // ---------- Safety: preservation and progress along the run ----------

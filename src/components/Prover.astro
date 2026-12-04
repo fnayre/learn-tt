@@ -1,0 +1,40 @@
+---
+// Prove propositions with natural deduction rules; the proof term is written as you go (chapter 6).
+interface Props { puzzle?: number; caption?: string }
+const { puzzle, caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-prover data-puzzle={puzzle}><noscript>This widget needs JavaScript.</noscript></tt-prover>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/prover';
+</script>
+
+<style is:global>
+  tt-prover .toolbar select { max-width: 100%; font-family: var(--mono); font-size: 0.82rem; }
+  tt-prover .custom { margin-bottom: 0.4rem; }
+  tt-prover .custom input { max-width: 100%; }
+  tt-prover .dt-scroll { min-height: 3rem; display: flex; justify-content: center; }
+  tt-prover .showhyps { display: block; text-align: right; }
+  tt-prover .msg { min-height: 2em; }
+  tt-prover .msg p { margin: 0.3em 0; }
+  tt-prover .goalhead, tt-prover .termhead { font-weight: 600; font-size: 0.84rem; margin: 0.7rem 0 0.3rem; }
+  tt-prover .goalbox { border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.7rem; background: var(--bg-soft); }
+  tt-prover .hyp { margin-bottom: 0.35rem; }
+  tt-prover .hyp-line, tt-prover .goal-line { font-family: var(--mono); font-size: 0.9rem; }
+  tt-prover .hname { color: var(--insight); font-weight: 600; }
+  tt-prover .goal-line .prop { color: var(--ok); font-weight: 700; }
+  tt-prover .turnstile { border-top: 1.5px solid var(--text); margin: 0.4rem 0; max-width: 16rem; }
+  tt-prover .tacs { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.25rem 0 0.1rem; }
+  tt-prover .hyp .tacs { margin-left: 1.2rem; }
+  tt-prover button.tac { font-size: 0.8rem; text-align: left; padding: 0.2rem 0.5rem; }
+  tt-prover button.tac.hinted { border-color: var(--insight); box-shadow: 0 0 0 2px color-mix(in srgb, var(--insight) 40%, transparent); }
+  tt-prover .tac-rule { font-family: var(--mono); font-weight: 700; color: var(--accent); }
+  tt-prover .pterm { padding: 0.5rem 0.7rem; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); }
+  tt-prover .hole { color: var(--accent); font-weight: 700; cursor: pointer; border-radius: 3px; padding: 0 1px; }
+  tt-prover .hole.cur { background: var(--accent-soft); outline: 1.5px solid var(--accent); }
+  tt-prover .reveal { margin-top: 0.6rem; padding: 0.4rem 0.7rem; border-radius: 8px; background: var(--insight-soft); }
+  tt-prover .reveal p { margin: 0.35em 0; }
+</style>

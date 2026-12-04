@@ -55,7 +55,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 
 | # | Chapter | Language | Key ideas | Status |
 |---|---------|----------|-----------|--------|
-| 6 | Propositions as types | STLC + products/sums/empty | natural deduction, proof trees ≅ derivations, ∧ ∨ → ⊥ as types, proof normalization = β-reduction, intuitionistic logic, BHK interpretation | ⬜ |
+| 6 | Propositions as types | STLC + products/sums/empty | natural deduction, proof trees ≅ derivations, ∧ ∨ → ⊥ as types, proof normalization = β-reduction, intuitionistic logic, BHK interpretation | ✅ |
 | 7 | Classical logic and control | STLC + `callcc` | Peirce's law as the type of `call/cc`, double-negation translation = CPS, λμ in a nutshell | ⬜ |
 
 ### Part III · Polymorphism and abstraction

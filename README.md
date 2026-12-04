@@ -18,7 +18,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 3 | The simply typed λ-calculus | ✅ |
 | 4 | Type safety | ✅ |
 | 5 | Normalization | ✅ |
-| 6–26 | Propositions as types … separation logic | planned (see PLAN.md) |
+| 6 | Propositions as types | ✅ |
+| 7–26 | Classical logic and control … separation logic | planned (see PLAN.md) |
 
 ## Development
 
@@ -39,7 +40,7 @@ Pushing to `main` deploys to GitHub Pages (`.github/workflows/deploy.yml`).
 ```
 src/lib/              the languages, framework-free TypeScript with tests
   syntax.ts           terms and types, free variables, capture-avoiding substitution, α-equivalence
-  parser.ts           lexer + parser; language levels arith / untyped / stlc / data
+  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic
   print.ts            pretty-printer with minimal parentheses
   eval.ts             small-step evaluation with named rules, four strategies, δ-steps
   church.ts           reading back Church numerals and booleans, de Bruijn indices
@@ -48,6 +49,7 @@ src/lib/              the languages, framework-free TypeScript with tests
   bugs.ts             deliberately wrong rules for the "break it" game of chapter 4
   soundness.ts        progress and preservation checked along a run; random search and shrinking
   normalize.ts        every redex and its degree, Turing's measure, exploring all reduction orders
+  prover.ts           proofs with holes, tactics, truth tables, G4ip provability, automatic proofs
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
   lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn tabs
@@ -55,8 +57,9 @@ src/scripts/          browser widgets (custom elements)
   rules.ts            the rule game of chapter 3
   breakit.ts          the "break it" game of chapter 4
   reduce.ts           the "any order" reduction widget of chapter 5
+  prover.ts           the natural deduction prover of chapter 6
   tree.ts             derivation tree rendering
   editor.ts           CodeMirror setup
-src/components/       Astro wrappers: Lab, SafetyGrid, RuleGame, BreakIt, Reduce, Insight, Exercise, Proof, Deeper, InTheCode
+src/components/       Astro wrappers: Lab, SafetyGrid, RuleGame, BreakIt, Reduce, Prover, Insight, Exercise, Proof, Deeper, InTheCode
 src/pages/chapters/   the chapters, in MDX
 ```

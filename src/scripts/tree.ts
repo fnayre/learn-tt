@@ -1,6 +1,6 @@
 // Rendering derivation trees: premises above a bar, the conclusion below, the rule's name on the right.
 
-import { print, printContext, printType } from '../lib/print';
+import { print, printContext, printProp, printType } from '../lib/print';
 import type { Step } from '../lib/eval';
 import { type Term, type Type, subtermAt } from '../lib/syntax';
 import type { Ctx, Derivation } from '../lib/typecheck';
@@ -20,7 +20,26 @@ export interface ViewNode {
   collapsed?: boolean;
 }
 
-export function judgment(ctx: Ctx, term: Term, type: Type | null | string, opts: { showCtx?: boolean } = {}): HTMLElement {
+/** Natural deduction names of the typing rules, for reading a derivation as a proof (chapter 6). */
+export const LOGIC_RULES: Record<string, string> = {
+  'T-Var': 'hyp', 'T-Abs': '→I', 'T-App': '→E', 'T-Pair': '∧I', 'T-Proj1': '∧E₁', 'T-Proj2': '∧E₂',
+  'T-Inl': '∨I₁', 'T-Inr': '∨I₂', 'T-Case': '∨E', 'T-Unit': '⊤I', 'T-Absurd': '⊥E', 'T-Let': 'lemma',
+};
+
+export interface JudgmentOptions {
+  showCtx?: boolean;
+  /** Show the judgment as a proposition: hypotheses and conclusion in logic notation, without the term. */
+  logic?: boolean;
+}
+
+export function judgment(ctx: Ctx, term: Term, type: Type | null | string, opts: JudgmentOptions = {}): HTMLElement {
+  if (opts.logic) {
+    const hyps = ctx.map(([x, T]) => `${x}: ${printProp(T)}`).join(', ');
+    const prop = type === null ? '?' : typeof type === 'string' ? type : printProp(type);
+    return h('span', { class: 'judgment' },
+      ...(opts.showCtx !== false ? [h('span', { class: hyps ? 'j-ctx' : 'j-ctx muted' }, hyps || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' '] : []),
+      h('span', { class: type === null ? 'j-type unknown' : 'j-type' }, prop));
+  }
   const parts: (Node | string)[] = [];
   if (opts.showCtx !== false) {
     if (ctx.length) parts.push(h('span', { class: 'j-ctx' }, printContext(ctx)), ' ');
@@ -63,11 +82,11 @@ export function renderTree(n: ViewNode): HTMLElement {
 }
 
 /** A typing derivation as a view tree. `foldBelow`: collapse nodes deeper than this. */
-export function derivationView(d: Derivation, opts: { showCtx?: boolean; foldBelow?: number } = {}, depth = 0): ViewNode {
+export function derivationView(d: Derivation, opts: JudgmentOptions & { foldBelow?: number } = {}, depth = 0): ViewNode {
   return {
     conclusion: judgment(d.ctx, d.term, d.type, opts),
-    rule: d.rule,
-    side: d.side,
+    rule: opts.logic ? LOGIC_RULES[d.rule] ?? d.rule : d.rule,
+    side: opts.logic && d.rule === 'T-Var' && d.term.tag === 'Var' ? d.term.name : d.side,
     premises: d.premises.map((p) => derivationView(p, opts, depth + 1)),
     state: d.error ? 'error' : d.type ? 'ok' : 'blocked',
     message: d.error,

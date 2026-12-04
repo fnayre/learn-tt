@@ -11,6 +11,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | untyped | 2 | variables, `\x. t`, application, definitions; numbers are Church numerals |
 | stlc | 3 | everything above; every λ declares the type of its parameter |
 | data | 4 | everything above, plus unit, pairs, sums, records, `let … in …` and `fix` |
+| logic | 6 | λ, application, unit, pairs, sums, `let … in …` and `absurd`; types are propositions; no numbers, booleans, records or `fix` |
 
 ## Programs
 
@@ -71,6 +72,23 @@ In the untyped level, `true`, `if`, `succ`, … are ordinary names you can defin
 | `{x: T, y: U}` | records (data level); fields are compared in order |
 
 `*` binds tighter than `+`, which binds tighter than `->`: `A + B * C -> D` is `(A + (B * C)) -> D`.
+
+### The logic level
+
+At the logic level, types are read as propositions, and programs as proofs (chapter 6).
+
+| Syntax | Meaning |
+|--------|---------|
+| `A`, `B`, `Rain`, … | a propositional variable: any capitalized name |
+| `A * B`, `A /\ B`, `A ∧ B` | conjunction (a pair) |
+| `A + B`, `A \/ B`, `A ∨ B` | disjunction (a sum) |
+| `A -> B` | implication (a function) |
+| `True`, `Unit`, `⊤` | truth, the type `Unit` |
+| `False`, `Empty`, `⊥` | falsity, the empty type |
+| `~A`, `¬A` | negation: short for `A -> False` |
+| `absurd t as T` | from `t : False`, a term of any type `T` |
+
+`~` binds tighter than everything else: `~A * B` is `(~A) * B`.
 
 ## Evaluation strategies
 
