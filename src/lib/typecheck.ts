@@ -6,7 +6,8 @@
 
 import type { Program } from './parser';
 import { printType } from './print';
-import { type Term, type Type, Bool, Nat, arrow, typeEq } from './syntax';
+import { type Bugs, NO_BUGS } from './bugs';
+import { type Term, type Type, Bool, Nat, Unit, arrow, prod, typeEq } from './syntax';
 
 export type Ctx = readonly (readonly [string, Type])[];
 
@@ -30,61 +31,132 @@ export type Globals = ReadonlyMap<string, Type | null>;
 
 const show = printType;
 
-export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map()): Derivation {
-  const node = (rule: string, type: Type | null, premises: Derivation[] = [], extra: Partial<Derivation> = {}): Derivation =>
-    ({ rule, ctx, term: t, type, premises, ...extra });
-  const fail = (rule: string, error: string, premises: Derivation[] = []) => node(rule, null, premises, { error });
+/** Build the derivation of Γ ⊢ t : T. `bugs` enables deliberately wrong rules (see bugs.ts). */
+export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS): Derivation {
+  const go = (t: Term, ctx: Ctx): Derivation => {
+    const node = (rule: string, type: Type | null, premises: Derivation[] = [], extra: Partial<Derivation> = {}): Derivation =>
+      ({ rule, ctx, term: t, type, premises, ...extra });
+    const fail = (rule: string, error: string, premises: Derivation[] = []) => node(rule, null, premises, { error });
 
-  switch (t.tag) {
-    case 'True': return node('T-True', Bool);
-    case 'False': return node('T-False', Bool);
-    case 'Zero': return node('T-Zero', Nat);
+    switch (t.tag) {
+      case 'True': return node('T-True', Bool);
+      case 'False': return node('T-False', Bool);
+      case 'Zero': return node('T-Zero', Nat);
+      case 'Unit': return node('T-Unit', Unit);
 
-    case 'Succ': case 'Pred': case 'IsZero': {
-      const rule = t.tag === 'Succ' ? 'T-Succ' : t.tag === 'Pred' ? 'T-Pred' : 'T-IsZero';
-      const p = derive(t.arg, ctx, globals);
-      if (!p.type) return node(rule, null, [p]);
-      const kw = t.tag === 'Succ' ? 'succ' : t.tag === 'Pred' ? 'pred' : 'iszero';
-      if (!typeEq(p.type, Nat)) return fail(rule, `the argument of ${kw} has type ${show(p.type)}, but must be Nat`, [p]);
-      return node(rule, t.tag === 'IsZero' ? Bool : Nat, [p]);
-    }
-
-    case 'If': {
-      const ps = [derive(t.cond, ctx, globals), derive(t.then, ctx, globals), derive(t.else, ctx, globals)];
-      const [c, a, b] = ps.map((p) => p.type);
-      if (c && !typeEq(c, Bool)) return fail('T-If', `the condition has type ${show(c)}, but must be Bool`, ps);
-      if (a && b && !typeEq(a, b)) return fail('T-If', `the two branches must have the same type, but one is ${show(a)} and the other ${show(b)}`, ps);
-      return node('T-If', c && a && b ? a : null, ps);
-    }
-
-    case 'Var': {
-      for (let i = ctx.length - 1; i >= 0; i--) {
-        if (ctx[i][0] === t.name) return node('T-Var', ctx[i][1], [], { side: `${t.name}:${show(ctx[i][1])} ∈ Γ` });
+      case 'Succ': case 'Pred': case 'IsZero': {
+        const rule = t.tag === 'Succ' ? 'T-Succ' : t.tag === 'Pred' ? 'T-Pred' : 'T-IsZero';
+        const p = go(t.arg, ctx);
+        if (!p.type) return node(rule, null, [p]);
+        const kw = t.tag === 'Succ' ? 'succ' : t.tag === 'Pred' ? 'pred' : 'iszero';
+        const lax = t.tag === 'Pred' && bugs.has('pred-any');
+        if (!lax && !typeEq(p.type, Nat)) return fail(rule, `the argument of ${kw} has type ${show(p.type)}, but must be Nat`, [p]);
+        return node(rule, t.tag === 'IsZero' ? Bool : Nat, [p]);
       }
-      if (globals.has(t.name)) {
-        const ty = globals.get(t.name)!;
-        if (!ty) return fail('T-Var', `${t.name} has no type: its definition has an error`);
-        return node('T-Var', ty, [], { side: `${t.name}:${show(ty)} is defined above` });
+
+      case 'If': {
+        const ps = [go(t.cond, ctx), go(t.then, ctx), go(t.else, ctx)];
+        const [c, a, b] = ps.map((p) => p.type);
+        if (c && !typeEq(c, Bool)) return fail('T-If', `the condition has type ${show(c)}, but must be Bool`, ps);
+        if (a && b && !typeEq(a, b) && !bugs.has('if-then-type')) return fail('T-If', `the two branches must have the same type, but one is ${show(a)} and the other ${show(b)}`, ps);
+        return node('T-If', c && a && b ? a : null, ps);
       }
-      return fail('T-Var', `${t.name} is not in the context`);
-    }
 
-    case 'Lam': {
-      if (!t.ann) return fail('T-Abs', `the parameter ${t.param} has no type annotation (write λ${t.param}:T. …)`);
-      const p = derive(t.body, [...ctx, [t.param, t.ann]], globals);
-      return node('T-Abs', p.type && arrow(t.ann, p.type), [p]);
-    }
+      case 'Var': {
+        for (let i = ctx.length - 1; i >= 0; i--) {
+          if (ctx[i][0] === t.name) return node('T-Var', ctx[i][1], [], { side: `${t.name}:${show(ctx[i][1])} ∈ Γ` });
+        }
+        if (globals.has(t.name)) {
+          const ty = globals.get(t.name)!;
+          if (!ty) return fail('T-Var', `${t.name} has no type: its definition has an error`);
+          return node('T-Var', ty, [], { side: `${t.name}:${show(ty)} is defined above` });
+        }
+        return fail('T-Var', `${t.name} is not in the context`);
+      }
 
-    case 'App': {
-      const ps = [derive(t.fn, ctx, globals), derive(t.arg, ctx, globals)];
-      const [f, a] = ps.map((p) => p.type);
-      if (!f) return node('T-App', null, ps);
-      if (f.tag !== 'Arrow') return fail('T-App', `this applies something of type ${show(f)}, which is not a function`, ps);
-      if (!a) return node('T-App', null, ps);
-      if (!typeEq(f.from, a)) return fail('T-App', `the function expects an argument of type ${show(f.from)}, but the argument has type ${show(a)}`, ps);
-      return node('T-App', f.to, ps);
+      case 'Lam': {
+        if (!t.ann) return fail('T-Abs', `the parameter ${t.param} has no type annotation (write λ${t.param}:T. …)`);
+        const p = go(t.body, [...ctx, [t.param, t.ann]]);
+        return node('T-Abs', p.type && arrow(t.ann, p.type), [p]);
+      }
+
+      case 'App': {
+        const ps = [go(t.fn, ctx), go(t.arg, ctx)];
+        const [f, a] = ps.map((p) => p.type);
+        if (!f) return node('T-App', null, ps);
+        if (f.tag !== 'Arrow') return fail('T-App', `this applies something of type ${show(f)}, which is not a function`, ps);
+        if (!a) return node('T-App', null, ps);
+        if (!typeEq(f.from, a) && !bugs.has('app-unchecked')) return fail('T-App', `the function expects an argument of type ${show(f.from)}, but the argument has type ${show(a)}`, ps);
+        return node('T-App', f.to, ps);
+      }
+
+      case 'Pair': {
+        const ps = [go(t.fst, ctx), go(t.snd, ctx)];
+        const [a, b] = ps.map((p) => p.type);
+        return node('T-Pair', a && b && prod(a, b), ps);
+      }
+
+      case 'Fst': case 'Snd': {
+        const rule = t.tag === 'Fst' ? 'T-Proj1' : 'T-Proj2';
+        const p = go(t.arg, ctx);
+        if (!p.type) return node(rule, null, [p]);
+        if (p.type.tag !== 'Prod') return fail(rule, `${t.tag.toLowerCase()} needs a pair, but its argument has type ${show(p.type)}`, [p]);
+        return node(rule, t.tag === 'Fst' ? p.type.left : p.type.right, [p]);
+      }
+
+      case 'Inl': case 'Inr': {
+        const rule = t.tag === 'Inl' ? 'T-Inl' : 'T-Inr', kw = t.tag.toLowerCase();
+        const p = go(t.arg, ctx);
+        if (t.ann.tag !== 'Sum') return fail(rule, `${kw} … as T needs a sum type T₁ + T₂, but ${show(t.ann)} is not one`, [p]);
+        if (!p.type) return node(rule, null, [p]);
+        const side = t.tag === 'Inl' ? t.ann.left : t.ann.right;
+        if (!typeEq(p.type, side)) return fail(rule, `${kw} of a ${show(p.type)}, but the ${t.tag === 'Inl' ? 'left' : 'right'} side of ${show(t.ann)} is ${show(side)}`, [p]);
+        return node(rule, t.ann, [p]);
+      }
+
+      case 'Case': {
+        const p0 = go(t.scrut, ctx);
+        if (!p0.type) return node('T-Case', null, [p0]);
+        if (p0.type.tag !== 'Sum') return fail('T-Case', `case needs a value of a sum type, but this one has type ${show(p0.type)}`, [p0]);
+        const { left: T1, right: T2 } = p0.type;
+        const ps = [p0, go(t.left, [...ctx, [t.lx, T1]]), go(t.right, [...ctx, [t.rx, bugs.has('case-swap-binding') ? T1 : T2]])];
+        const a = ps[1].type, b = ps[2].type;
+        if (a && b && !typeEq(a, b)) return fail('T-Case', `the two branches must have the same type, but one is ${show(a)} and the other ${show(b)}`, ps);
+        return node('T-Case', a && b ? a : null, ps);
+      }
+
+      case 'Record': {
+        const ps = t.fields.map((f) => go(f.term, ctx));
+        if (ps.some((p) => !p.type)) return node('T-Rcd', null, ps);
+        return node('T-Rcd', { tag: 'Record', fields: t.fields.map((f, i) => ({ label: f.label, type: ps[i].type! })) }, ps);
+      }
+
+      case 'Proj': {
+        const p = go(t.arg, ctx);
+        if (!p.type) return node('T-Proj', null, [p]);
+        if (p.type.tag !== 'Record') return fail('T-Proj', `.${t.label} needs a record, but this has type ${show(p.type)}`, [p]);
+        const f = p.type.fields.find((f) => f.label === t.label);
+        if (!f) return fail('T-Proj', `the record type ${show(p.type)} has no field ${t.label}`, [p]);
+        return node('T-Proj', f.type, [p]);
+      }
+
+      case 'Let': {
+        const p1 = go(t.value, ctx);
+        if (!p1.type) return node('T-Let', null, [p1]);
+        const p2 = go(t.body, [...ctx, [t.name, p1.type]]);
+        return node('T-Let', p2.type, [p1, p2]);
+      }
+
+      case 'Fix': {
+        const p = go(t.arg, ctx);
+        if (!p.type) return node('T-Fix', null, [p]);
+        if (p.type.tag !== 'Arrow') return fail('T-Fix', `fix needs a function, but its argument has type ${show(p.type)}`, [p]);
+        if (!typeEq(p.type.from, p.type.to) && !bugs.has('fix-any')) return fail('T-Fix', `fix needs a function from a type to itself, T → T, but its argument has type ${show(p.type)}`, [p]);
+        return node('T-Fix', p.type.to, [p]);
+      }
     }
-  }
+  };
+  return go(t, ctx);
 }
 
 /** The first error in a derivation, in reading order (premises first). */
@@ -102,8 +174,8 @@ export function allErrors(d: Derivation, out: Derivation[] = []): Derivation[] {
   return out;
 }
 
-export function typeOf(t: Term, ctx: Ctx = [], globals: Globals = new Map()): Type | null {
-  return derive(t, ctx, globals).type;
+export function typeOf(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS): Type | null {
+  return derive(t, ctx, globals, bugs).type;
 }
 
 export interface ItemResult {
@@ -115,16 +187,16 @@ export interface ItemResult {
 }
 
 /** Type-check every item of a program, in order. */
-export function checkProgram(prog: Program): ItemResult[] {
+export function checkProgram(prog: Program, bugs: Bugs = NO_BUGS): ItemResult[] {
   const globals = new Map<string, Type | null>();
   const out: ItemResult[] = [];
   for (const d of prog.defs) {
-    const derivation = derive(d.term, [], globals);
+    const derivation = derive(d.term, [], globals, bugs);
     globals.set(d.name, derivation.type);
     out.push({ name: d.name, line: d.line, derivation, type: derivation.type });
   }
   if (prog.main) {
-    const derivation = derive(prog.main.term, [], globals);
+    const derivation = derive(prog.main.term, [], globals, bugs);
     out.push({ name: null, line: prog.main.line, derivation, type: derivation.type });
   }
   return out;

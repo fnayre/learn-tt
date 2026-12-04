@@ -43,6 +43,7 @@ export function describeTerm(t: Term): string {
     case 'Succ': return 'a succ';
     case 'Pred': return 'a pred';
     case 'IsZero': return 'an iszero';
+    default: return `a ${t.tag.toLowerCase()}`;
   }
 }
 
@@ -78,6 +79,7 @@ export function applyRule(goal: Goal, rule: GameRule, argType?: Type): RuleResul
       if (!argType) return { ok: false, needsArgType: true, reason: 'T-App needs the type T₁ of the argument: it appears in the premises but not in the conclusion.' };
       return { ok: true, premises: [{ ctx, term: t.fn, type: arrow(argType, T) }, { ctx, term: t.arg, type: argType }] };
     }
+    default: return { ok: false, reason: `The rule game doesn't cover ${describeTerm(t)}.` };
   }
 }
 

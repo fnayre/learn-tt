@@ -13,7 +13,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 1, part: I, slug: '01-why', title: 'Why types?', blurb: 'A tiny language that can go wrong, a type system that predicts when it will, and the promise every type system makes: well-typed programs don’t go wrong.', ready: true },
   { n: 2, part: I, slug: '02-lambda', title: 'The untyped λ-calculus', blurb: 'Three constructs, and nothing else: functions, variables, application. Enough for booleans, numbers, pairs and recursion, and for programs that never stop.', ready: true },
   { n: 3, part: I, slug: '03-stlc', title: 'The simply typed λ-calculus', blurb: 'Types for functions: contexts, typing rules, and derivation trees you build yourself. What types forbid, and what that buys.', ready: true },
-  { n: 4, part: I, slug: '04-safety', title: 'Type safety', blurb: 'Progress and preservation, proved. Products, sums, let and fix, and what happens to the proof when a rule is wrong.', ready: false },
+  { n: 4, part: I, slug: '04-safety', title: 'Type safety', blurb: 'Progress and preservation, proved. Products, sums, let and fix, and what happens to the proof when a rule is wrong.', ready: true },
   { n: 5, part: I, slug: '05-normalization', title: 'Normalization', blurb: 'Every well-typed STLC program terminates. Why the obvious proof fails, and logical relations, the technique that works.', ready: false },
   { n: 6, part: II, slug: '06-curry-howard', title: 'Propositions as types', blurb: 'Natural deduction is the STLC in disguise: proofs are programs, and simplifying a proof is running it.', ready: false },
   { n: 7, part: II, slug: '07-classical', title: 'Classical logic and control', blurb: 'call/cc has the type of Peirce’s law; the double-negation translation is the CPS transform.', ready: false },

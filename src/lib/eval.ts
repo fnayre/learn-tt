@@ -5,6 +5,7 @@
 // in the term the next step happens. A step is reported with the chain of rules
 // that justify it, outermost first, e.g. [E-App1, E-AppAbs].
 
+import { type Bugs, NO_BUGS } from './bugs';
 import { type Path, type Renaming, type Term, children, numeralValue, replaceAt, size, subst } from './syntax';
 
 /**
@@ -39,9 +40,16 @@ export interface Step {
   unfolded?: string;
 }
 
-/** Values: λ-abstractions, booleans and numerals. */
+/** Values: λ-abstractions, booleans, numerals, unit, and pairs, injections and records of values. */
 export function isValue(t: Term): boolean {
-  return t.tag === 'Lam' || t.tag === 'True' || t.tag === 'False' || numeralValue(t) !== null;
+  switch (t.tag) {
+    case 'Lam': case 'True': case 'False': case 'Zero': case 'Unit': return true;
+    case 'Succ': return numeralValue(t) !== null;
+    case 'Pair': return isValue(t.fst) && isValue(t.snd);
+    case 'Inl': case 'Inr': return isValue(t.arg);
+    case 'Record': return t.fields.every((f) => isValue(f.term));
+    default: return false;
+  }
 }
 
 interface Found { rules: string[]; path: Path; reduct: Term; renamings: Renaming[]; unfolded?: string }
@@ -58,10 +66,10 @@ function beta(fn: Term & { tag: 'Lam' }, arg: Term): { reduct: Term; renamings: 
   return { reduct: subst(fn.body, fn.param, arg, renamings), renamings };
 }
 
-function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bound): Found | null {
+function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bound, bugs: Bugs): Found | null {
   const here = (rule: string, reduct: Term, renamings: Renaming[] = []): Found => ({ rules: [rule], path: toPath(path), reduct, renamings });
   const under = (rule: string, i: number): Found | null => {
-    const r = find(children(t)[i], strategy, defs, { i, up: path }, bound);
+    const r = find(children(t)[i], strategy, defs, { i, up: path }, bound, bugs);
     if (r) r.rules.unshift(rule);
     return r;
   };
@@ -79,7 +87,7 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       bound.set(t.param, bound.get(t.param)! - 1);
       return r;
     }
-    case 'True': case 'False': case 'Zero':
+    case 'True': case 'False': case 'Zero': case 'Unit':
       return null;
     case 'App': {
       const { fn, arg } = t;
@@ -91,6 +99,7 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       switch (strategy) {
         case 'cbv':
           if (!isValue(fn)) return under('E-App1', 0);
+          if (bugs.has('app-by-name') && fn.tag === 'Lam') return contract();
           if (!isValue(arg)) return under('E-App2', 1);
           return fn.tag === 'Lam' ? contract() : null;
         case 'cbn':
@@ -103,14 +112,15 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       return null;
     }
     case 'If': {
-      if (t.cond.tag === 'True') return here('E-IfTrue', t.then);
-      if (t.cond.tag === 'False') return here('E-IfFalse', t.else);
+      const swap = bugs.has('if-swapped');
+      if (t.cond.tag === 'True') return here('E-IfTrue', swap ? t.else : t.then);
+      if (t.cond.tag === 'False') return here('E-IfFalse', swap ? t.then : t.else);
       return under('E-If', 0) ?? (full ? under('E-If2', 1) ?? under('E-If3', 2) : null);
     }
     case 'Succ':
       return under('E-Succ', 0);
     case 'Pred': {
-      if (t.arg.tag === 'Zero') return here('E-PredZero', t.arg);
+      if (t.arg.tag === 'Zero') return bugs.has('no-pred-zero') ? null : here('E-PredZero', t.arg);
       if (t.arg.tag === 'Succ' && numeralValue(t.arg.arg) !== null) return here('E-PredSucc', t.arg.arg);
       return under('E-Pred', 0);
     }
@@ -119,12 +129,61 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       if (t.arg.tag === 'Succ' && numeralValue(t.arg.arg) !== null) return here('E-IszeroSucc', { tag: 'False' });
       return under('E-IsZero', 0);
     }
+
+    // chapter 4: data, let, fix. Always evaluated left to right, by value.
+    case 'Pair':
+      return !isValue(t.fst) ? under('E-Pair1', 0) : under('E-Pair2', 1);
+    case 'Fst': case 'Snd': {
+      const first = t.tag === 'Fst';
+      if (t.arg.tag === 'Pair' && isValue(t.arg)) {
+        const pick = first && !bugs.has('fst-returns-snd') ? t.arg.fst : t.arg.snd;
+        return here(first ? 'E-PairBeta1' : 'E-PairBeta2', pick);
+      }
+      return under(first ? 'E-Proj1' : 'E-Proj2', 0);
+    }
+    case 'Inl': case 'Inr':
+      return under(t.tag === 'Inl' ? 'E-Inl' : 'E-Inr', 0);
+    case 'Case': {
+      const s = t.scrut;
+      if ((s.tag === 'Inl' || s.tag === 'Inr') && isValue(s)) {
+        const renamings: Renaming[] = [];
+        const reduct = s.tag === 'Inl' ? subst(t.left, t.lx, s.arg, renamings) : subst(t.right, t.rx, s.arg, renamings);
+        return here(s.tag === 'Inl' ? 'E-CaseInl' : 'E-CaseInr', reduct, renamings);
+      }
+      return under('E-Case', 0);
+    }
+    case 'Record': {
+      const i = t.fields.findIndex((f) => !isValue(f.term));
+      return i < 0 ? null : under('E-Rcd', i);
+    }
+    case 'Proj': {
+      if (t.arg.tag === 'Record' && isValue(t.arg)) {
+        const f = t.arg.fields.find((f) => f.label === t.label);
+        return f ? here('E-ProjRcd', f.term) : null;
+      }
+      return under('E-Proj', 0);
+    }
+    case 'Let': {
+      if (isValue(t.value)) {
+        const renamings: Renaming[] = [];
+        return here('E-LetV', subst(t.body, t.name, t.value, renamings), renamings);
+      }
+      return under('E-Let', 0);
+    }
+    case 'Fix': {
+      const f = t.arg;
+      if (f.tag === 'Lam') {
+        const renamings: Renaming[] = [];
+        return here('E-FixBeta', subst(f.body, f.param, t, renamings), renamings);
+      }
+      return under('E-Fix', 0);
+    }
   }
 }
 
 /** One step of evaluation, or null if no rule applies (a value, a normal form, or a stuck term). */
-export function step(t: Term, strategy: Strategy, defs: Defs = new Map()): Step | null {
-  const f = find(t, strategy, defs, null, new Map());
+export function step(t: Term, strategy: Strategy, defs: Defs = new Map(), bugs: Bugs = NO_BUGS): Step | null {
+  const f = find(t, strategy, defs, null, new Map(), bugs);
   if (!f) return null;
   return { rules: f.rules, path: f.path, before: t, after: replaceAt(t, f.path, f.reduct), renamings: f.renamings, unfolded: f.unfolded };
 }
@@ -152,6 +211,8 @@ export interface RunOptions {
   maxSize?: number;
   /** Give up when the sizes of all the terms seen so far add up to more than this (bounds time and memory). */
   maxWork?: number;
+  /** Deliberately wrong evaluation rules (chapter 4). */
+  bugs?: Bugs;
 }
 
 export function run(t: Term, strategy: Strategy, defs: Defs = new Map(), opts: RunOptions = {}): Run {
@@ -164,25 +225,25 @@ export function run(t: Term, strategy: Strategy, defs: Defs = new Map(), opts: R
     if (n > maxSize) return { steps, final: cur, outcome: 'too-big' };
     work += n;
     if (work > maxWork) return { steps, final: cur, outcome: 'diverged' };
-    const s = step(cur, strategy, defs);
+    const s = step(cur, strategy, defs, opts.bugs);
     if (!s) break;
     steps.push(s);
     cur = s.after;
   }
   if (isFull(strategy)) {
-    const stuckAt = findStuck(cur);
+    const stuckAt = findStuck(cur, [], opts.bugs);
     return stuckAt ? { steps, final: cur, outcome: 'stuck', stuckAt } : { steps, final: cur, outcome: 'normal' };
   }
   // Weak strategies don't look under λ: a value is an answer, whatever its body contains.
   if (isValue(cur)) return { steps, final: cur, outcome: 'value' };
-  return { steps, final: cur, outcome: 'stuck', stuckAt: findStuck(cur) ?? [] };
+  return { steps, final: cur, outcome: 'stuck', stuckAt: findStuck(cur, [], opts.bugs) ?? [] };
 }
 
 /**
  * The first (leftmost-outermost) subterm that is "wrong": an operation applied to a value
  * of the wrong kind, like `succ true`, `if 0 then … else …` or `true 1`.
  */
-export function findStuck(t: Term, path: Path = []): Path | null {
+export function findStuck(t: Term, path: Path = [], bugs: Bugs = NO_BUGS): Path | null {
   const wrongNat = (a: Term) => isValue(a) && numeralValue(a) === null; // a value that is not a number
   switch (t.tag) {
     case 'If':
@@ -190,14 +251,27 @@ export function findStuck(t: Term, path: Path = []): Path | null {
       break;
     case 'Succ': case 'Pred': case 'IsZero':
       if (wrongNat(t.arg)) return path;
+      if (t.tag === 'Pred' && t.arg.tag === 'Zero' && bugs.has('no-pred-zero')) return path;
       break;
     case 'App':
       if (isValue(t.fn) && t.fn.tag !== 'Lam') return path;
       break;
+    case 'Fst': case 'Snd':
+      if (isValue(t.arg) && t.arg.tag !== 'Pair') return path;
+      break;
+    case 'Case':
+      if (isValue(t.scrut) && t.scrut.tag !== 'Inl' && t.scrut.tag !== 'Inr') return path;
+      break;
+    case 'Proj':
+      if (isValue(t.arg) && (t.arg.tag !== 'Record' || !t.arg.fields.some((f) => f.label === t.label))) return path;
+      break;
+    case 'Fix':
+      if (isValue(t.arg) && t.arg.tag !== 'Lam') return path;
+      break;
   }
   const kids = children(t);
   for (let i = 0; i < kids.length; i++) {
-    const p = findStuck(kids[i], [...path, i]);
+    const p = findStuck(kids[i], [...path, i], bugs);
     if (p) return p;
   }
   return null;

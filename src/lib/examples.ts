@@ -178,6 +178,60 @@ let k = \\x:Nat. \\y:Bool. x
 let s = \\f:Nat->Bool->Nat. \\g:Nat->Bool. \\x:Nat. f x (g x)
 s k (\\n:Nat. iszero n) 5
 `),
+
+  // ---------- chapter 4: STLC + data ----------
+  ex('data', 'data-pairs', 'Pairs', `
+-- A pair holds two values, possibly of different types.
+let swap = \\p:Nat * Bool. (snd p, fst p)
+let p = (succ 0, iszero 0)
+swap p
+`),
+  ex('data', 'data-sums', 'Sums: one or the other', `
+-- A predecessor that refuses 0 instead of returning 0.
+-- Nat + Unit: either a number (inl) or "no answer" (inr).
+let safePred = \\n:Nat.
+  if iszero n then inr unit as Nat + Unit
+  else inl (pred n) as Nat + Unit
+let orElse = \\r:Nat + Unit. \\d:Nat.
+  case r of inl n => n | inr u => d
+orElse (safePred 0) 42
+`),
+  ex('data', 'data-records', 'Records', `
+let origin = {x = 0, y = 0}
+let right = \\p:{x: Nat, y: Nat}. {x = succ p.x, y = p.y}
+(right (right origin)).x
+`),
+  ex('data', 'data-let', 'let', `
+-- let x = t in u evaluates t once, then substitutes its value.
+let x = pred 3 in
+  let y = (x, iszero x) in
+  if snd y then 0 else succ (fst y)
+`),
+  ex('data', 'data-fix', 'Recursion with fix', `
+-- fix f unfolds to f (fix f): the function receives itself.
+let plus = fix (\\plus:Nat->Nat->Nat. \\m:Nat. \\n:Nat.
+  if iszero m then n else succ (plus (pred m) n))
+let times = fix (\\times:Nat->Nat->Nat. \\m:Nat. \\n:Nat.
+  if iszero m then 0 else plus n (times (pred m) n))
+times 2 3
+`),
+  ex('data', 'data-loop', 'A term of every type', `
+-- Well typed, of whatever type you put in the annotation,
+-- and it runs forever.
+fix (\\x:Nat. x)
+`),
+  ex('data', 'data-mix', 'All together', `
+let p = (3, true)
+let describe = \\s:Nat + Bool.
+  case s of inl n => {small = iszero (pred (pred n)), n = n}
+          | inr b => {small = b, n = 0}
+(describe (inl (fst p) as Nat + Bool)).small
+`),
+  ex('data', 'data-stuck', 'Stuck, in new ways', `
+-- Rejected by the checker. Run it: it gets stuck at fst 0.
+let get = \\p:Nat * Nat. fst p
+get 0
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

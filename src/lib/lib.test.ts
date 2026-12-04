@@ -5,7 +5,9 @@ import { type Strategy, run, step, STRATEGIES } from './eval';
 import { EXAMPLES, RULE_PUZZLES, SAFETY_PROGRAMS, exampleById } from './examples';
 import { parseProgram, parseTerm, parseType, tryParse } from './parser';
 import { print, printMarked, printType } from './print';
-import { type Term, type Type, Bool, Nat, alphaEq, app, arrow, freeVars, lam, subst, typeEq, v } from './syntax';
+import { BUGS, NO_BUGS } from './bugs';
+import { audit, auditTerm, randomProgram, rng as srng, search } from './soundness';
+import { type Term, type Type, Bool, Nat, alphaEq, app, arrow, freeVars, lam, size, subst, typeEq, v } from './syntax';
 import { checkProgram, derive, firstError, typeOf } from './typecheck';
 
 const defsOf = (src: string, level: 'untyped' | 'stlc' = 'untyped') => {
@@ -304,3 +306,112 @@ describe('safety grid programs', () => {
   });
 });
 
+
+// ---------- chapter 4: data, let, fix ----------
+
+describe('the data level', () => {
+  const ev = (src: string) => {
+    const p = parseProgram(src, 'data');
+    return run(p.main!.term, 'cbv', new Map(p.defs.map((d) => [d.name, d.term])));
+  };
+
+  it('parses and prints back every new construct', () => {
+    for (const src of [
+      '(1, true)', 'fst (1, true)', 'snd p', 'unit', '{x = 1, y = true}', '{}', 'p.x', '(f p).x.y',
+      'inl 0 as Nat + Bool', 'inr (f x) as Nat + Bool', 'case s of inl x ⇒ x | inr y ⇒ 0',
+      'let x = 1 in succ x', 'fix (λf:Nat → Nat. f)', 'f (inl 0 as Nat + Unit)', 'λp:Nat × Bool. fst p',
+      'λr:{x: Nat, y: Nat × Nat}. r.y', 'λs:Nat + Bool × Nat → Unit. s',
+    ]) {
+      expect(print(parseTerm(src, 'data', { open: true })), src).toBe(src);
+    }
+  });
+
+  it('types: × binds tighter than +, which binds tighter than →', () => {
+    expect(printType(parseType('Nat + Bool * Nat -> Unit', 'data'))).toBe('Nat + Bool × Nat → Unit');
+    expect(printType(parseType('(Nat + Bool) * Nat', 'data'))).toBe('(Nat + Bool) × Nat');
+    expect(printType(parseType('{a: Nat, b: Bool -> Bool}', 'data'))).toBe('{a: Nat, b: Bool → Bool}');
+  });
+
+  it('a top-level let ... in is an expression, not a definition', () => {
+    const p = parseProgram('let x = 1 in let y = 2 in (x, y)', 'data');
+    expect(p.defs.length).toBe(0);
+    expect(print(ev('let x = 1 in let y = 2 in (x, y)').final)).toBe('(1, 2)');
+  });
+
+  it('evaluates pairs, sums, records, let and fix', () => {
+    expect(print(ev('snd (fst ((1, true), unit))').final)).toBe('true');
+    expect(print(ev('case inr true as Nat + Bool of inl n ⇒ n | inr b ⇒ if b then 7 else 8').final)).toBe('7');
+    expect(print(ev('{a = pred 3, b = iszero 0}.a').final)).toBe('2');
+    const plus = 'let plus = fix (\\p:Nat->Nat->Nat. \\m:Nat. \\n:Nat. if iszero m then n else succ (p (pred m) n))\n';
+    expect(print(ev(plus + 'plus 3 4').final)).toBe('7');
+    const r = ev('fix (\\x:Nat. x)');
+    expect(r.outcome).toBe('diverged');
+  });
+
+  it('let and case are capture-avoiding binders', () => {
+    const t = parseTerm('let y = x in (y, x)', 'data', { open: true });
+    expect(freeVars(t)).toEqual(new Set(['x']));
+    const s = subst(t, 'x', v('y'));
+    expect(print(s)).toBe('let y₁ = y in (y₁, y)');
+    const c = parseTerm('case s of inl a ⇒ (a, b) | inr b ⇒ b', 'data', { open: true });
+    expect(freeVars(c)).toEqual(new Set(['s', 'b']));
+    expect(print(subst(c, 'b', v('a')))).toBe('case s of inl a₁ ⇒ (a₁, a) | inr b ⇒ b');
+  });
+
+  it('type checks the new constructs, with errors', () => {
+    const ty = (src: string) => { const t = typeOf(parseTerm(src, 'data')); return t && printType(t); };
+    expect(ty('(1, true)')).toBe('Nat × Bool');
+    expect(ty('\\s:Nat + Bool. case s of inl n ⇒ iszero n | inr b ⇒ b')).toBe('Nat + Bool → Bool');
+    expect(ty('{x = 1, y = unit}.y')).toBe('Unit');
+    expect(ty('let f = \\x:Nat. (x, x) in f 2')).toBe('Nat × Nat');
+    expect(ty('fix (\\f:Nat->Nat. \\n:Nat. f n)')).toBe('Nat → Nat');
+    const err = (src: string) => firstError(derive(parseTerm(src, 'data')))?.error;
+    expect(err('fst 0')).toMatch(/needs a pair/);
+    expect(err('inl true as Nat + Bool')).toMatch(/left side/);
+    expect(err('inl 0 as Nat')).toMatch(/sum type/);
+    expect(err('case inl 0 as Nat + Bool of inl x ⇒ x | inr y ⇒ y')).toMatch(/same type/);
+    expect(err('{x = 1}.y')).toMatch(/no field y/);
+    expect(err('fix (\\x:Nat. true)')).toMatch(/T → T/);
+  });
+
+  it('every data example parses, and its result is well typed and safe unless the example says otherwise', () => {
+    for (const e of EXAMPLES.filter((e) => e.level === 'data')) {
+      const p = parseProgram(e.source, 'data');
+      const a = audit(p);
+      expect(['ill-typed', 'safe', 'unknown'], e.id).toContain(a.verdict);
+    }
+  });
+});
+
+describe('type safety, with and without bugs', () => {
+  it('random well-typed programs of the data level are safe', () => {
+    const r = srng(7);
+    let typed = 0;
+    for (let i = 0; i < 3000; i++) {
+      const t = randomProgram(r, { slip: 0.05 });
+      if (!typeOf(t)) continue;
+      typed++;
+      const a = auditTerm(t, NO_BUGS, { maxSteps: 300, maxSize: 2000, maxWork: 50_000 });
+      expect(['safe', 'unknown'], print(t) + ' ' + a.verdict).toContain(a.verdict);
+    }
+    expect(typed).toBeGreaterThan(1000);
+  });
+
+  it("each unsafe bug's counterexample goes wrong the way it says", () => {
+    for (const b of BUGS.filter((b) => !b.safe)) {
+      const t = parseTerm(b.counterexample!, 'data');
+      const a = auditTerm(t, new Set([b.id]));
+      expect(a.verdict, b.id).toBe(b.breaks);
+      // and without the bug, the program is either rejected or fine
+      expect(['ill-typed', 'safe'], b.id).toContain(auditTerm(t).verdict);
+    }
+  });
+
+  it('random search finds a counterexample for every unsafe bug, and none for the safe ones', () => {
+    for (const b of BUGS) {
+      const res = search(new Set([b.id]), { seed: 3, tries: 3000 });
+      expect(res.found !== null, `${b.id}: ${res.found && print(res.found)}`).toBe(!b.safe);
+      if (res.found) expect(size(res.found), print(res.found)).toBeLessThan(12);
+    }
+  });
+});

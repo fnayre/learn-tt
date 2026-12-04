@@ -2,14 +2,21 @@
 
 import { type Path, type Term, type Type, numeralValue } from './syntax';
 
+// Type precedence: → (0) < + (1) < × (2) < atoms (3). All three associate to the right.
 export function printType(t: Type, ascii = false): string {
-  const arrow = ascii ? ' -> ' : ' → ';
-  const go = (t: Type, left: boolean): string => {
-    if (t.tag !== 'Arrow') return t.tag;
-    const s = go(t.from, true) + arrow + go(t.to, false);
-    return left ? `(${s})` : s;
+  const arrow = ascii ? ' -> ' : ' → ', times = ascii ? ' * ' : ' × ';
+  const go = (t: Type, prec: number): string => {
+    let s: string, p: number;
+    switch (t.tag) {
+      case 'Arrow': s = go(t.from, 1) + arrow + go(t.to, 0); p = 0; break;
+      case 'Sum': s = go(t.left, 2) + ' + ' + go(t.right, 1); p = 1; break;
+      case 'Prod': s = go(t.left, 3) + times + go(t.right, 2); p = 2; break;
+      case 'Record': return `{${t.fields.map((f) => `${f.label}: ${go(f.type, 0)}`).join(', ')}}`;
+      default: return t.tag;
+    }
+    return p < prec ? `(${s})` : s;
   };
-  return go(t, false);
+  return go(t, 0);
 }
 
 export interface PrintOptions {
@@ -62,6 +69,27 @@ function render(t: Term, opts: PrintOptions): string {
       case 'App': {
         const s = `${go(t.fn, 1, [...path, 0])} ${go(t.arg, 2, [...path, 1])}`;
         return prec > 1 ? `(${s})` : s;
+      }
+      case 'Unit': return 'unit';
+      case 'Pair': return `(${go(t.fst, 0, [...path, 0])}, ${go(t.snd, 0, [...path, 1])})`;
+      case 'Record': return `{${t.fields.map((f, i) => `${f.label} = ${go(f.term, 0, [...path, i])}`).join(', ')}}`;
+      case 'Proj': return `${go(t.arg, 2, [...path, 0])}.${t.label}`;
+      case 'Fst': case 'Snd': case 'Fix': {
+        const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])}`;
+        return prec > 1 ? `(${s})` : s;
+      }
+      case 'Inl': case 'Inr': {
+        const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])} as ${printType(t.ann, opts.ascii)}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'Case': {
+        const arrow = opts.ascii ? '=>' : '⇒';
+        const s = `case ${go(t.scrut, 0, [...path, 0])} of inl ${t.lx} ${arrow} ${go(t.left, 0, [...path, 1])} | inr ${t.rx} ${arrow} ${go(t.right, 0, [...path, 2])}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'Let': {
+        const s = `let ${t.name} = ${go(t.value, 0, [...path, 0])} in ${go(t.body, 0, [...path, 1])}`;
+        return prec > 0 ? `(${s})` : s;
       }
       case 'Succ': case 'Pred': case 'IsZero': {
         const n = numeralValue(t);
