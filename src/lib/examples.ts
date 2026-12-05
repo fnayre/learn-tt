@@ -312,6 +312,45 @@ let back = \\q:B * A. (snd q, fst q)
 \\a:A. \\f:A -> C. \\g:B -> C.
   case (inl a as A + B) of inl x => f x | inr y => g y
 `),
+
+  // ---------- chapter 7: classical logic and control ----------
+  ex('control', 'cc-basic', 'Jumping out', `
+-- k is "the rest of the computation": add one to the result.
+-- Calling k 5 abandons the inner succ and jumps out with 5.
+succ (callcc (\\k:Nat -> Nat. succ (k 5)))
+`),
+  ex('control', 'cc-unused', 'Not using k', `
+-- If k is never called, callcc just returns its body's value.
+succ (callcc (\\k:Nat -> Nat. succ 5))
+`),
+  ex('control', 'cc-exit', 'An early exit', `
+-- A recursion that piles up succs, then gives up and calls ret.
+-- Every pending succ is thrown away: the answer is 100, not 103.
+let walk = \\ret:Nat -> Nat. fix (\\f:Nat -> Nat. \\n:Nat.
+  if iszero n then ret 100 else succ (f (pred n)))
+callcc (\\ret:Nat -> Nat. walk ret 3)
+`),
+  ex('control', 'cc-lem', 'Excluded middle, run', `
+-- A proof of Nat ∨ ¬Nat. It first answers "¬Nat" (inr). When someone
+-- uses that refutation on 42, it travels back and answers "Nat" (inl 42).
+let lem = callcc (\\k:(Nat + ~Nat) -> Empty.
+  inr (\\n:Nat. k (inl n as Nat + ~Nat)) as Nat + ~Nat)
+case lem of inl n => n | inr refute => absurd (refute 42) as Nat
+`),
+  ex('control', 'cc-dne', 'Double negation elimination', `
+-- From a proof of ¬¬Nat, get a Nat: run the proof with a continuation
+-- that jumps out as soon as it is given a number.
+let dne = \\nn:~~Nat. callcc (\\k:Nat -> Empty. absurd (nn k) as Nat)
+dne (\\k:~Nat. k 42)
+`),
+  ex('control', 'cc-plain', 'No control at all', `
+-- An ordinary program: the CPS transform still makes every continuation explicit.
+(\\f:Nat -> Nat. \\x:Nat. f (f x)) (\\n:Nat. succ n) 0
+`),
+  ex('control', 'cc-peirce', "Peirce's law", `
+-- The type of callcc, as a proposition.
+\\f:(A -> B) -> A. callcc f
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

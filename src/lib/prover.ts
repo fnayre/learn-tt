@@ -56,8 +56,16 @@ export const classicallyValid = (T: Type) => countermodel(T) === null;
  * terminates without loop checking.
  */
 export function provable(gamma: readonly Type[], goal: Type): boolean {
-  return g4(gamma.slice(), goal, new Map());
+  const k = gamma.map(key).sort().join(';') + '⇒' + key(goal);
+  let r = provableCache.get(k);
+  if (r === undefined) {
+    r = g4(gamma.slice(), goal, new Map());
+    if (provableCache.size > 20000) provableCache.clear();
+    provableCache.set(k, r);
+  }
+  return r;
 }
+const provableCache = new Map<string, boolean>();
 
 function g4(G: Type[], goal: Type, memo: Map<string, boolean>): boolean {
   const k = G.map(key).sort().join(';') + '⇒' + key(goal);
@@ -120,7 +128,9 @@ export type Tactic =
   | { kind: 'have'; hyp: string; name: string }
   | { kind: 'destruct'; hyp: string; names: [string, string] }
   | { kind: 'cases'; hyp: string; names: [string, string] }
-  | { kind: 'absurd'; hyp: string };
+  | { kind: 'absurd'; hyp: string }
+  /** Classical logic only (chapter 7): reductio ad absurdum, written with callcc. */
+  | { kind: 'raa'; name: string };
 
 export interface ProofNode {
   ctx: Ctx;
@@ -170,7 +180,7 @@ export interface TacticOption {
 }
 
 /** Every tactic that applies to an open goal. `taken`: names already used in the proof. */
-export function tacticsFor(n: ProofNode, taken: ReadonlySet<string>): TacticOption[] {
+export function tacticsFor(n: ProofNode, taken: ReadonlySet<string>, classical = false): TacticOption[] {
   const out: TacticOption[] = [];
   const G = n.goal, P = printProp;
   const used = new Set(taken);
@@ -205,6 +215,11 @@ export function tacticsFor(n: ProofNode, taken: ReadonlySet<string>): TacticOpti
     }
   }
   if (G.tag !== 'Empty') out.push({ tactic: { kind: 'exfalso' }, rule: '⊥E', label: 'prove ⊥ instead (from a contradiction, anything follows)' });
+  if (classical && G.tag !== 'Empty') {
+    let k = 'k';
+    for (let i = 2; used.has(k); i++) k = `k${i}`;
+    out.push({ tactic: { kind: 'raa', name: k }, rule: 'RAA', label: `by contradiction: assume ¬${P(G).includes(' ') ? `(${P(G)})` : P(G)} (call it ${k}), and derive ⊥` });
+  }
   return out;
 }
 
@@ -220,6 +235,7 @@ export function applyTactic(n: ProofNode, t: Tactic): boolean {
     case 'right': if (G.tag !== 'Sum') return false; kids = [goal(G.right)]; break;
     case 'trivial': if (G.tag !== 'Unit') return false; kids = []; break;
     case 'exfalso': kids = [goal(Empty)]; break;
+    case 'raa': if (G.tag === 'Empty') return false; kids = [goal(Empty, [[t.name, arrow(G, Empty)]])]; break;
     default: {
       const T = lookup(ctx, t.hyp);
       if (!T) return false;
@@ -262,6 +278,7 @@ export function proofTerm(root: ProofNode): Term {
       case 'right': return { tag: 'Inr', arg: k[0], ann: G };
       case 'trivial': return { tag: 'Unit' };
       case 'exfalso': return { tag: 'Absurd', arg: k[0], ann: G };
+      case 'raa': return { tag: 'CallCC', arg: { tag: 'Lam', param: t.name, ann: arrow(G, Empty), body: { tag: 'Absurd', arg: k[0], ann: G } } };
       case 'exact': return v(t.hyp);
       case 'absurd': return { tag: 'Absurd', arg: v(t.hyp), ann: G };
       case 'apply': return app(v(t.hyp), ...k);
@@ -283,6 +300,7 @@ export function ruleOf(t: Tactic): string {
     case 'right': return '∨I₂';
     case 'trivial': return '⊤I';
     case 'exfalso': return '⊥E';
+    case 'raa': return 'RAA';
     case 'exact': return t.hyp;
     case 'absurd': return `⊥E ${t.hyp}`;
     case 'apply': case 'have': return `→E ${t.hyp}`;
@@ -296,16 +314,41 @@ export function ruleOf(t: Tactic): string {
 const provableHere = (n: ProofNode) => provable(n.ctx.map(([, T]) => T), n.goal);
 const inCtx = (ctx: Ctx, T: Type) => ctx.some(([, U]) => typeEq(U, T));
 
+/** Is the goal a classical consequence of the hypotheses (truth tables)? */
+export const classicalHere = (n: ProofNode) => {
+  const T = n.ctx.reduceRight<Type>((G, [, H]) => arrow(H, G), n.goal), k = key(T);
+  let r = classicalCache.get(k);
+  if (r === undefined) { r = classicallyValid(T); if (classicalCache.size > 20000) classicalCache.clear(); classicalCache.set(k, r); }
+  return r;
+};
+const classicalCache = new Map<string, boolean>();
+
 /**
  * Prove an open goal automatically, if it is provable. Tactics are tried in a fixed
  * order (the ones that never lose provability first), and a tactic is only kept if
- * G4ip says all its new goals are still provable. Mutates the tree; on failure, `n`
- * is left open.
+ * G4ip says all its new goals are still provable. The search is by iterative
+ * deepening, so the proof found is one of the shallowest. Mutates the tree; on
+ * failure, `n` is left open.
  */
-export function autoProve(n: ProofNode, taken: Set<string> = namesIn(n), depth = 0): boolean {
-  if (depth > 40 || !provableHere(n)) return false;
-  const order = ['exact', 'absurd', 'trivial', 'intro', 'destruct', 'split', 'apply', 'cases', 'left', 'right', 'have', 'exfalso'];
-  const opts = tacticsFor(n, taken).sort((a, b) => order.indexOf(a.tactic.kind) - order.indexOf(b.tactic.kind));
+export function autoProve(n: ProofNode, taken: Set<string> = namesIn(n), depth = 0, classical = false): boolean {
+  void depth;
+  for (let max = 1; max <= 30; max++) {
+    const names = new Set(taken);
+    if (search(n, names, 0, max, classical)) { for (const x of names) taken.add(x); return true; }
+  }
+  return false;
+}
+
+function search(n: ProofNode, taken: Set<string>, depth: number, max: number, classical: boolean): boolean {
+  if (depth >= max) return false;
+  // Classically, a goal that is not intuitionistically provable can be argued by contradiction
+  // (RAA). By Glivenko's theorem, Γ, ¬G ⊢ ⊥ is then intuitionistically provable whenever G is a
+  // classical consequence of Γ, so RAA is needed at most once on each branch.
+  const intu = provableHere(n);
+  if (!intu && !(classical && classicalHere(n))) return false;
+  const ok = (c: ProofNode) => provableHere(c) || (classical && classicalHere(c));
+  const order = ['exact', 'absurd', 'trivial', 'intro', 'destruct', 'split', 'apply', 'cases', 'left', 'right', 'have', 'exfalso', 'raa'];
+  const opts = tacticsFor(n, taken, classical && !intu).sort((a, b) => order.indexOf(a.tactic.kind) - order.indexOf(b.tactic.kind));
   for (const opt of opts) {
     const t = opt.tactic;
     // skip tactics that add nothing new, to avoid going round in circles
@@ -314,9 +357,12 @@ export function autoProve(n: ProofNode, taken: Set<string> = namesIn(n), depth =
     if (t.kind === 'cases') { const T = lookup(n.ctx, t.hyp) as Type & { tag: 'Sum' }; if (inCtx(n.ctx, T.left) || inCtx(n.ctx, T.right)) continue; }
     if (t.kind === 'exfalso' && n.goal.tag === 'Empty') continue;
     if (!applyTactic(n, t)) continue;
-    if (n.children.every(provableHere)) {
+    if (n.children.every(ok)) {
+      const before = new Set(taken);
       for (const [x] of n.children.flatMap((c) => c.ctx)) taken.add(x);
-      if (n.children.every((c) => autoProve(c, taken, depth + 1))) return true;
+      const next = classical && t.kind !== 'raa';
+      if (n.children.every((c) => search(c, taken, depth + 1, max, next))) return true;
+      taken.clear(); for (const x of before) taken.add(x);
     }
     undoTactic(n);
   }
@@ -328,8 +374,8 @@ function clone(n: ProofNode): ProofNode {
 }
 
 /** The tactic the automatic prover would use first on this goal, or null if the goal is not provable. */
-export function hintFor(n: ProofNode, taken: ReadonlySet<string>): TacticOption | null {
+export function hintFor(n: ProofNode, taken: ReadonlySet<string>, classical = false): TacticOption | null {
   const c = clone(n);
-  if (!autoProve(c, new Set(taken))) return null;
-  return tacticsFor(n, taken).find((o) => JSON.stringify(o.tactic) === JSON.stringify(c.tactic)) ?? null;
+  if (!autoProve(c, new Set(taken), 0, classical)) return null;
+  return tacticsFor(n, taken, classical).find((o) => JSON.stringify(o.tactic) === JSON.stringify(c.tactic)) ?? null;
 }

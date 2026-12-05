@@ -6,7 +6,7 @@
 // that justify it, outermost first, e.g. [E-App1, E-AppAbs].
 
 import { type Bugs, NO_BUGS } from './bugs';
-import { type Path, type Renaming, type Term, children, numeralValue, replaceAt, size, subst } from './syntax';
+import { type Path, type Renaming, type Term, type Type, allNames, children, numeralValue, replaceAt, size, subst, subtermAt } from './syntax';
 
 /**
  * - `cbv`: call-by-value. Arguments are evaluated before the call; no evaluation under λ.
@@ -52,7 +52,7 @@ export function isValue(t: Term): boolean {
   }
 }
 
-interface Found { rules: string[]; path: Path; reduct: Term; renamings: Renaming[]; unfolded?: string }
+interface Found { rules: string[]; path: Path; reduct: Term; renamings: Renaming[]; unfolded?: string; control?: 'capture' | 'abort' }
 
 /** A path from the root, as a linked list from the current node up (cheap to extend). */
 type PathList = { i: number; up: PathList } | null;
@@ -172,6 +172,12 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
     }
     case 'Absurd':
       return under('E-Absurd', 0); // no value has type Empty, so there is no computation rule
+    // chapter 7: control. These two rules look at the whole term, not just the redex: see `step`.
+    case 'CallCC':
+      if (!isValue(t.arg)) return under('E-CallCC1', 0);
+      return { ...here('E-CallCC', t), control: 'capture' };
+    case 'Abort':
+      return { ...here('E-Abort', t.arg), control: 'abort' };
     case 'Fix': {
       const f = t.arg;
       if (f.tag === 'Lam') {
@@ -187,6 +193,20 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
 export function step(t: Term, strategy: Strategy, defs: Defs = new Map(), bugs: Bugs = NO_BUGS): Step | null {
   const f = find(t, strategy, defs, null, new Map(), bugs);
   if (!f) return null;
+  if (f.control === 'abort') {
+    // E[abort t] → t: the rest of the computation is thrown away
+    return { rules: f.rules, path: f.path, before: t, after: f.reduct, renamings: [] };
+  }
+  if (f.control === 'capture') {
+    // E[callcc v] → E[v (λx. abort E[x])]: the context E is packaged as a function
+    const v = (subtermAt(t, f.path) as Term & { tag: 'CallCC' }).arg;
+    const used = allNames(t);
+    let x = 'x';
+    for (let i = 1; used.has(x) || defs.has(x); i++) x = `x${i}`;
+    const kt: Type | null = v.tag === 'Lam' && v.ann?.tag === 'Arrow' ? v.ann : null;
+    const k: Term = { tag: 'Lam', param: x, ann: kt ? kt.from : null, body: { tag: 'Abort', arg: replaceAt(t, f.path, { tag: 'Var', name: x }), ann: kt ? kt.to : { tag: 'Empty' } } };
+    return { rules: f.rules, path: f.path, before: t, after: replaceAt(t, f.path, { tag: 'App', fn: v, arg: k }), renamings: [] };
+  }
   return { rules: f.rules, path: f.path, before: t, after: replaceAt(t, f.path, f.reduct), renamings: f.renamings, unfolded: f.unfolded };
 }
 

@@ -1,0 +1,207 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 07-classical
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+import Prover from '../../components/Prover.astro';
+
+Chapter 6 ended with four laws that truth tables accept and that no program proves: the excluded middle $A \lor \lnot A$, double negation elimination $\lnot\lnot A \to A$, Peirce's law $((A \to B) \to A) \to A$, and one of De Morgan's laws. For about twenty years after Howard, it was believed that the correspondence stopped there: classical logic had no computational content.
+
+In 1990, Timothy Griffin looked at the type of `call/cc`, a control operator that Scheme programmers had used since the 1970s:
+
+$$
+\mathsf{callcc} : ((A \to B) \to A) \to A
+$$
+
+That's Peirce's law. Add `callcc` to the λ-calculus, and the logic becomes classical. This chapter shows how, and what a classical proof computes: programs that *jump*, and even go back in time.
+
+## Continuations
+
+At every point of a computation, there is something left to do with the value being computed. In `succ (succ (pred 3))`, while `pred 3` is evaluated, what remains is "add two to the result". That's the **continuation** of `pred 3`. Formally, it's the **evaluation context** $E$, the term with a hole $\square$ where the current redex is: here, $E = \mathsf{succ}\ (\mathsf{succ}\ \square)$. Under call-by-value, every term is $E[r]$ for exactly one context $E$ and redex $r$, and a step rewrites $r$ inside $E$. The congruence rules of chapter 4 (E-Succ, E-App1, E-Case, …) are the rules that find $E$: the Run tab lists them, outermost first.
+
+Most languages give programs some control over their continuation. `return` and `break` jump out of the current one, exceptions jump to the nearest handler, generators and `async`/`await` suspend it and resume it later. `call/cc`, "call with current continuation", is the most general: it hands the program its own continuation, as a function.
+
+## callcc
+
+`callcc v` calls `v` with the current continuation, packaged as a function `k`. Calling `k u`, at any later time, abandons whatever is going on at that time and continues as if `callcc v` had returned `u`. Two rules say this, and unlike every rule so far, they look at the whole program $E[\ldots]$, not just at the redex:
+
+$$
+\textsf{E-CallCC}\quad E[\mathsf{callcc}\ v] \longrightarrow E[v\ (\lambda x.\ \mathsf{abort}\ E[x])]
+\qquad\qquad
+\textsf{E-Abort}\quad E[\mathsf{abort}\ t] \longrightarrow t
+$$
+
+The continuation is $\lambda x.\ \mathsf{abort}\ E[x]$: put $x$ in the hole, and throw away the context in which the continuation is called. `abort` only appears in these continuations; you can't write it yourself.
+
+<Lab level="control" tabs="run,types,tree" example="cc-basic" examples="cc-basic,cc-unused,cc-exit,cc-dne" />
+
+In *Jumping out*, the continuation of `callcc` is "add one". The body calls `k 5` inside another `succ`: that inner `succ` is abandoned, and the answer is `succ 5`. In *An early exit*, a recursion piles up three `succ`s and then calls `ret 100`: all three are discarded. That's an exception.
+
+The typing rule:
+
+$$
+\textsf{T-CallCC}\ \dfrac{\Gamma \vdash t : (A \to B) \to A}{\Gamma \vdash \mathsf{callcc}\ t : A}
+$$
+
+`t` receives the continuation $k : A \to B$. A call `k u` needs an `u : A`, the type `callcc t` has. And it never returns, since it abandons its own context: so it may claim to return any type $B$, whatever the context needs. That's why $B$ is arbitrary.
+
+<Insight title="Griffin's observation (1990)">
+The type of `callcc` is Peirce's law, $((A \to B) \to A) \to A$, a law of classical logic that is not intuitionistically provable. A λ-calculus with `callcc` is a proof system for classical logic.
+</Insight>
+
+## The excluded middle, run
+
+With $B = \bot$, `callcc` turns $(\lnot A \to A) \to A$ into a proof, and from there every classical law follows. Here is the excluded middle at the type $\mathsf{Nat}$:
+
+```
+let lem = callcc (\k:(Nat + ~Nat) -> Empty.
+  inr (\n:Nat. k (inl n as Nat + ~Nat)) as Nat + ~Nat)
+```
+
+A proof of $\mathsf{Nat} \lor \lnot\mathsf{Nat}$ must say which side holds. This one says "$\lnot\mathsf{Nat}$" (`inr`), with a refutation: a function that takes a number and returns $\bot$. Nobody can return a value of type $\bot$, and the refutation doesn't either: when someone calls it with a number $n$, it calls the continuation `k` with `inl n`. The computation goes back to the point where `lem` returned, and `lem` returns again, this time with "$\mathsf{Nat}$, and here is a number: $n$".
+
+<Lab level="control" tabs="run,types" example="cc-lem" examples="cc-lem,cc-dne,cc-peirce" />
+
+Step through it. The `case` first takes the `inr` branch, and calls `refute 42`. That call aborts everything and restarts the `case`, now with `inl 42`.
+
+Philip Wadler tells this as a story. The devil offers you a deal: "Either I give you a billion dollars, or, if you give me a billion dollars, I grant you any wish. I choose which." You accept, and the devil chooses the second option. Years later, you have saved a billion dollars, and you give it to the devil. The devil says: "Oh, sorry, I meant the first option. Here is your billion dollars."
+
+The disjunction property of chapter 6 is lost. A closed proof of $A \lor B$ still evaluates to an `inl` or an `inr`, but it can change its mind later, and the side it shows first need not be the one it ends up with. A classical proof of "there exists" can give a witness that isn't final.
+
+<Insight title="Evaluation order matters">
+In chapter 5, every order of reduction reached the same normal form. With control operators, this fails: whether a continuation call in an argument runs before or after the call depends on the strategy. `callcc (\k:Nat -> Nat. (\x:Nat. 1) (k 2))` answers 2 under call-by-value, which evaluates the argument `k 2` first and jumps out, and 1 under call-by-name, which never evaluates it. Classical logic has no single "normal form" of a proof: each evaluation strategy gives classical proofs a different computational meaning.
+</Insight>
+
+## Classical proofs are programs that jump
+
+Here is the prover of chapter 6, with one more rule, **reductio ad absurdum**: to prove $G$, assume $\lnot G$ and derive $\bot$.
+
+$$
+\textsf{RAA}\ \dfrac{\Gamma, \lnot G \vdash \bot}{\Gamma \vdash G}
+$$
+
+As a program, RAA is `callcc (λk:¬G. absurd ?1 as G)`: the assumption $\lnot G$ is the continuation $k$, which turns any proof of $G$ into a jump that never returns. Untick "classical logic" to compare: the classical laws at the end of the menu become unprovable again.
+
+<Prover classical puzzle={16} caption="The prover of chapter 6, with RAA. “Finish this goal” uses truth tables to decide classical provability, then Glivenko's theorem to search for an intuitionistic proof after one use of RAA." />
+
+The proof of $A \lor \lnot A$ that "Finish" finds is
+
+```
+callcc (λk:¬(A ∨ ¬A). absurd (k (inr (λa:A. k (inl a)))) as A ∨ ¬A)
+```
+
+Inside the `callcc` is exactly the proof of $\lnot\lnot(A \lor \lnot A)$ from chapter 6, applied to $k$. That's the general pattern: an intuitionistic proof of $\lnot\lnot G$, wrapped in `callcc`, proves $G$. Double negation elimination is $\lambda n{:}\lnot\lnot A.\ \mathsf{callcc}\ (\lambda k{:}\lnot A.\ \mathsf{absurd}\ (n\ k)\ \mathsf{as}\ A)$.
+
+## CPS: the double-negation translation
+
+Is `callcc` magic? No: any program can be rewritten so that it handles its continuations explicitly. In **continuation-passing style** (CPS), a function never returns: it takes one more argument, its continuation `k`, and calls it with the result. `λx. x + 1` becomes `λx. λk. k (x + 1)`. A term $t : T$ becomes a term $\llbracket t \rrbracket : (\llbracket T \rrbracket \to R) \to R$ that waits for a continuation, where $R$ is the type of the final answer:
+
+$$
+\llbracket x \rrbracket = \lambda k.\ k\ x
+\qquad
+\llbracket \lambda x.\ t \rrbracket = \lambda k.\ k\ (\lambda x.\ \llbracket t \rrbracket)
+\qquad
+\llbracket t\ u \rrbracket = \lambda k.\ \llbracket t \rrbracket\ (\lambda f.\ \llbracket u \rrbracket\ (\lambda a.\ f\ a\ k))
+$$
+
+$$
+\llbracket \mathsf{callcc}\ t \rrbracket = \lambda k.\ \llbracket t \rrbracket\ (\lambda f.\ f\ (\lambda a.\ \lambda k'.\ k\ a)\ k)
+$$
+
+In CPS, the continuation is just a variable, so `callcc` has nothing left to do: it passes `k` to its argument, wrapped as a function that ignores its own continuation $k'$ and jumps to `k`. The types translate as
+
+$$
+\llbracket A \to B \rrbracket = \llbracket A \rrbracket \to (\llbracket B \rrbracket \to R) \to R
+\qquad
+\llbracket A \times B \rrbracket = \llbracket A \rrbracket \times \llbracket B \rrbracket
+\qquad
+\llbracket A + B \rrbracket = \llbracket A \rrbracket + \llbracket B \rrbracket
+$$
+
+Now read $R$ as $\bot$. Then $(X \to R) \to R$ is $\lnot\lnot X$: the transform maps a term of type $T$ to a term of type $\lnot\lnot\llbracket T \rrbracket$, where $\llbracket A \to B \rrbracket = \llbracket A \rrbracket \to \lnot\lnot\llbracket B \rrbracket$. That's a **double-negation translation**, of the kind Kolmogorov (1925), Gödel and Gentzen (1933) used to embed classical logic into intuitionistic logic. The CPS tab computes it (in one pass, without the administrative redexes like $(\lambda k.\ k\ x)\ (\lambda v. \ldots)$ that the equations above would create), type-checks the result, and runs it with the identity continuation:
+
+<Lab level="control" tabs="cps,run" example="cc-peirce" examples="cc-peirce,cc-basic,cc-lem,cc-dne,cc-plain" />
+
+On *Peirce's law*, the output is a closed term, with no `callcc` inside, of type
+
+$$
+\lnot\lnot\big(((A \to \lnot\lnot B) \to \lnot\lnot A) \to \lnot\lnot A\big)
+$$
+
+an intuitionistic proof of the translation of Peirce's law. The same goes for every program: the CPS transform turns a classical proof of $T$ into an intuitionistic proof of the translation of $T$.
+
+<Insight title="Classical logic is intuitionistic logic in continuation-passing style">
+The double-negation translation of logic and the CPS transform of compilers are the same thing. Glivenko's theorem of chapter 6 ($A$ is a classical tautology iff $\lnot\lnot A$ is intuitionistically provable) is the logical shadow of a program transformation. Compilers for Scheme and Standard ML/NJ implement `call/cc` exactly this way, and the type $(X \to R) \to R$ is the **continuation monad** of Haskell (chapter 6, exercise 5).
+</Insight>
+
+## λμ in a nutshell
+
+`callcc` is a constant added to the λ-calculus. Michel Parigot (1992) proposed a calculus where control is built into the syntax instead, the **λμ-calculus**. It has a second kind of variable, $\alpha, \beta, \ldots$, for continuations, and two constructs: $\mu\alpha.\ c$ names the current continuation $\alpha$ and runs the command $c$; the command $[\alpha]\,t$ sends the value of $t$ to the continuation $\alpha$. Then
+
+$$
+\mathsf{callcc} = \lambda f.\ \mu\alpha.\ [\alpha]\,\big(f\ (\lambda x.\ \mu\beta.\ [\alpha]\,x)\big)
+$$
+
+Its typing judgments have the form $\Gamma \vdash t : A \mid \Delta$, where $\Delta$ lists the types of the continuation variables. They are sequents with *several* conclusions, $\Gamma \vdash A, \Delta$, like the sequents of Gentzen's classical calculus LK (1935): read them as "one of $A$ or $\Delta$ holds". Classical logic is the logic of several conclusions, and a term of λμ can switch between them by jumping. Curien and Herbelin pushed this to a perfectly symmetric calculus, $\bar\lambda\mu\tilde\mu$ (2000), where terms and continuations are dual, and so are call-by-value and call-by-name (Wadler, *Call-by-value is dual to call-by-name*, 2003).
+
+<Exercise n="1" title="Predict the jump">
+What does `succ (callcc (\k:Nat -> Nat. pred (k (k 3))))` evaluate to? Check in the first Lab.
+
+<Fragment slot="solution">
+4. Under call-by-value, the argument `k 3` of the outer `k` is evaluated first. It aborts the whole computation and continues with `succ 3`. The outer `k` and the `pred` are never reached.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Consequentia mirabilis">
+Take $B = \bot$ in the type of `callcc`. What law do you get? Write a program of type $(\lnot A \to A) \to A$, and prove the same proposition with the prover.
+
+<Fragment slot="solution">
+$((A \to \bot) \to A) \to A$, that is, $(\lnot A \to A) \to A$: if $A$ follows even from its own negation, then $A$ holds. This is the *consequentia mirabilis* of the scholastics. The program is `callcc` itself, at that type: `\f:~A -> A. callcc f`. The prover finds `λf. callcc (λk:¬A. absurd (k (f k)) as A)`, which does the same thing.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="CPS by hand">
+Compute the one-pass CPS translation of `(\x:Nat. succ x) 1` and check it in the CPS tab. How many steps does each version take?
+
+<Fragment slot="solution">
+`λk:Nat → R. (λx:Nat. λk1:Nat → R. k1 (succ x)) 1 k`, of type $(\mathsf{Nat} \to R) \to R$. Given the identity continuation, it takes 4 steps to reach 2: one to pass the continuation in, one for the argument `1`, one for the continuation `k1`, and one for the identity. The original takes 1 step. CPS turns every return into a call, and makes the order of evaluation explicit: the CPS term evaluates the same way under call-by-name and call-by-value.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Which strategy?">
+Under call-by-value, `callcc (\k:Nat -> Nat. (\x:Nat. 1) (k 2))` evaluates to 2. Show that under call-by-name, it evaluates to 1. Which of the two answers would a proof of $\mathsf{Nat}$ "mean"?
+
+<Fragment slot="solution">
+Under call-by-name, `(\x:Nat. 1) (k 2)` is a β-redex right away: the argument is substituted unevaluated for `x`, which doesn't occur, so the result is 1 and `k` is never called. Neither answer is more correct: in classical logic, a proof doesn't have a unique value, and the evaluation strategy is part of its meaning. This is why the CPS transform comes in two versions, Plotkin's call-by-value one (used here) and a call-by-name one, which give two different double-negation translations.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Glivenko by CPS">
+A proposition is **arrow-free** if it is built from variables, $\land$, $\lor$, $\top$ and $\bot$ only. Show that if $T$ is arrow-free, then $\llbracket T \rrbracket = T$, and deduce: a classical proof (a program with `callcc`) of an arrow-free $T$ gives an intuitionistic proof of $\lnot\lnot T$.
+
+<Fragment slot="solution">
+By induction on $T$: variables, $\top$ and $\bot$ translate to themselves, and $\llbracket A \land B \rrbracket = \llbracket A \rrbracket \land \llbracket B \rrbracket = A \land B$ by induction, and the same for $\lor$. A closed term $t : T$, possibly with `callcc`, translates to a closed term $\llbracket t \rrbracket : (\llbracket T \rrbracket \to R) \to R$ without `callcc`; with $R = \bot$, that's $\lnot\lnot T$. That's Glivenko's theorem for arrow-free propositions, with a program instead of a proof. (For implications, $\llbracket A \to B \rrbracket$ differs from $A \to B$, which is why the general statement needs more work.)
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Timothy Griffin, *A Formulae-as-Types Notion of Control* (POPL 1990): the discovery.
+- Michel Parigot, *λμ-Calculus: An Algorithmic Interpretation of Classical Natural Deduction* (1992).
+- Philip Wadler, *Call-by-Value is Dual to Call-by-Name* (ICFP 2003): the devil's bargain, and the duality.
+- Olivier Danvy and Andrzej Filinski, *Representing Control: A Study of the CPS Transformation* (1992): the one-pass CPS transform used here.
+- Gordon Plotkin, *Call-by-Name, Call-by-Value and the λ-Calculus* (1975): the CPS transforms and their simulation theorems.
+- Morten Heine Sørensen and Paweł Urzyczyn, *Lectures on the Curry–Howard Isomorphism*, chapters 6 and 7: classical logic and control.
+- John C. Reynolds, *The Discoveries of Continuations* (1993): a history.
+- Oleg Kiselyov, *An argument against call/cc* (2012): why delimited continuations replaced `call/cc` in practice.
+</Deeper>
+
+<InTheCode>
+- `src/lib/eval.ts`: `step` implements E-CallCC and E-Abort, the two rules that look at the whole term.
+- `src/lib/cps.ts`: the typed one-pass CPS transform, the type translation, and the identity continuation.
+- `src/lib/prover.ts`: the RAA tactic, written with `callcc`, and the classical automatic prover (truth tables, then Glivenko and G4ip).
+- `src/lib/typecheck.ts`: T-CallCC.
+</InTheCode>

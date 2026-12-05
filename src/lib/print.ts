@@ -104,7 +104,7 @@ function render(t: Term, opts: PrintOptions): string {
       case 'Pair': return `(${go(t.fst, 0, [...path, 0])}, ${go(t.snd, 0, [...path, 1])})`;
       case 'Record': return `{${t.fields.map((f, i) => `${f.label} = ${go(f.term, 0, [...path, i])}`).join(', ')}}`;
       case 'Proj': return `${go(t.arg, 2, [...path, 0])}.${t.label}`;
-      case 'Fst': case 'Snd': case 'Fix': {
+      case 'Fst': case 'Snd': case 'Fix': case 'CallCC': case 'Abort': {
         const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])}`;
         return prec > 1 ? `(${s})` : s;
       }

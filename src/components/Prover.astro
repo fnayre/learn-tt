@@ -1,10 +1,10 @@
 ---
 // Prove propositions with natural deduction rules; the proof term is written as you go (chapter 6).
-interface Props { puzzle?: number; caption?: string }
-const { puzzle, caption } = Astro.props;
+interface Props { puzzle?: number; caption?: string; classical?: boolean }
+const { puzzle, caption, classical } = Astro.props;
 ---
 <figure class="pg-figure wide">
-  <tt-prover data-puzzle={puzzle}><noscript>This widget needs JavaScript.</noscript></tt-prover>
+  <tt-prover data-puzzle={puzzle} data-classical={classical ? '' : undefined}><noscript>This widget needs JavaScript.</noscript></tt-prover>
   {caption && <figcaption>{caption}</figcaption>}
 </figure>
 
@@ -15,6 +15,7 @@ const { puzzle, caption } = Astro.props;
 <style is:global>
   tt-prover .toolbar select { max-width: 100%; font-family: var(--mono); font-size: 0.82rem; }
   tt-prover .custom { margin-bottom: 0.4rem; }
+  tt-prover .toolbar .classical { font-size: 0.84rem; white-space: nowrap; }
   tt-prover .custom input { max-width: 100%; }
   tt-prover .dt-scroll { min-height: 3rem; display: flex; justify-content: center; }
   tt-prover .showhyps { display: block; text-align: right; }
