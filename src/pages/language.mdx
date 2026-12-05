@@ -12,6 +12,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | stlc | 3 | everything above; every λ declares the type of its parameter |
 | data | 4 | everything above, plus unit, pairs, sums, records, `let … in …` and `fix` |
 | logic | 6 | λ, application, unit, pairs, sums, `let … in …` and `absurd`; types are propositions; no numbers, booleans, records or `fix` |
+| control | 7 | everything in data and logic, plus `callcc` |
 
 ## Programs
 
@@ -89,6 +90,16 @@ At the logic level, types are read as propositions, and programs as proofs (chap
 | `absurd t as T` | from `t : False`, a term of any type `T` |
 
 `~` binds tighter than everything else: `~A * B` is `(~A) * B`.
+
+### The control level
+
+The control level has everything of the data and logic levels (numbers, booleans, records, `fix`, propositional variables, `~`, `False` and `absurd`), plus one construct:
+
+| Syntax | Meaning |
+|--------|---------|
+| `callcc t` | call `t` with the current continuation `k`; `t : (A -> B) -> A` and `callcc t : A`. Calling `k v` later abandons the computation at that point and continues as if `callcc t` had returned `v`. |
+
+While a program runs, the continuations appear as `λx. abort E[x]`, where `E[x]` is the whole program at the time of the call, with `x` in place of the `callcc`. `abort` can't be written in programs.
 
 ## Evaluation strategies
 

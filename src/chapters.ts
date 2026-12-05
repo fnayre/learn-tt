@@ -16,7 +16,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 4, part: I, slug: '04-safety', title: 'Type safety', blurb: 'Progress and preservation, proved. Products, sums, let and fix, and what happens to the proof when a rule is wrong.', ready: true },
   { n: 5, part: I, slug: '05-normalization', title: 'Normalization', blurb: 'Every well-typed STLC program terminates. Why the obvious proof fails, and logical relations, the technique that works.', ready: true },
   { n: 6, part: II, slug: '06-curry-howard', title: 'Propositions as types', blurb: 'Natural deduction is the STLC in disguise: proofs are programs, and simplifying a proof is running it.', ready: true },
-  { n: 7, part: II, slug: '07-classical', title: 'Classical logic and control', blurb: 'call/cc has the type of Peirce’s law; the double-negation translation is the CPS transform.', ready: false },
+  { n: 7, part: II, slug: '07-classical', title: 'Classical logic and control', blurb: 'call/cc has the type of Peirce’s law; the double-negation translation is the CPS transform.', ready: true },
   { n: 8, part: III, slug: '08-inference', title: 'Type inference', blurb: 'Hindley–Milner: types without annotations, by unification, and let-polymorphism.', ready: false },
   { n: 9, part: III, slug: '09-system-f', title: 'System F', blurb: 'Polymorphism as an explicit λ over types. Typed Church encodings, impredicativity, and why inference becomes undecidable.', ready: false },
   { n: 10, part: III, slug: '10-parametricity', title: 'Parametricity', blurb: 'A polymorphic function can’t inspect its type argument, so its type alone tells you what it does: theorems for free.', ready: false },

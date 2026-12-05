@@ -9,17 +9,18 @@ import { print, printMarked, printProp, printType } from '../lib/print';
 import { audit } from '../lib/soundness';
 import { inlineDefs, redexes } from '../lib/normalize';
 import { derive } from '../lib/typecheck';
-import { type Level, type Path, type Term, type Type, replaceAt } from '../lib/syntax';
+import { CpsError, cps, runnable, substType, withIdentity } from '../lib/cps';
+import { type Level, type Path, type Term, type Type, Empty, replaceAt, typeEq } from '../lib/syntax';
 import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, renderTree, stepView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
-  logic: ['types', 'tree', 'proof'],
+  logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'],
 };
 
 /** How each kind of detour looks in logic, for the Normalize tab. */
@@ -179,6 +180,7 @@ class Lab extends HTMLElement {
       case 'debruijn': return this.renderDeBruijn();
       case 'safety': return this.renderSafety();
       case 'proof': return this.renderProof();
+      case 'cps': return this.renderCps();
     }
   }
 
@@ -411,6 +413,51 @@ class Lab extends HTMLElement {
     }
     this.panel.append(h('p', { class: 'muted small' }, `The proof below uses ${rules(d)} rules. It proves `, h('code', {}, printProp(d.type!)), ' at every step.'));
     this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(derivationView(d, { logic: true, showCtx: false, foldBelow: 9 }))));
+  }
+
+  // ---------- CPS: the continuation-passing style transform ----------
+
+  private renderCps() {
+    if (!this.program?.main) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to translate: end the program with an expression.'));
+      return;
+    }
+    if (this.checked.some((it) => !it.type)) {
+      this.panel.append(h('p', { class: 'status bad' }, 'Ill typed'), h('p', { class: 'hint' }, 'The CPS transform is defined on well-typed programs. Fix the type errors first.'));
+      return;
+    }
+    const t = inlineDefs(this.program)!;
+    let c: ReturnType<typeof cps>;
+    try { c = cps(t); } catch (e) {
+      if (!(e instanceof CpsError)) throw e;
+      this.panel.append(h('p', { class: 'hint' }, `Not available for this program: ${e.message}.`));
+      return;
+    }
+    const R = c.answer;
+    const full = { tag: 'Arrow', from: { tag: 'Arrow', from: c.target, to: { tag: 'Var', name: R } }, to: { tag: 'Var', name: R } } as Type;
+    const d = derive(c.term);
+    this.panel.append(
+      h('p', {}, 'The program has type ', h('code', {}, printType(c.source)), '. Its CPS version takes a continuation ', h('code', {}, `k : ${printType({ tag: 'Arrow', from: c.target, to: { tag: 'Var', name: R } })}`),
+        ` (what to do with the value; ${R} is the type of the final answer) and has type`),
+      h('div', { class: 'term' }, printType(full)),
+      h('p', {}, `Read ${R} as ⊥, and this type is the proposition `, h('code', {}, printProp(substType(full, R, Empty))),
+        ': the double negation of the original type, with every function type A → B translated to A → ¬¬B.'),
+      h('p', { class: 'termhead' }, 'The translated program'),
+      termView(c.term),
+      h('p', { class: d.type && typeEq(d.type, full) ? 'good small' : 'bad small' }, d.type && typeEq(d.type, full)
+        ? `✓ The type checker confirms it: this term has type ${printType(full)}.`
+        : `✗ The translated term doesn't have the expected type (a bug in the translation).`));
+    if (JSON.stringify(t).includes('"tag":"CallCC"')) {
+      this.panel.append(h('p', {}, h('strong', {}, 'No callcc is left. '), 'Each continuation became an ordinary function: callcc just passes the current one, k, to its argument, as a function that ignores the continuation it is given.'));
+    }
+    if (runnable(c)) {
+      const r1 = this.runWith('cbv');
+      const r2 = run(withIdentity(c), 'cbv', new Map(), LIMITS);
+      if (r1 && r2.outcome === 'value') {
+        this.panel.append(h('p', {}, 'Run it with the identity continuation ', h('code', {}, `λx:${printType(c.target)}. x`), ` (so ${R} = ${printType(c.target)}): it computes `,
+          h('code', {}, print(r2.final)), ` in ${r2.steps.length} steps. The original program computes `, h('code', {}, print(r1.final)), ` in ${r1.steps.length} steps.`));
+      }
+    }
   }
 
   // ---------- Safety: preservation and progress along the run ----------

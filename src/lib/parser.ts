@@ -36,6 +36,7 @@ const KEYWORDS: Record<Level, Set<string>> = {
   stlc: new Set(['let', ...CONSTANT_KEYWORDS]),
   data: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix']),
   logic: new Set(['let', 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'absurd']),
+  control: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix', 'absurd', 'callcc']),
 };
 
 /** The keywords of a level (for syntax highlighting). */
@@ -92,10 +93,11 @@ class Parser {
   }
 
   /** Pairs, sums, unit and let. */
-  private get data() { return this.level === 'data' || this.level === 'logic'; }
+  private get data() { return this.level === 'data' || this.level === 'logic' || this.level === 'control'; }
   /** Records and fix. */
-  private get records() { return this.level === 'data'; }
-  private get logic() { return this.level === 'logic'; }
+  private get records() { return this.level === 'data' || this.level === 'control'; }
+  /** Propositions: type variables, ~, Empty and absurd. */
+  private get logic() { return this.level === 'logic' || this.level === 'control'; }
 
   // type := sumtype ('->' type)?    sumtype := prodtype ('+' sumtype)?    prodtype := atype ('*' prodtype)?
   type(): Type {
@@ -253,7 +255,7 @@ class Parser {
   private startsAtom(): boolean {
     const t = this.peek();
     if (t.kind === 'ident' || t.kind === 'num') return true;
-    const kws = this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
+    const kws = this.level === 'control' ? ATOM_KEYWORDS_CONTROL : this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
     return kws.some((k) => this.is(k));
   }
 
@@ -274,7 +276,7 @@ class Parser {
       return v(t.text);
     }
     if (t.kind === 'num') {
-      if (this.logic) this.fail('the logic level has no numbers: its types are propositions');
+      if (this.level === 'logic') this.fail('the logic level has no numbers: its types are propositions');
       this.next();
       const n = Number(t.text);
       if (n > 500) this.fail('numbers above 500 are not supported', t);
@@ -309,7 +311,7 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const unary = this.records ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
+    const unary = this.level === 'control' ? UNARY_CONTROL : this.records ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
     for (const [kw, tag] of unary) {
       if (this.is(kw)) {
         this.next();
@@ -326,6 +328,8 @@ const UNARY_DATA = [...UNARY, ['fst', 'Fst'], ['snd', 'Snd'], ['fix', 'Fix']] as
 const ATOM_KEYWORDS = ['(', 'true', 'false', 'succ', 'pred', 'iszero'];
 const ATOM_KEYWORDS_DATA = [...ATOM_KEYWORDS, 'unit', '{', 'fst', 'snd', 'fix'];
 const UNARY_LOGIC = [['fst', 'Fst'], ['snd', 'Snd']] as const;
+const UNARY_CONTROL = [...UNARY_DATA, ['callcc', 'CallCC']] as const;
+const ATOM_KEYWORDS_CONTROL = [...ATOM_KEYWORDS_DATA, 'callcc'];
 const ATOM_KEYWORDS_LOGIC = ['(', 'unit', 'fst', 'snd'];
 
 function describe(t: Token): string {

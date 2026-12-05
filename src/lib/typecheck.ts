@@ -154,6 +154,21 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         return node('T-Absurd', t.ann, [p]);
       }
 
+      case 'CallCC': {
+        const p = go(t.arg, ctx);
+        if (!p.type) return node('T-CallCC', null, [p]);
+        const T = p.type;
+        if (T.tag !== 'Arrow' || T.from.tag !== 'Arrow' || !typeEq(T.from.from, T.to))
+          return fail('T-CallCC', `callcc needs a function of type (A → B) → A, which receives the continuation, but its argument has type ${show(T)}`, [p]);
+        return node('T-CallCC', T.to, [p]);
+      }
+
+      case 'Abort': {
+        // only made by E-CallCC: its argument is the whole program, with a value in the hole
+        const p = go(t.arg, ctx);
+        return node('T-Abort', p.type ? t.ann : null, [p]);
+      }
+
       case 'Fix': {
         const p = go(t.arg, ctx);
         if (!p.type) return node('T-Fix', null, [p]);

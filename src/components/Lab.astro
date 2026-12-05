@@ -1,11 +1,11 @@
 ---
 // The Lab widget: an editor with tabs to run, compare strategies, type-check and see derivations.
 interface Props {
-  level: 'arith' | 'untyped' | 'stlc' | 'data' | 'logic';
+  level: 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control';
   example?: string;
   /** Comma-separated example ids for the menu; defaults to every example of the level. */
   examples?: string;
-  /** Comma-separated tabs among run, strategies, types, tree, debruijn, safety, proof. */
+  /** Comma-separated tabs among run, strategies, types, tree, debruijn, safety, proof, cps. */
   tabs?: string;
   tab?: string;
   strategy?: string;

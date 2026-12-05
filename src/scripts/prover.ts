@@ -5,7 +5,7 @@ import { PROP_PUZZLES } from '../lib/examples';
 import { ParseError, parseType } from '../lib/parser';
 import { print, printProp } from '../lib/print';
 import {
-  type ProofNode, type TacticOption, applyTactic, autoProve, countermodel, hintFor, isComplete,
+  type ProofNode, type TacticOption, applyTactic, autoProve, classicalHere, countermodel, hintFor, isComplete,
   namesIn, newProof, openGoals, proofTerm, provable, tacticsFor, undoTactic,
 } from '../lib/prover';
 import { v } from '../lib/syntax';
@@ -27,10 +27,14 @@ class Prover extends HTMLElement {
   private hinted: string | null = null;
   private analysis: HTMLElement | null = null;
   private started = false;
+  /** Chapter 7: offer reductio ad absurdum (written with callcc). */
+  private classical = false;
+  private classicalOption = false;
 
   connectedCallback() {
     if (this.started) return;
     this.started = true;
+    this.classical = this.classicalOption = this.dataset.classical !== undefined;
     const start = Number(this.dataset.puzzle ?? 0);
     this.load(Number.isFinite(start) ? start : 0);
   }
@@ -73,10 +77,11 @@ class Prover extends HTMLElement {
     if (!open.length) {
       this.msg = { parts: ['∎ Proved. The proof term has no holes left: it is a program of type ', h('code', {}, printProp(root.goal)), '.'], cls: 'good' };
     } else {
-      const dead = last ? last.children.filter((c) => !provableHere(c)) : [];
+      const ok = (n: ProofNode) => this.classical ? classicalHere(n) : provableHere(n);
+      const dead = last ? last.children.filter((c) => !ok(c)) : [];
       const parts: (Node | string)[] = [what, ` ${open.length} goal${open.length === 1 ? '' : 's'} left.`];
-      if (dead.length && provableHere(root)) parts.push(h('span', { class: 'bad' }, ` Careful: ${dead.length === 1 ? 'a new goal' : 'some new goals'} can no longer be proved from ${dead.length === 1 ? 'its' : 'their'} hypotheses (${dead.map((d) => printProp(d.goal)).join(', ')}). Undo, and try another rule.`));
-      this.msg = { parts, cls: dead.length && provableHere(root) ? 'bad' : 'hint' };
+      if (dead.length && ok(root)) parts.push(h('span', { class: 'bad' }, ` Careful: ${dead.length === 1 ? 'a new goal' : 'some new goals'} can no longer be proved from ${dead.length === 1 ? 'its' : 'their'} hypotheses (${dead.map((d) => printProp(d.goal)).join(', ')}). Undo, and try another rule.`));
+      this.msg = { parts, cls: dead.length && ok(root) ? 'bad' : 'hint' };
     }
     this.render();
   }
@@ -94,7 +99,7 @@ class Prover extends HTMLElement {
   private hint() {
     const n = this.goal;
     if (!n || !this.root) return;
-    const o = hintFor(n, namesIn(this.root));
+    const o = hintFor(n, namesIn(this.root), this.classical);
     if (!o) {
       this.msg = { parts: [`This goal can’t be proved from these hypotheses: no sequence of rules gets there. ${this.history.length ? 'Undo some steps.' : ''}`], cls: 'bad' };
       this.hinted = null;
@@ -108,7 +113,7 @@ class Prover extends HTMLElement {
   private finish() {
     const n = this.goal;
     if (!n || !this.root) return;
-    if (autoProve(n, namesIn(this.root))) {
+    if (autoProve(n, namesIn(this.root), 0, this.classical)) {
       this.history.push(n);
       this.afterChange('Finished this goal automatically.');
     } else {
@@ -131,7 +136,8 @@ class Prover extends HTMLElement {
     box.append(h('p', {}, h('strong', {}, 'Intuitionistically (programs): '), intu
       ? h('span', { class: 'good' }, 'provable. Some program has this type.')
       : h('span', { class: 'bad' }, 'not provable. No program has this type.')));
-    if (!cm && !intu) box.append(h('p', {}, 'This is the interesting case: a classical tautology with no constructive proof. A proof would be a program that works for every A, B…, without knowing which of them hold, and no such program exists.'));
+    if (this.classical) box.append(h('p', {}, cm ? 'So it has no proof, even with RAA.' : intu ? 'So it has a proof without RAA.' : 'With RAA (classical logic), it has a proof, and that proof uses callcc.'));
+    else if (!cm && !intu) box.append(h('p', {}, 'This is the interesting case: a classical tautology with no constructive proof. A proof would be a program that works for every A, B…, without knowing which of them hold, and no such program exists.'));
     if (cm) box.append(h('p', { class: 'hint' }, 'A proposition that is false for some assignment has no proof in any sensible logic: the proof would turn into a proof of ⊥.'));
     this.analysis = box;
     this.render();
@@ -168,7 +174,7 @@ class Prover extends HTMLElement {
   }
 
   private goalView(n: ProofNode): HTMLElement {
-    const opts = tacticsFor(n, namesIn(this.root!));
+    const opts = tacticsFor(n, namesIn(this.root!), this.classical);
     const btn = (o: TacticOption) => {
       const b = h('button', { class: JSON.stringify(o.tactic) === this.hinted ? 'tac hinted' : 'tac' }, h('span', { class: 'tac-rule' }, o.rule), ' ', o.label);
       b.addEventListener('click', () => this.apply(o));
@@ -194,7 +200,7 @@ class Prover extends HTMLElement {
 
   private render() {
     const sel = h('select', { 'aria-label': 'Proposition' });
-    const g1 = h('optgroup', { label: 'Provable' }), g2 = h('optgroup', { label: 'True in classical logic…' });
+    const g1 = h('optgroup', { label: this.classicalOption ? 'Intuitionistic' : 'Provable' }), g2 = h('optgroup', { label: this.classicalOption ? 'Classical only' : 'True in classical logic…' });
     PROP_PUZZLES.forEach((p, i) => (p.classical ? g2 : g1).append(h('option', { value: String(i) }, `${printProp(parseType(p.prop, 'logic'))}   (${p.name})`)));
     sel.append(g1, g2, h('option', { value: String(PROP_PUZZLES.length) }, 'Your own proposition…'));
     sel.value = String(this.puzzle);
@@ -243,12 +249,19 @@ class Prover extends HTMLElement {
       panel.append(h('p', { class: this.msg.cls }, ...this.msg.parts));
     }
     if (this.analysis) panel.append(this.analysis);
-    this.replaceChildren(h('div', { class: 'toolbar' }, sel), controls, panel);
+    const toolbar = h('div', { class: 'toolbar' }, sel);
+    if (this.classicalOption) {
+      const cb = h('input', { type: 'checkbox' }) as HTMLInputElement;
+      cb.checked = this.classical;
+      cb.addEventListener('change', () => { this.classical = cb.checked; this.hinted = null; this.analysis = null; this.render(); });
+      toolbar.append(h('label', { class: 'classical', title: 'Allow reductio ad absurdum: to prove A, assume ¬A and derive ⊥' }, cb, ' classical logic (RAA)'));
+    }
+    this.replaceChildren(toolbar, controls, panel);
   }
 }
 
 function ruleName(kind: string): string {
-  return ({ intro: '→I', split: '∧I', left: '∨I₁', right: '∨I₂', trivial: '⊤I', exfalso: '⊥E', apply: '→E', have: '→E', destruct: '∧E', cases: '∨E' } as Record<string, string>)[kind] ?? kind;
+  return ({ intro: '→I', split: '∧I', left: '∨I₁', right: '∨I₂', trivial: '⊤I', exfalso: '⊥E', raa: 'RAA', apply: '→E', have: '→E', destruct: '∧E', cases: '∨E' } as Record<string, string>)[kind] ?? kind;
 }
 
 customElements.define('tt-prover', Prover);

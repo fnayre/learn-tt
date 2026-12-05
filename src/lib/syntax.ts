@@ -40,7 +40,10 @@ export type Term =
   | { tag: 'Let'; name: string; value: Term; body: Term }
   | { tag: 'Fix'; arg: Term }
   // chapter 6: the empty type's eliminator
-  | { tag: 'Absurd'; arg: Term; ann: Type };
+  | { tag: 'Absurd'; arg: Term; ann: Type }
+  // chapter 7: control. `abort` only appears during evaluation, inside the continuations made by callcc.
+  | { tag: 'CallCC'; arg: Term }
+  | { tag: 'Abort'; arg: Term; ann: Type };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).
@@ -49,8 +52,9 @@ export type Term =
  * - `data`: the STLC with unit, pairs, sums, records, `let` and `fix` (chapter 4).
  * - `logic`: propositions as types (chapter 6): type variables, unit, pairs, sums, the empty
  *   type and `absurd`, `let`; no booleans, numbers or `fix`.
+ * - `control`: everything in `data` and `logic`, plus `callcc` (chapter 7).
  */
-export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic';
+export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control';
 
 // ---------- constructors ----------
 
@@ -110,7 +114,7 @@ export function children(t: Term): Term[] {
     case 'Lam': return [t.body];
     case 'App': return [t.fn, t.arg];
     case 'If': return [t.cond, t.then, t.else];
-    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': return [t.arg];
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': case 'CallCC': case 'Abort': return [t.arg];
     case 'Pair': return [t.fst, t.snd];
     case 'Case': return [t.scrut, t.left, t.right];
     case 'Record': return t.fields.map((f) => f.term);
@@ -125,8 +129,8 @@ export function withChildren(t: Term, kids: Term[]): Term {
     case 'Lam': return { ...t, body: kids[0] };
     case 'App': return { tag: 'App', fn: kids[0], arg: kids[1] };
     case 'If': return { tag: 'If', cond: kids[0], then: kids[1], else: kids[2] };
-    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': return { tag: t.tag, arg: kids[0] };
-    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': return { ...t, arg: kids[0] };
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': case 'CallCC': return { tag: t.tag, arg: kids[0] };
+    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': return { ...t, arg: kids[0] };
     case 'Pair': return { tag: 'Pair', fst: kids[0], snd: kids[1] };
     case 'Case': return { ...t, scrut: kids[0], left: kids[1], right: kids[2] };
     case 'Record': return { tag: 'Record', fields: t.fields.map((f, i) => ({ label: f.label, term: kids[i] })) };
@@ -285,7 +289,7 @@ function sameNode(a: Term, b: Term): boolean {
       const bb = b as typeof a;
       return a.ann === null ? bb.ann === null : bb.ann !== null && typeEq(a.ann, bb.ann);
     }
-    case 'Inl': case 'Inr': case 'Absurd': return typeEq(a.ann, (b as typeof a).ann);
+    case 'Inl': case 'Inr': case 'Absurd': case 'Abort': return typeEq(a.ann, (b as typeof a).ann);
     case 'Proj': return a.label === (b as typeof a).label;
     case 'Record': {
       const bb = b as typeof a;

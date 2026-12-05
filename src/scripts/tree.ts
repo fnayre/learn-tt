@@ -23,7 +23,7 @@ export interface ViewNode {
 /** Natural deduction names of the typing rules, for reading a derivation as a proof (chapter 6). */
 export const LOGIC_RULES: Record<string, string> = {
   'T-Var': 'hyp', 'T-Abs': '→I', 'T-App': '→E', 'T-Pair': '∧I', 'T-Proj1': '∧E₁', 'T-Proj2': '∧E₂',
-  'T-Inl': '∨I₁', 'T-Inr': '∨I₂', 'T-Case': '∨E', 'T-Unit': '⊤I', 'T-Absurd': '⊥E', 'T-Let': 'lemma',
+  'T-Inl': '∨I₁', 'T-Inr': '∨I₂', 'T-Case': '∨E', 'T-Unit': '⊤I', 'T-Absurd': '⊥E', 'T-Let': 'lemma', 'T-CallCC': 'Peirce',
 };
 
 export interface JudgmentOptions {

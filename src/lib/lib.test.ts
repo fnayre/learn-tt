@@ -5,11 +5,12 @@ import { type Strategy, run, step, STRATEGIES } from './eval';
 import { EXAMPLES, RULE_PUZZLES, SAFETY_PROGRAMS, exampleById } from './examples';
 import { parseProgram, parseTerm, parseType, tryParse } from './parser';
 import { print, printMarked, printProp, printSegments, printType } from './print';
+import { cps, runnable, substType, withIdentity } from './cps';
 import { applyTactic, autoProve, classicallyValid, hintFor, isComplete as proofComplete, namesIn, newProof, openGoals, proofTerm, provable, tacticsFor } from './prover';
 import { BUGS, NO_BUGS } from './bugs';
 import { contract, explore, inlineDefs, measure, measureLess, redexes, turingChoice, typeDegree } from './normalize';
 import { audit, auditTerm, randomProgram, rng as srng, search } from './soundness';
-import { type Term, type Type, Bool, Nat, alphaEq, app, arrow, freeVars, lam, size, subst, typeEq, v } from './syntax';
+import { type Term, type Type, Bool, Empty, Nat, alphaEq, app, arrow, freeVars, lam, size, subst, typeEq, v } from './syntax';
 import { checkProgram, derive, firstError, typeOf } from './typecheck';
 
 const defsOf = (src: string, level: 'untyped' | 'stlc' = 'untyped') => {
@@ -537,5 +538,62 @@ describe('the logic level and the prover', () => {
     const opts = tacticsFor(openGoals(root)[0], namesIn(root));
     expect(opts.some((o) => o.tactic.kind === 'destruct')).toBe(true);
     expect(hintFor(openGoals(root)[0], namesIn(root))).not.toBeNull();
+  });
+});
+
+describe('control: callcc and CPS', () => {
+  const runEx = (id: string) => run(inlineDefs(parseProgram(exampleById(id)!.source, 'control'))!, 'cbv');
+  it('type checks every control example', () => {
+    for (const e of EXAMPLES.filter((e) => e.level === 'control')) {
+      expect(checkProgram(parseProgram(e.source, 'control')).every((r) => r.type !== null), e.id).toBe(true);
+    }
+  });
+  it('callcc gives callcc the type of Peirce\'s law', () => {
+    const t = parseTerm('\\f:(A -> B) -> A. callcc f', 'control');
+    expect(printProp(typeOf(t)!)).toBe('((A → B) → A) → A');
+    expect(typeOf(parseTerm('callcc (\\k:Nat -> Bool. true)', 'control'))).toBeNull();
+  });
+  it('captures and discards the context', () => {
+    expect(print(runEx('cc-basic').final)).toBe('6');
+    expect(print(runEx('cc-unused').final)).toBe('7');
+    expect(print(runEx('cc-exit').final)).toBe('100');
+    expect(print(runEx('cc-lem').final)).toBe('42');
+    expect(print(runEx('cc-dne').final)).toBe('42');
+    const r = runEx('cc-basic');
+    expect(r.steps.map((s) => s.rules[s.rules.length - 1])).toContain('E-CallCC');
+    expect(r.steps.map((s) => s.rules[s.rules.length - 1])).toContain('E-Abort');
+  });
+  it('preserves types along a run, through captured continuations', () => {
+    for (const id of ['cc-basic', 'cc-exit', 'cc-lem', 'cc-dne']) {
+      const t0 = inlineDefs(parseProgram(exampleById(id)!.source, 'control'))!;
+      const T = typeOf(t0)!;
+      for (const s of run(t0, 'cbv').steps) expect(typeEq(typeOf(s.after)!, T), `${id}: ${print(s.after)}`).toBe(true);
+    }
+  });
+  it('the CPS translation has type (⟦T⟧ → R) → R and computes the same value', () => {
+    for (const id of ['cc-basic', 'cc-unused', 'cc-lem', 'cc-dne', 'cc-peirce', 'data-pairs', 'data-sums', 'lg-or']) {
+      const e = exampleById(id)!;
+      const t = inlineDefs(parseProgram(e.source, e.level))!;
+      const c = cps(t);
+      const R: Type = { tag: 'Var', name: c.answer };
+      expect(typeEq(typeOf(c.term)!, arrow(arrow(c.target, R), R)), `${id}: ${print(c.term)}`).toBe(true);
+      expect(print(c.term)).not.toContain('callcc');
+      if (runnable(c)) expect(print(run(withIdentity(c), 'cbv').final), id).toBe(print(run(t, 'cbv').final));
+    }
+  });
+  it('reading R as ⊥ gives the double negation translation', () => {
+    const c = cps(parseTerm('\\f:(A -> B) -> A. callcc f', 'control'));
+    const T = substType(arrow(arrow(c.target, { tag: 'Var', name: c.answer }), { tag: 'Var', name: c.answer }), c.answer, Empty);
+    expect(printProp(T)).toBe('¬¬(((A → ¬¬B) → ¬¬A) → ¬¬A)');
+  });
+  it('proves classical tautologies with RAA, and the proofs are well-typed programs', () => {
+    for (const s of ['A + ~A', '~~A -> A', '((A -> B) -> A) -> A', '~(A * B) -> ~A + ~B', '(A -> B) + (B -> A)', 'A -> A']) {
+      const P = parseType(s, 'logic');
+      const root = newProof(P);
+      expect(autoProve(root, undefined, 0, true), s).toBe(true);
+      const t = proofTerm(root);
+      expect(typeEq(typeOf(t)!, P), `${s}: ${print(t)}`).toBe(true);
+    }
+    expect(autoProve(newProof(parseType('A -> B', 'logic')), undefined, 0, true)).toBe(false);
   });
 });

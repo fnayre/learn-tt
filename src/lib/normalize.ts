@@ -126,7 +126,7 @@ export function alphaKey(t: Term): string {
       const i = env.lastIndexOf(t.name);
       return i < 0 ? t.name : '#' + (env.length - 1 - i);
     }
-    const data = t.tag === 'Lam' ? JSON.stringify(t.ann) : t.tag === 'Inl' || t.tag === 'Inr' || t.tag === 'Absurd' ? JSON.stringify(t.ann)
+    const data = t.tag === 'Lam' ? JSON.stringify(t.ann) : t.tag === 'Inl' || t.tag === 'Inr' || t.tag === 'Absurd' || t.tag === 'Abort' ? JSON.stringify(t.ann)
       : t.tag === 'Proj' ? t.label : t.tag === 'Record' ? t.fields.map((f) => f.label).join(',') : '';
     const bs = binders(t);
     return `${t.tag}${data}(${children(t).map((c, i) => go(c, bs[i] === null ? env : [...env, bs[i]!])).join(' ')})`;
