@@ -16,7 +16,9 @@ export type Type =
   | { tag: 'Sum'; left: Type; right: Type }
   | { tag: 'Record'; fields: { label: string; type: Type }[] }
   /** chapter 9: the polymorphic type ∀X. T, which binds X in T */
-  | { tag: 'Forall'; name: string; body: Type };
+  | { tag: 'Forall'; name: string; body: Type }
+  /** chapter 11: the existential type ∃X. T, which binds X in T */
+  | { tag: 'Exists'; name: string; body: Type };
 
 export type Term =
   | { tag: 'Var'; name: string }
@@ -52,7 +54,11 @@ export type Term =
   | { tag: 'TApp'; fn: Term; arg: Type }
   // chapter 10: a primitive that is not part of System F. `eq [T] a b` compares two values of
   // any type, like OCaml's polymorphic (=): it looks at its arguments, which breaks parametricity.
-  | { tag: 'PolyEq' };
+  | { tag: 'PolyEq' }
+  // chapter 11: existential types. {*T, t} as ∃X. U packs the witness type T with t : [X := T] U;
+  // let {X, x} = t in u opens a package: X is a new abstract type and x : U.
+  | { tag: 'Pack'; witness: Type; arg: Term; ann: Type }
+  | { tag: 'Unpack'; tyName: string; name: string; value: Term; body: Term };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).
@@ -64,6 +70,7 @@ export type Term =
  * - `control`: everything in `data` and `logic`, plus `callcc` (chapter 7).
  * - `systemf`: System F (chapter 9): the `data` level without records and fix, plus type
  *   abstraction ΛX. t, type application t [T] and the types ∀X. T. Types are annotated.
+ *   Chapter 11 adds records, the types ∃X. T, packages {*T, t} as ∃X. U and let {X, x} = t in u.
  * - `ml`: the core of ML (chapter 8): `data` without records, where type annotations are
  *   optional and types are inferred; annotations may use type variables 'a, 'b, ….
  */
@@ -115,8 +122,8 @@ export function typeEq(a: Type, b: Type): boolean {
 function typeEqIn(a: Type, b: Type, ea: Map<string, number>, eb: Map<string, number>, depth: number): boolean {
   const typeEq = (x: Type, y: Type) => typeEqIn(x, y, ea, eb, depth);
   switch (a.tag) {
-    case 'Forall': {
-      if (b.tag !== 'Forall') return false;
+    case 'Forall': case 'Exists': {
+      if (b.tag !== a.tag) return false;
       return typeEqIn(a.body, b.body, new Map(ea).set(a.name, depth), new Map(eb).set(b.name, depth), depth + 1);
     }
     case 'Arrow': return b.tag === 'Arrow' && typeEq(a.from, b.from) && typeEq(a.to, b.to);
@@ -142,7 +149,7 @@ export function ftvType(T: Type, out = new Set<string>(), bound: ReadonlySet<str
     case 'Arrow': ftvType(T.from, out, bound); ftvType(T.to, out, bound); break;
     case 'Prod': case 'Sum': ftvType(T.left, out, bound); ftvType(T.right, out, bound); break;
     case 'Record': for (const f of T.fields) ftvType(f.type, out, bound); break;
-    case 'Forall': ftvType(T.body, out, new Set([...bound, T.name])); break;
+    case 'Forall': case 'Exists': ftvType(T.body, out, new Set([...bound, T.name])); break;
   }
   return out;
 }
@@ -154,7 +161,7 @@ function typeNamesIn(T: Type, out: Set<string>): Set<string> {
     case 'Arrow': typeNamesIn(T.from, out); typeNamesIn(T.to, out); break;
     case 'Prod': case 'Sum': typeNamesIn(T.left, out); typeNamesIn(T.right, out); break;
     case 'Record': for (const f of T.fields) typeNamesIn(f.type, out); break;
-    case 'Forall': out.add(T.name); typeNamesIn(T.body, out); break;
+    case 'Forall': case 'Exists': out.add(T.name); typeNamesIn(T.body, out); break;
   }
   return out;
 }
@@ -171,11 +178,11 @@ export function substTy(T: Type, X: string, U: Type, fvU: ReadonlySet<string> = 
     case 'Arrow': return arrow(substTy(T.from, X, U, fvU), substTy(T.to, X, U, fvU));
     case 'Prod': case 'Sum': return { tag: T.tag, left: substTy(T.left, X, U, fvU), right: substTy(T.right, X, U, fvU) };
     case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: substTy(f.type, X, U, fvU) })) };
-    case 'Forall': {
+    case 'Forall': case 'Exists': {
       if (T.name === X || !ftvType(T.body).has(X)) return T;
-      if (!fvU.has(T.name)) return { tag: 'Forall', name: T.name, body: substTy(T.body, X, U, fvU) };
+      if (!fvU.has(T.name)) return { tag: T.tag, name: T.name, body: substTy(T.body, X, U, fvU) };
       const Y = freshTypeName(T.name, new Set([...fvU, ...typeNamesIn(T.body, new Set()), X]));
-      return { tag: 'Forall', name: Y, body: substTy(substTy(T.body, T.name, tvar(Y)), X, U, fvU) };
+      return { tag: T.tag, name: Y, body: substTy(substTy(T.body, T.name, tvar(Y)), X, U, fvU) };
     }
     default: return T;
   }
@@ -185,6 +192,8 @@ export function substTy(T: Type, X: string, U: Type, fvU: ReadonlySet<string> = 
 function typeNamesInTerm(t: Term, out: Set<string>): Set<string> {
   if (t.tag === 'TAbs') out.add(t.param);
   if (t.tag === 'TApp') typeNamesIn(t.arg, out);
+  if (t.tag === 'Pack') { typeNamesIn(t.witness, out); typeNamesIn(t.ann, out); }
+  if (t.tag === 'Unpack') out.add(t.tyName);
   if ((t.tag === 'Lam' || t.tag === 'Inl' || t.tag === 'Inr' || t.tag === 'Absurd' || t.tag === 'Abort') && t.ann) typeNamesIn(t.ann, out);
   for (const c of children(t)) typeNamesInTerm(c, out);
   return out;
@@ -205,6 +214,15 @@ export function substTyInTerm(t: Term, X: string, U: Type, fvU: ReadonlySet<stri
         const Y = freshTypeName(t.param, new Set([...fvU, ...typeNamesInTerm(t.body, new Set()), X]));
         return { tag: 'TAbs', param: Y, body: go(substTyInTerm(t.body, t.param, tvar(Y))) };
       }
+      case 'Pack': return { tag: 'Pack', witness: ty(t.witness), arg: go(t.arg), ann: ty(t.ann) };
+      case 'Unpack': {
+        // X is bound in the body only
+        const value = go(t.value);
+        if (t.tyName === X) return { ...t, value };
+        if (!fvU.has(t.tyName)) return { ...t, value, body: go(t.body) };
+        const Y = freshTypeName(t.tyName, new Set([...fvU, ...typeNamesInTerm(t.body, new Set()), X]));
+        return { ...t, tyName: Y, value, body: go(substTyInTerm(t.body, t.tyName, tvar(Y))) };
+      }
       default: return withChildren(t, children(t).map(go));
     }
   };
@@ -219,13 +237,13 @@ export function children(t: Term): Term[] {
     case 'Lam': return [t.body];
     case 'App': return [t.fn, t.arg];
     case 'If': return [t.cond, t.then, t.else];
-    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': case 'CallCC': case 'Abort': return [t.arg];
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': case 'CallCC': case 'Abort': case 'Pack': return [t.arg];
     case 'TAbs': return [t.body];
     case 'TApp': return [t.fn];
     case 'Pair': return [t.fst, t.snd];
     case 'Case': return [t.scrut, t.left, t.right];
     case 'Record': return t.fields.map((f) => f.term);
-    case 'Let': return [t.value, t.body];
+    case 'Let': case 'Unpack': return [t.value, t.body];
     default: return [];
   }
 }
@@ -237,11 +255,11 @@ export function withChildren(t: Term, kids: Term[]): Term {
     case 'App': return { tag: 'App', fn: kids[0], arg: kids[1] };
     case 'If': return { tag: 'If', cond: kids[0], then: kids[1], else: kids[2] };
     case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': case 'CallCC': return { tag: t.tag, arg: kids[0] };
-    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': return { ...t, arg: kids[0] };
+    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': case 'Pack': return { ...t, arg: kids[0] };
     case 'Pair': return { tag: 'Pair', fst: kids[0], snd: kids[1] };
     case 'Case': return { ...t, scrut: kids[0], left: kids[1], right: kids[2] };
     case 'Record': return { tag: 'Record', fields: t.fields.map((f, i) => ({ label: f.label, term: kids[i] })) };
-    case 'Let': return { ...t, value: kids[0], body: kids[1] };
+    case 'Let': case 'Unpack': return { ...t, value: kids[0], body: kids[1] };
     case 'TAbs': return { ...t, body: kids[0] };
     case 'TApp': return { ...t, fn: kids[0] };
     default: return t;
@@ -252,7 +270,7 @@ export function withChildren(t: Term, kids: Term[]): Term {
 export function binders(t: Term): (string | null)[] {
   switch (t.tag) {
     case 'Lam': return [t.param];
-    case 'Let': return [null, t.name];
+    case 'Let': case 'Unpack': return [null, t.name];
     case 'Case': return [null, t.lx, t.rx];
     default: return children(t).map(() => null);
   }
@@ -262,7 +280,7 @@ export function binders(t: Term): (string | null)[] {
 function rebind(t: Term, i: number, name: string): Term {
   switch (t.tag) {
     case 'Lam': return { ...t, param: name };
-    case 'Let': return { ...t, name };
+    case 'Let': case 'Unpack': return { ...t, name };
     case 'Case': return i === 1 ? { ...t, lx: name } : { ...t, rx: name };
     default: return t;
   }
@@ -405,6 +423,8 @@ function sameNode(a: Term, b: Term): boolean {
     case 'Proj': return a.label === (b as typeof a).label;
     case 'TApp': return typeEq(a.arg, (b as typeof a).arg);
     case 'TAbs': return a.param === (b as typeof a).param;
+    case 'Pack': return typeEq(a.witness, (b as typeof a).witness) && typeEq(a.ann, (b as typeof a).ann);
+    case 'Unpack': return a.tyName === (b as typeof a).tyName;
     case 'Record': {
       const bb = b as typeof a;
       return a.fields.length === bb.fields.length && a.fields.every((f, i) => f.label === bb.fields[i].label);
@@ -420,13 +440,16 @@ export function numeralValue(t: Term): number | null {
   return t.tag === 'Zero' ? n : null;
 }
 
-/** Type erasure (chapter 9): remove Λs, type applications and every annotation. */
+/** Type erasure (chapter 9): remove Λs, type applications and every annotation, and packages (chapter 11). */
 export function erase(t: Term): Term {
   switch (t.tag) {
     case 'TAbs': return erase(t.body);
     case 'TApp': return erase(t.fn);
     case 'Lam': return { tag: 'Lam', param: t.param, ann: null, body: erase(t.body) };
     case 'Inl': case 'Inr': return { tag: t.tag, arg: erase(t.arg), ann: null };
+    // a package is its implementation; opening one is a let
+    case 'Pack': return erase(t.arg);
+    case 'Unpack': return { tag: 'Let', name: t.name, value: erase(t.value), body: erase(t.body) };
     default: return withChildren(t, children(t).map(erase));
   }
 }

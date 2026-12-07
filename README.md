@@ -23,7 +23,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 8 | Type inference (Hindley–Milner) | ✅ |
 | 9 | System F | ✅ |
 | 10 | Parametricity | ✅ |
-| 11–26 | Existential types … beyond | planned (see PLAN.md) |
+| 11 | Existential types | ✅ |
+| 12–26 | Type operators and kinds … beyond | planned (see PLAN.md) |
 
 ## Development
 

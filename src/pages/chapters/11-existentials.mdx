@@ -1,0 +1,217 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 11-existentials
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+
+A polymorphic function $\Lambda X.\ \ldots$ works for every type $X$, and its *caller* chooses which. The other side of the deal is just as useful: a piece of code that uses *one particular* type, and refuses to say which. That's what an abstract data type is: a set of operations on a hidden representation. A client can use the operations, but can't look inside, and the implementer can change the representation without breaking any client.
+
+In logic, "for every $X$" has a dual, "there exists an $X$". Under Curry–Howard, it is a type: $\exists X.\ T$, the type of values made of *some* type $X$ together with a value of type $T$. John Mitchell and Gordon Plotkin made the connection in 1985, in a paper whose title says it all: *Abstract types have existential type*.
+
+## Packages
+
+A value of type $\exists X.\ T$ is a **package**: a type, called the **witness**, and a value whose type mentions it. A counter, for example, needs a representation $X$, a starting value, a way to increment, and a way to read the count:
+
+$$
+\mathsf{Counter} = \exists X.\ \{\mathit{new} : X,\ \mathit{inc} : X \to X,\ \mathit{get} : X \to \mathsf{Nat}\}
+$$
+
+The braces are a record type: the systemf level now has records, as in chapter 4. Two constructs add $\exists$ to System F:
+
+- `{*T, t} as exists X. U` **packs** the witness $T$ with $t$. It has type $\exists X.\ U$ when $t$ has type $[X := T]\,U$.
+- `let {X, x} = t in u` **opens** the package $t$. In $u$, $X$ is a new type variable and $x : U$.
+
+The rules:
+
+$$
+\textsf{T-Pack}\ \dfrac{\Gamma \vdash t : [X := T]\,U}{\Gamma \vdash \{{*}T,\ t\}\ \mathsf{as}\ \exists X.\ U : \exists X.\ U}
+\qquad
+\textsf{T-Unpack}\ \dfrac{\Gamma \vdash t_1 : \exists X.\ U \qquad \Gamma, X, x{:}U \vdash t_2 : T_2 \qquad X \notin T_2}{\Gamma \vdash \mathsf{let}\ \{X, x\} = t_1\ \mathsf{in}\ t_2 : T_2}
+$$
+
+$$
+\textsf{E-UnpackPack}\quad \mathsf{let}\ \{X, x\} = (\{{*}T,\ v\}\ \mathsf{as}\ \exists X.\ U)\ \mathsf{in}\ t \longrightarrow [X := T]\,[x := v]\,t
+$$
+
+T-Pack checks the implementation against the interface, with the witness in place of $X$. T-Unpack type-checks the client $t_2$ with $X$ as a type variable, which says nothing about what $X$ is. When the program runs, E-UnpackPack replaces $X$ by the witness: the client was written for any $X$, and it gets this one.
+
+<Lab level="systemf" tabs="run,types,tree" example="ex-counter" examples="ex-counter,ex-closure" />
+
+The annotation `as ∃X. U` is needed because the same package can have several types. $\{{*}\mathsf{Nat},\ 0\}$ has type $\exists X.\ X$, which hides that $0$ is a number, and also $\exists X.\ \mathsf{Nat}$, which hides nothing (the witness isn't used). The annotation says which occurrences of the witness to hide.
+
+*Closures* shows another use: a compiled function is a pair of its code and its environment, the values of its free variables. Two functions of type $\mathsf{Nat} \to \mathsf{Nat}$ can have environments of different types, but a caller must treat them alike, so the type of the environment is hidden: $\exists E.\ E \times (E \to \mathsf{Nat} \to \mathsf{Nat})$. That is how typed compilers translate closures (Minamide, Morrisett and Harper, 1996).
+
+## The abstraction barrier
+
+The counter is a number, but a client can't use it as one:
+
+<Lab level="systemf" tabs="types,tree" example="ex-hide" />
+
+Inside the `let`, $C$ is a type variable. The client knows that `c.inc` takes a $C$ and returns a $C$, and that `c.get` turns a $C$ into a number, and nothing else: `succ c.new` is a type error, although it would run fine. Only the operations in the package can make or use a $C$.
+
+The side condition $X \notin T_2$ forbids the abstract type to **escape**: the result of the `let` can't have a type that mentions $C$, since $C$ means nothing outside it. Without the condition, `leak` would have type $C$, outside the scope of $C$.
+
+Each `let` makes a new type. Opening the same package twice, as $C$ and then as $D$, gives two different types, and `d.get c.new` is a type error. That's stricter than necessary: here both are $\mathsf{Nat}$. But if `counter` were a function's parameter, the type checker couldn't know which package it is, so it treats every opening as a different one.
+
+In logic, T-Pack and T-Unpack are the rules of the existential quantifier, and the side condition is the familiar one: to use $\exists X.\ P$, assume $P$ for a new $X$, about which nothing else is known, and conclude something that doesn't mention $X$. Tick "read it as a proof" in the Derivation tab:
+
+$$
+\exists\textsf{I}\ \dfrac{\Gamma \vdash [X := Q]\,P}{\Gamma \vdash \exists X.\ P}
+\qquad
+\exists\textsf{E}\ \dfrac{\Gamma \vdash \exists X.\ P \qquad \Gamma, X, P \vdash R \qquad X \notin R}{\Gamma \vdash R}
+$$
+
+## Representation independence
+
+Here are three counters with the same type: one is a number, one is a number plus one, and one is a Church numeral. Can a client tell them apart? The **Observe** tab tries. It writes random clients: each one opens the package as $m$, makes counters with `m.new` and `m.inc`, and reads one with `m.get`. Then it runs each client on each package and compares the results.
+
+<Lab level="systemf" tabs="observe,types,run" example="ex-two" examples="ex-two,ex-capped" />
+
+The three counters agree on every client the tab tries. *A counter that stops* doesn't: after four increments it still says 3, and the tab shows the smallest client that notices.
+
+Testing can only find differences. To *prove* that two packages are interchangeable, use parametricity. A client is a term $\Lambda X.\ \lambda m{:}U.\ t$, polymorphic in the representation: this is how E-UnpackPack uses it. By the abstraction theorem of chapter 10, it maps related operations to related results, for *every* relation between two representations. So it's enough to find one relation $R$ between the two witness types that the operations preserve:
+
+- $\mathit{new}$ and $\mathit{new}'$ are related by $R$,
+- if $x$ and $x'$ are related, so are $\mathit{inc}\ x$ and $\mathit{inc}'\ x'$,
+- if $x$ and $x'$ are related, then $\mathit{get}\ x = \mathit{get}'\ x'$.
+
+For `nat` and `offset`, take $R = \{(n, n + 1)\}$: $(0, 1) \in R$, $\mathsf{succ}$ preserves it, and $\mathsf{pred}\ (n + 1) = n$. For `nat` and `capped`, no relation works. $R$ would have to contain $(0, 0)$, then $(1, 1)$, $(2, 2)$, $(3, 3)$ and $(4, 3)$, and `get` gives $4 \neq 3$ on the last pair.
+
+<Insight title="Representation independence (Mitchell, 1986)">
+Two packages of type $\exists X.\ T$, with witnesses $A$ and $B$, give the same results to every client if there is a relation $R$ between $A$ and $B$ such that their implementations are related by $\llbracket T \rrbracket_{X \mapsto R}$. That's the relational reading of $\exists$, the dual of $\forall$'s: two packages are related if *some* relation relates them.
+</Insight>
+
+This is what makes abstract types useful in practice. You can replace a list by a balanced tree, or cache a value inside a representation, and no client can notice, *if* the type system forbids looking inside and the operations preserve the relation. The type checker guarantees the first part; the second is the implementer's job.
+
+## Abstract data types and objects
+
+A larger example: sets of numbers, with three implementations. A set is its membership test, a function $\mathsf{Nat} \to \mathsf{Bool}$; or the list of its elements, as a Church list; or, wrongly, just the last element inserted.
+
+<Lab level="systemf" tabs="observe,types" example="ex-sets" />
+
+In a real language, $\exists$ is spelled differently. In OCaml, the type is a **signature**, the package a **module**, and opening the package is using the module:
+
+```ocaml
+module type NATSET = sig
+  type t                       (* X: abstract *)
+  val empty : t
+  val insert : int -> t -> t
+  val member : int -> t -> bool
+end
+
+module FnSet : NATSET = struct
+  type t = int -> bool         (* the witness *)
+  let empty = fun _ -> false
+  let insert n s = fun m -> m = n || s m
+  let member n s = s n
+end
+```
+
+Writing `FnSet : NATSET` hides the definition of `t`, like `as NatSet`. A module whose signature leaves out a type is how Haskell, OCaml, Rust and most other languages provide abstract types; Haskell does it by not exporting a type's constructors.
+
+Objects use $\exists$ differently. An abstract data type has one hidden type, shared by all its values: every set made by `fnset` is a function, and `insert` can take two of them apart. An **object** packs each value with its own operations, and can hide a different representation in each one:
+
+<Lab level="systemf" tabs="run,types" example="ex-objects" />
+
+`counter` and `light` have different representations, $\mathsf{Nat}$ and $\mathsf{Bool}$, but the same type, $\mathsf{Obj}$. So they can be stored together, here in a pair, and handled by the same code: `step` opens an object, calls its method, and packs the new state with the same methods. That's an **interface** in Java or Go, a trait object (`Box<dyn Trait>`) in Rust, or an existential type in Haskell:
+
+```haskell
+data Obj = forall x. Obj x (x -> x) (x -> Int)
+```
+
+The price is that a method can't take *two* objects of the same class and look inside both: each one has its own hidden type. William Cook calls this the essential difference between objects and abstract data types (*On understanding data abstraction, revisited*, 2009).
+
+## Encoding ∃ with ∀
+
+Like the other connectives in chapter 9, $\exists$ can be defined in System F:
+
+$$
+\exists X.\ T \;=\; \forall R.\ (\forall X.\ T \to R) \to R
+$$
+
+Read it as a proposition: whatever $R$ you want to prove, if you can prove it from $T$ for *any* $X$, then $R$ holds. That is $\exists$E, made into a definition. Read it as a program: a package is a function that waits for a client, a polymorphic function of type $\forall X.\ T \to R$, and gives it the witness and the implementation. Packing and opening become:
+
+$$
+\{{*}S,\ t\}\ \mathsf{as}\ \exists X.\ T \;=\; \Lambda R.\ \lambda k{:}(\forall X.\ T \to R).\ k\ [S]\ t
+\qquad
+\mathsf{let}\ \{X, x\} = p\ \mathsf{in}\ u \;=\; p\ [T_2]\ (\Lambda X.\ \lambda x{:}T.\ u)
+$$
+
+where $T_2$ is the type of $u$. In the encoded program, the escape condition comes for free: the result type $R$ is chosen outside the client $\Lambda X.\ \ldots$, so it can't mention $X$. The **Encode ∃** tab translates a program, type-checks the translation with the plain System F checker, and runs both:
+
+<Lab level="systemf" tabs="encode,run" example="ex-encode" examples="ex-encode,ex-closure,ex-objects" />
+
+The translation needs the types, to fill in $T_2$. This works because System F is **impredicative**: $R$ ranges over all types, including $\exists$ types themselves, which are $\forall$ types in disguise. In *Objects*, `step` returns an $\mathsf{Obj}$, so its client is used at $R = \mathsf{Obj}$, a type that contains $\forall R$ itself.
+
+## Exercises
+
+<Exercise n="1" title="Booleans, abstractly">
+Write two packages of type `exists X. {yes: X, no: X, not: X -> X, test: X -> Bool}`: one with $X = \mathsf{Bool}$, and one with $X = \mathsf{Nat}$, where $0$ means false and any other number means true. Check with the Observe tab that no client tells them apart, then prove it: which relation $R$ do the operations preserve?
+
+<Fragment slot="solution">
+```
+type B = exists X. {yes: X, no: X, not: X -> X, test: X -> Bool}
+let bool = {*Bool, {yes = true, no = false, not = \b:Bool. if b then false else true, test = \b:Bool. b}} as B
+let nat = {*Nat, {yes = 1, no = 0, not = \n:Nat. if iszero n then 1 else 0, test = \n:Nat. if iszero n then false else true}} as B
+```
+Take $R = \{(\mathsf{false}, 0)\} \cup \{(\mathsf{true}, n) \mid n > 0\}$. Then $(\mathsf{true}, 1)$ and $(\mathsf{false}, 0)$ are in $R$; `not` maps $(\mathsf{false}, 0)$ to $(\mathsf{true}, 1)$ and $(\mathsf{true}, n)$ to $(\mathsf{false}, 0)$; and `test` gives the same boolean on both sides. $R$ isn't a function from $\mathsf{Nat}$ to $\mathsf{Bool}$ in the other direction: many numbers represent $\mathsf{true}$. Representation independence allows such redundant representations.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Counting with Church numerals">
+Find a relation that shows that `nat` and `church` in *Three counters* are interchangeable, and check that the operations preserve it.
+
+<Fragment slot="solution">
+$R = \{(n, \overline{n})\}$, where $\overline{n}$ is the Church numeral $\Lambda X.\ \lambda f\, x.\ f^n\ x$. $\mathit{new}$: $(0, \overline{0}) \in R$. $\mathit{inc}$: $\mathsf{succ}\ n = n + 1$, and $\mathit{inc}'\ \overline{n}$ behaves as $\overline{n + 1}$: it applies $f$ once more. $\mathit{get}$: $\mathit{get}'\ \overline{n} = \overline{n}\ [\mathsf{Nat}]\ \mathsf{succ}\ 0 = n$. Strictly, $\mathit{inc}'\ \overline{n}$ is not *syntactically* $\overline{n+1}$, only equal to it once applied; the relation should relate $n$ to every Church numeral term that behaves as $\overline{n}$. Chapter 10's free theorem for Church numerals says those are all the terms of the type.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Opening twice">
+Explain why this program is rejected, although it can't go wrong:
+
+```
+let {C, c} = counter in let {D, d} = counter in d.get (c.inc c.new)
+```
+
+Write a function `same : Counter -> Counter -> Nat` that opens both its arguments and mixes their operations the same way. Why must it be rejected?
+
+<Fragment slot="solution">
+Each `let` makes a new abstract type, so `c.inc c.new` has type $C$ and `d.get` expects a $D$. In this program, both packages are `counter`, but in `same`, they are parameters: `same nat church` would apply `church`'s `get` to a number, which gets stuck. The type checker can't tell the two programs apart without knowing *which* package a variable holds. Type systems with dependent types can track this: the type of the hidden representation becomes `p.X`, a type that depends on the value `p`. Then two openings of the same `p` give the same type. That's how OCaml's module system works, and chapter 16 introduces the type $\Sigma$, whose second component can depend on the first.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Existential propositions">
+In the Lab, write terms of these types, or explain why there are none:
+
+1. `forall Y. (exists X. X * (X -> Y)) -> Y`
+2. `exists X. X`
+3. `(exists X. X) -> Nat`, other than constant functions.
+
+<Fragment slot="solution">
+1. `/\Y. \p:(exists X. X * (X -> Y)). let {X, q} = p in (snd q) (fst q)`: open the package, and apply the function to the value. That's calling a closure.
+2. `{*Unit, unit} as exists X. X`, or any other value with any witness. As a proposition, $\exists X.\ X$ says "some proposition is true", which is easy.
+3. There are none. A function of this type opens its argument and gets a value of an unknown type $X$, with no operations: it can't use it. As in chapter 10, take for $R$ any relation between two witness types: every two packages of type $\exists X.\ X$ are related (choose $R = \{(a, b)\}$ for the two values), so they give the same result.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- John C. Mitchell and Gordon D. Plotkin, *Abstract Types Have Existential Type* (1985, journal version 1988): ∃ as the type of abstract data types.
+- John C. Mitchell, *Representation Independence and Data Abstraction* (1986).
+- Benjamin C. Pierce, *Types and Programming Languages*, chapter 24, *Existential Types*. The syntax used here is the book's.
+- William R. Cook, *On Understanding Data Abstraction, Revisited* (2009): objects versus abstract data types.
+- Yasuhiko Minamide, Greg Morrisett and Robert Harper, *Typed Closure Conversion* (1996): closures as packages.
+- Robert Harper and Mark Lillibridge, *A Type-Theoretic Approach to Higher-Order Modules with Sharing* (1994), and Xavier Leroy, *Manifest Types, Modules, and Separate Compilation* (1994): ML modules, where opening a module twice gives the same type.
+- Andreas Rossberg, Claudio Russo and Derek Dreyer, *F-ing Modules* (2010): the whole of ML's module system, translated into System F with ∃ (and Fω, chapter 12).
+- Konstantin Läufer and Martin Odersky, *Polymorphic Type Inference and Abstract Data Types* (1994): existential types with type inference, as in Haskell.
+</Deeper>
+
+<InTheCode>
+- `src/lib/syntax.ts`: the type `Exists` and the terms `Pack` and `Unpack`; substitution of types avoids capture by `let {X, x}` as by Λ.
+- `src/lib/typecheck.ts`: T-Pack and T-Unpack, with the escape check.
+- `src/lib/eval.ts`: E-UnpackPack substitutes the witness type, then the implementation.
+- `src/lib/exists.ts`: `encodeProgram`, the type-directed encoding of ∃ with ∀; `observe`, which generates random clients from the operations of a package type and compares what they see.
+</InTheCode>

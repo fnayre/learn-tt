@@ -35,7 +35,7 @@ export function substType(T: Type, name: string, U: Type): Type {
     case 'Arrow': return arrow(substType(T.from, name, U), substType(T.to, name, U));
     case 'Prod': case 'Sum': return { tag: T.tag, left: substType(T.left, name, U), right: substType(T.right, name, U) };
     case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: substType(f.type, name, U) })) };
-    case 'Forall': return T.name === name ? T : { ...T, body: substType(T.body, name, U) };
+    case 'Forall': case 'Exists': return T.name === name ? T : { ...T, body: substType(T.body, name, U) };
     default: return T;
   }
 }
@@ -59,6 +59,8 @@ export function substTypeInTerm(t: Term, name: string, U: Type): Term {
       case 'Let': return { ...t, value: go(t.value), body: go(t.body) };
       case 'TAbs': return { ...t, body: go(t.body) };
       case 'TApp': return { tag: 'TApp', fn: go(t.fn), arg: ty(t.arg) };
+      case 'Pack': return { tag: 'Pack', witness: ty(t.witness), arg: go(t.arg), ann: ty(t.ann) };
+      case 'Unpack': return { ...t, value: go(t.value), body: t.tyName === name ? t.body : go(t.body) };
     }
   };
   return go(t);

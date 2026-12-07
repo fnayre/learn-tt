@@ -591,6 +591,128 @@ pick [Nat] (eq [Nat]) 2 2 7
 type Choose = forall X. X -> X -> X
 let same = /\\X. \\x:X. \\y:X. if eq [X] x y then x else y
 `),
+  // ---------- chapter 11: existential types ----------
+  ex('systemf', 'ex-counter', 'A counter, abstractly', `
+-- An abstract type of counters: some type X, hidden,
+-- and three operations on it.
+type Counter = exists X. {new: X, inc: X -> X, get: X -> Nat}
+
+-- An implementation: a counter is a number. The package
+-- holds the witness type Nat and the operations.
+let counter = {*Nat, {new = 0, inc = \\n:Nat. succ n, get = \\n:Nat. n}} as Counter
+
+-- A client opens the package. C is a new type: all the client
+-- knows about it is that c.new, c.inc and c.get work on it.
+let {C, c} = counter in c.get (c.inc (c.inc c.new))
+`),
+  ex('systemf', 'ex-hide', 'Breaking in', `
+type Counter = exists X. {new: X, inc: X -> X, get: X -> Nat}
+let counter = {*Nat, {new = 0, inc = \\n:Nat. succ n, get = \\n:Nat. n}} as Counter
+
+-- C is not Nat, even though the implementation uses Nat:
+-- a client can't do arithmetic on counters.
+let cheat = let {C, c} = counter in c.get (succ c.new)
+
+-- Nor can C leave the let: the result's type can't mention it.
+let leak = let {C, c} = counter in c.new
+
+-- Only the package's operations can make or use a C.
+let ok = let {C, c} = counter in c.get (c.inc c.new)
+ok
+`),
+  ex('systemf', 'ex-two', 'Three counters', `
+type Counter = exists X. {new: X, inc: X -> X, get: X -> Nat}
+type CNat = forall X. (X -> X) -> X -> X
+
+-- A counter is a number.
+let nat = {*Nat, {new = 0, inc = \\n:Nat. succ n, get = \\n:Nat. n}} as Counter
+
+-- A counter is a number, plus one.
+let offset = {*Nat, {new = 1, inc = \\n:Nat. succ n, get = \\n:Nat. pred n}} as Counter
+
+-- A counter is a Church numeral (chapter 9).
+let church = {*CNat, {
+    new = /\\X. \\f:X -> X. \\x:X. x,
+    inc = \\n:CNat. /\\X. \\f:X -> X. \\x:X. f (n [X] f x),
+    get = \\n:CNat. n [Nat] (\\k:Nat. succ k) 0}} as Counter
+`),
+  ex('systemf', 'ex-capped', 'A counter that stops', `
+type Counter = exists X. {new: X, inc: X -> X, get: X -> Nat}
+
+let nat = {*Nat, {new = 0, inc = \\n:Nat. succ n, get = \\n:Nat. n}} as Counter
+
+-- Stops counting at 3.
+let capped = {*Nat, {
+    new = 0,
+    inc = \\n:Nat. if iszero (pred (pred n)) then succ n else n,
+    get = \\n:Nat. n}} as Counter
+`),
+  ex('systemf', 'ex-sets', 'Sets of numbers', `
+type NatSet = exists S. {empty: S, insert: Nat -> S -> S, member: Nat -> S -> Bool}
+type List = forall R. (Nat -> R -> R) -> R -> R
+
+-- A set is its membership test. (eq [Nat] compares two numbers.)
+let fnset = {*Nat -> Bool, {
+    empty = \\n:Nat. false,
+    insert = \\n:Nat. \\s:Nat -> Bool. \\m:Nat. if eq [Nat] m n then true else s m,
+    member = \\n:Nat. \\s:Nat -> Bool. s n}} as NatSet
+
+-- A set is the list of its elements, as a Church list.
+let listset = {*List, {
+    empty = /\\R. \\c:Nat -> R -> R. \\z:R. z,
+    insert = \\x:Nat. \\l:List. /\\R. \\c:Nat -> R -> R. \\z:R. c x (l [R] c z),
+    member = \\x:Nat. \\l:List. l [Bool] (\\y:Nat. \\b:Bool. if eq [Nat] x y then true else b) false}} as NatSet
+
+-- A set remembers the last element inserted, if any.
+let lastset = {*Unit + Nat, {
+    empty = inl unit as Unit + Nat,
+    insert = \\n:Nat. \\s:Unit + Nat. inr n as Unit + Nat,
+    member = \\n:Nat. \\s:Unit + Nat. case s of inl u => false | inr m => eq [Nat] n m}} as NatSet
+`),
+  ex('systemf', 'ex-objects', 'Objects', `
+-- An object: a hidden state, and methods that use it.
+type Obj = exists X. {state: X, step: X -> X, show: X -> Nat}
+
+-- A counter, and a light that is on or off: two representations.
+let counter = {*Nat, {state = 0, step = \\n:Nat. succ n, show = \\n:Nat. n}} as Obj
+let light = {*Bool, {
+    state = false,
+    step = \\b:Bool. if b then false else true,
+    show = \\b:Bool. if b then 1 else 0}} as Obj
+
+-- Calling a method: open the object, update its state, and pack it again.
+let step = \\o:Obj. let {X, r} = o in
+  {*X, {state = r.step r.state, step = r.step, show = r.show}} as Obj
+let show = \\o:Obj. let {X, r} = o in r.show r.state
+
+-- Objects with different representations have the same type.
+let objs = (counter, light)
+let both = \\f:Obj -> Obj. \\p:Obj * Obj. (f (fst p), f (snd p))
+let after3 = both step (both step (both step objs))
+(show (fst after3), show (snd after3))
+`),
+  ex('systemf', 'ex-encode', '∃ from ∀', `
+type Counter = exists X. {new: X, inc: X -> X, get: X -> Nat}
+
+let counter = {*Nat, {new = 0, inc = \\n:Nat. succ n, get = \\n:Nat. n}} as Counter
+
+-- A client that works with any implementation of Counter.
+let twice = \\p:Counter. let {C, c} = p in c.get (c.inc (c.inc c.new))
+
+twice counter
+`),
+  ex('systemf', 'ex-closure', 'Closures', `
+-- A function, as a compiler sees it: code, and an environment
+-- whose type is hidden. Different environments, same type.
+type Closure = exists E. E * (E -> Nat -> Nat)
+
+let addIf = \\b:Bool. {*Bool, (b, \\e:Bool. \\n:Nat. if e then succ n else n)} as Closure
+let addTwo = {*Nat * Nat, ((1, 1), \\e:Nat * Nat. \\n:Nat. if iszero (fst e) then n else succ (succ n))} as Closure
+
+-- Calling a closure: pass it its own environment.
+let call = \\f:Closure. \\n:Nat. let {E, p} = f in (snd p) (fst p) n
+(call (addIf true) 5, call addTwo 5)
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

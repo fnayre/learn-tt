@@ -13,7 +13,7 @@ export function printType(t: Type, ascii = false): string {
       case 'Prod': s = go(t.left, 3) + times + go(t.right, 2); p = 2; break;
       case 'Record': return `{${t.fields.map((f) => `${f.label}: ${go(f.type, 0)}`).join(', ')}}`;
       case 'Var': return t.name;
-      case 'Forall': s = forall(t, ascii, (b) => go(b, 0)); p = 0; break;
+      case 'Forall': case 'Exists': s = forall(t, ascii, (b) => go(b, 0)); p = 0; break;
       default: return t.tag;
     }
     return p < prec ? `(${s})` : s;
@@ -21,12 +21,13 @@ export function printType(t: Type, ascii = false): string {
   return go(t, 0);
 }
 
-/** ∀X Y. T: consecutive quantifiers are grouped. Like λ, ∀ extends as far right as possible. */
-function forall(t: Type & { tag: 'Forall' }, ascii: boolean, body: (b: Type) => string): string {
+/** ∀X Y. T: consecutive quantifiers are grouped. Like λ, ∀ extends as far right as possible. Same for ∃. */
+function forall(t: Type & { tag: 'Forall' | 'Exists' }, ascii: boolean, body: (b: Type) => string): string {
   const names = [t.name];
   let b = t.body;
-  while (b.tag === 'Forall') { names.push(b.name); b = b.body; }
-  return `${ascii ? 'forall ' : '∀'}${names.join(' ')}. ${body(b)}`;
+  while (b.tag === t.tag) { names.push(b.name); b = b.body; }
+  const q = t.tag === 'Forall' ? (ascii ? 'forall ' : '∀') : (ascii ? 'exists ' : '∃');
+  return `${q}${names.join(' ')}. ${body(b)}`;
 }
 
 /** Replace each part of T equal to an abbreviation (`type N = …`) by the abbreviation's name. */
@@ -37,7 +38,8 @@ export function foldAliases(T: Type, aliases: readonly { name: string; type: Typ
   switch (T.tag) {
     case 'Arrow': return { tag: 'Arrow', from: foldAliases(T.from, aliases), to: foldAliases(T.to, aliases) };
     case 'Prod': case 'Sum': return { tag: T.tag, left: foldAliases(T.left, aliases), right: foldAliases(T.right, aliases) };
-    case 'Forall': return { tag: 'Forall', name: T.name, body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
+    case 'Forall': case 'Exists': return { tag: T.tag, name: T.name, body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
+    case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: foldAliases(f.type, aliases) })) };
     default: return T;
   }
 }
@@ -58,7 +60,7 @@ export function printProp(t: Type): string {
       case 'Unit': return '⊤';
       case 'Empty': return '⊥';
       case 'Var': return t.name;
-      case 'Forall': s = forall(t, false, (b) => go(b, 0)); p = 0; break;
+      case 'Forall': case 'Exists': s = forall(t, false, (b) => go(b, 0)); p = 0; break;
       default: return printType(t);
     }
     return p < prec ? `(${s})` : s;
@@ -151,6 +153,14 @@ function render(t: Term, opts: PrintOptions): string {
         let body = t.body, bodyPath = [...path, 0];
         while (body.tag === 'TAbs' && !isMark(bodyPath)) { params.push(body.param); body = body.body; bodyPath = [...bodyPath, 0]; }
         const s = `${opts.ascii ? '/\\' : 'Λ'}${params.join(' ')}. ${go(body, 0, bodyPath)}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'Pack': {
+        const s = `{*${printType(t.witness, opts.ascii)}, ${go(t.arg, 0, [...path, 0])}} as ${printType(t.ann, opts.ascii)}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'Unpack': {
+        const s = `let {${t.tyName}, ${t.name}} = ${go(t.value, 0, [...path, 0])} in ${go(t.body, 0, [...path, 1])}`;
         return prec > 0 ? `(${s})` : s;
       }
       case 'TApp': {

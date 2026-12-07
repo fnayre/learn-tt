@@ -48,7 +48,7 @@ export function isValue(t: Term): boolean {
     case 'App': return isEqFn(t.fn) && isValue(t.arg);
     case 'Succ': return numeralValue(t) !== null;
     case 'Pair': return isValue(t.fst) && isValue(t.snd);
-    case 'Inl': case 'Inr': return isValue(t.arg);
+    case 'Inl': case 'Inr': case 'Pack': return isValue(t.arg);
     case 'Record': return t.fields.every((f) => isValue(f.term));
     default: return false;
   }
@@ -202,6 +202,17 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
     case 'TApp':
       if (t.fn.tag === 'TAbs') return here('E-TAppTAbs', substTyInTerm(t.fn.body, t.fn.param, t.arg));
       return under('E-TApp', 0);
+    // chapter 11: a package is a value once its implementation is; opening one substitutes the witness type
+    case 'Pack':
+      return under('E-Pack', 0);
+    case 'Unpack': {
+      const p = t.value;
+      if (p.tag === 'Pack' && isValue(p)) {
+        const renamings: Renaming[] = [];
+        return here('E-UnpackPack', subst(substTyInTerm(t.body, t.tyName, p.witness), t.name, p.arg, renamings), renamings);
+      }
+      return under('E-Unpack', 0) ?? (full ? under('E-Unpack2', 1) : null);
+    }
     case 'Fix': {
       const f = t.arg;
       if (f.tag === 'Lam') {
@@ -316,6 +327,9 @@ export function findStuck(t: Term, path: Path = [], bugs: Bugs = NO_BUGS): Path 
       break;
     case 'Fix':
       if (isValue(t.arg) && t.arg.tag !== 'Lam') return path;
+      break;
+    case 'Unpack':
+      if (isValue(t.value) && t.value.tag !== 'Pack') return path;
       break;
   }
   const kids = children(t);

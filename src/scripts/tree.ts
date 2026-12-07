@@ -24,7 +24,7 @@ export interface ViewNode {
 export const LOGIC_RULES: Record<string, string> = {
   'T-Var': 'hyp', 'T-Abs': '→I', 'T-App': '→E', 'T-Pair': '∧I', 'T-Proj1': '∧E₁', 'T-Proj2': '∧E₂',
   'T-Inl': '∨I₁', 'T-Inr': '∨I₂', 'T-Case': '∨E', 'T-Unit': '⊤I', 'T-Absurd': '⊥E', 'T-Let': 'lemma', 'T-CallCC': 'Peirce',
-  'T-TAbs': '∀I', 'T-TApp': '∀E',
+  'T-TAbs': '∀I', 'T-TApp': '∀E', 'T-Pack': '∃I', 'T-Unpack': '∃E',
 };
 
 export interface JudgmentOptions {
