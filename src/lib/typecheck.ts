@@ -24,6 +24,8 @@ export interface Derivation {
   error?: string;
   /** A side condition, e.g. "x:Nat ∈ Γ". */
   side?: string;
+  /** How to show the context, when it holds more than types (chapter 8: type schemes). */
+  ctxText?: string;
 }
 
 /** Types of the top-level definitions; null for a definition that failed to type-check. */
@@ -107,6 +109,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
       case 'Inl': case 'Inr': {
         const rule = t.tag === 'Inl' ? 'T-Inl' : 'T-Inr', kw = t.tag.toLowerCase();
         const p = go(t.arg, ctx);
+        if (!t.ann) return fail(rule, `${kw} needs its type: write ${kw} t as T + U`, [p]);
         if (t.ann.tag !== 'Sum') return fail(rule, `${kw} … as T needs a sum type T₁ + T₂, but ${show(t.ann)} is not one`, [p]);
         if (!p.type) return node(rule, null, [p]);
         const side = t.tag === 'Inl' ? t.ann.left : t.ann.right;

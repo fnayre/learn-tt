@@ -12,6 +12,7 @@ import { contract, explore, inlineDefs, measure, measureLess, redexes, turingCho
 import { audit, auditTerm, randomProgram, rng as srng, search } from './soundness';
 import { type Term, type Type, Bool, Empty, Nat, alphaEq, app, arrow, freeVars, lam, size, subst, typeEq, v } from './syntax';
 import { checkProgram, derive, firstError, typeOf } from './typecheck';
+import { canonicalScheme, ftv, generate, globalSchemes, greek, inferProgram, inferTerm, isInstance, printScheme, solve, solvedType } from './infer';
 
 const defsOf = (src: string, level: 'untyped' | 'stlc' = 'untyped') => {
   const p = parseProgram(src, level);
@@ -595,5 +596,119 @@ describe('control: callcc and CPS', () => {
       expect(typeEq(typeOf(t)!, P), `${s}: ${print(t)}`).toBe(true);
     }
     expect(autoProve(newProof(parseType('A -> B', 'logic')), undefined, 0, true)).toBe(false);
+  });
+});
+
+describe('type inference (chapter 8)', () => {
+  const schemeOf = (src: string) => {
+    const items = inferProgram(parseProgram(src, 'ml'));
+    const last = items[items.length - 1];
+    return last.scheme ? printScheme(last.scheme) : `error: ${firstError(last.derivation)?.error}`;
+  };
+
+  it('parses the ml level: no annotations, inl without as, type variables', () => {
+    expect(print(parseTerm('\\f x. f (f x)', 'ml'))).toBe('λf x. f (f x)');
+    expect(print(parseTerm('inl 0', 'ml'))).toBe('inl 0');
+    const t = parseTerm("\\x:'a -> 'b. x", 'ml');
+    expect(t.tag === 'Lam' && t.ann && printType(t.ann)).toBe("'a → 'b");
+    expect(tryParse('{x = 1}', 'ml').ok).toBe(false);
+    expect(tryParse('let x = 1 in x', 'ml').ok).toBe(true);
+  });
+
+  it('names type variables α, β, …', () => {
+    expect([0, 1, 2, 20, 21].map(greek)).toEqual(['α', 'β', 'γ', 'α₁', 'β₁']);
+  });
+
+  it('infers principal types', () => {
+    const cases: [string, string][] = [
+      ['\\x. x', '∀α. α → α'],
+      ['\\f x. f (f x)', '∀α. (α → α) → α → α'],
+      ['\\f g x. f (g x)', '∀α β γ. (α → β) → (γ → α) → γ → β'],
+      ['\\x y. x', '∀α β. α → β → α'],
+      ['\\p. (snd p, fst p)', '∀α β. α × β → β × α'],
+      ['\\x y. if iszero x then y else succ y', 'Nat → Nat → Nat'],
+      ['\\s. case s of inl n => succ n | inr b => if b then 1 else 0', 'Nat + Bool → Nat'],
+      ['\\x. inl x', '∀α β. α → α + β'],
+      ['fix (\\f n. if iszero n then 0 else f (pred n))', 'Nat → Nat'],
+      ["\\(x y: 'a). if true then x else y", '∀α. α → α → α'],
+      ["\\(x: 'a). succ x", 'Nat → Nat'],
+      ['let id = \\x. x in (id 1, id true)', 'Nat × Bool'],
+      ['\\y. let f = \\x. y in (f 1, f true)', '∀α. α → α × α'],
+    ];
+    for (const [src, want] of cases) expect(schemeOf(src), src).toBe(want);
+  });
+
+  it('reports errors: occurs check, clashes, and λ-bound variables are monomorphic', () => {
+    expect(schemeOf('\\x. x x')).toContain('infinite type');
+    expect(schemeOf('\\x. if x then 0 else x')).toContain('the two branches must have the same type');
+    expect(schemeOf('(\\id. (id 1, id true)) (\\x. x)')).toContain('expects an argument of type Nat, but the argument has type Bool');
+    expect(schemeOf('\\f. (f 1, f true)')).toContain('error');
+    expect(schemeOf('succ true')).toContain('must be Nat');
+    expect(schemeOf('1 2')).toContain('not a function');
+  });
+
+  it('definitions are generalized and instantiated at each use', () => {
+    const items = inferProgram(parseProgram(exampleById('ml-defs')!.source, 'ml'));
+    expect(items.map((it) => it.scheme && printScheme(it.scheme))).toEqual(['∀α. α → α', '∀α β γ. (α → β) → (γ → α) → γ → β', '∀α β. α × β → β × α', 'Nat × Bool']);
+    const v = firstError(items[3].derivation);
+    expect(v).toBeNull();
+    const side = (d: typeof items[0]['derivation']): string[] => [...(d.side ? [d.side] : []), ...d.premises.flatMap(side)];
+    expect(side(items[3].derivation)).toContain('id : ∀α. α → α, with α := Nat');
+  });
+
+  it('every ml example parses, and the well-typed ones run to a value', () => {
+    for (const e of EXAMPLES.filter((e) => e.level === 'ml')) {
+      const p = parseProgram(e.source, 'ml');
+      const items = inferProgram(p);
+      if (!items.every((it) => it.type) || !p.main) continue;
+      const r = run(p.main.term, 'cbv', new Map(p.defs.map((d) => [d.name, d.term])));
+      expect(['value'], e.id).toContain(r.outcome);
+    }
+  });
+
+  it('preservation: after each step, the original type is an instance of the new principal type', () => {
+    for (const id of ['ml-defs', 'ml-lemma', 'ml-plus', 'ml-let', 'ml-sum']) {
+      const p = parseProgram(exampleById(id)!.source, 'ml');
+      const items = inferProgram(p), globals = globalSchemes(items);
+      const T = items[items.length - 1].type!;
+      const main = id === 'ml-sum' ? app(p.main!.term, parseTerm('inr true', 'ml')) : p.main!.term;
+      const T0 = id === 'ml-sum' ? Nat : T;
+      for (const s of run(main, 'cbv', new Map(p.defs.map((d) => [d.name, d.term]))).steps) {
+        const r = inferTerm(s.after, globals);
+        expect(r.scheme && isInstance(r.scheme, T0), `${id}: ${print(s.after)}`).toBe(true);
+      }
+    }
+  });
+
+  it('unification: the two-phase method finds the same principal type as algorithm W', () => {
+    const srcs = ['\\f x. f (f x)', '\\f g x. f (g x)', '\\p. (snd p, fst p)', '\\x y. if iszero x then y else succ y',
+      '\\s. case s of inl n => succ n | inr b => if b then 1 else 0', 'fix (\\f n. if iszero n then 0 else succ (f (pred n)))',
+      '\\f. f (f 1)', '\\x. inr x', '\\f x. (f x, f (f x))', "\\(x: 'a) (y: 'b). (y, x)"];
+    for (const src of srcs) {
+      const t = parseTerm(src, 'ml');
+      const c = generate(t), s = solve(c.constraints);
+      expect(s.ok, src).toBe(true);
+      const T = solvedType(c, s)!;
+      expect(printScheme(canonicalScheme({ vars: ftv(T), type: T })), src).toBe(printScheme(inferTerm(t).scheme!));
+    }
+  });
+
+  it('unification steps: occurs check, clash, and the rules used', () => {
+    const self = solve(generate(parseTerm('\\x. x x', 'ml')).constraints);
+    expect(self.ok).toBe(false);
+    expect(self.steps.map((s) => s.rule)).toEqual(['Occurs']);
+    const twice = solve(generate(parseTerm('\\f x. f (f x)', 'ml')).constraints);
+    expect(twice.steps.map((s) => s.rule)).toEqual(['Eliminate', 'Decompose', 'Eliminate', 'Eliminate']);
+    const clash = solve(generate(parseTerm('\\x. if x then 0 else x', 'ml')).constraints);
+    expect(clash.steps.at(-1)!.rule).toBe('Clash');
+    const mono = generate(parseTerm('let id = \\x. x in (id 1, id true)', 'ml'));
+    expect(mono.hasLet).toBe(true);
+    expect(solve(mono.constraints).ok).toBe(false);
+  });
+
+  it('let-polymorphism can make types exponentially large', () => {
+    const items = inferProgram(parseProgram(exampleById('ml-explode')!.source, 'ml'));
+    const count = (s: string) => s.split('α').length - 1;
+    expect(items.map((it) => count(printType(it.type!)))).toEqual([3, 5, 17, 17]);
   });
 });

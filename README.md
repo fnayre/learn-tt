@@ -41,7 +41,7 @@ Pushing to `main` deploys to GitHub Pages (`.github/workflows/deploy.yml`).
 ```
 src/lib/              the languages, framework-free TypeScript with tests
   syntax.ts           terms and types, free variables, capture-avoiding substitution, α-equivalence
-  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic / control
+  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic / control / ml
   print.ts            pretty-printer with minimal parentheses
   eval.ts             small-step evaluation with named rules, four strategies, δ-steps
   church.ts           reading back Church numerals and booleans, de Bruijn indices
@@ -52,9 +52,10 @@ src/lib/              the languages, framework-free TypeScript with tests
   normalize.ts        every redex and its degree, Turing's measure, exploring all reduction orders
   prover.ts           proofs with holes, tactics, truth tables, G4ip provability, automatic proofs (also classical)
   cps.ts              the typed CPS transform (the double-negation translation)
+  infer.ts            Hindley–Milner: equations, unification step by step, algorithm W, type schemes
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
-  lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS tabs
+  lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify tabs
   safety.ts           the soundness grid of chapter 1
   rules.ts            the rule game of chapter 3
   breakit.ts          the "break it" game of chapter 4

@@ -13,6 +13,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | data | 4 | everything above, plus unit, pairs, sums, records, `let … in …` and `fix` |
 | logic | 6 | λ, application, unit, pairs, sums, `let … in …` and `absurd`; types are propositions; no numbers, booleans, records or `fix` |
 | control | 7 | everything in data and logic, plus `callcc` |
+| ml | 8 | everything in data except records; annotations are optional, and types are inferred |
 
 ## Programs
 
@@ -100,6 +101,19 @@ The control level has everything of the data and logic levels (numbers, booleans
 | `callcc t` | call `t` with the current continuation `k`; `t : (A -> B) -> A` and `callcc t : A`. Calling `k v` later abandons the computation at that point and continues as if `callcc t` had returned `v`. |
 
 While a program runs, the continuations appear as `λx. abort E[x]`, where `E[x]` is the whole program at the time of the call, with `x` in place of the `callcc`. `abort` can't be written in programs.
+
+### The ml level
+
+The ml level is the data level without records, where types are inferred (chapter 8). Annotations are optional:
+
+| Syntax | Meaning |
+|--------|---------|
+| `\x y. t` | a function; the types of `x` and `y` are inferred |
+| `\x:T. t` | an annotation is allowed, and is one more equation for inference |
+| `'a`, `'b`, … | in annotations: a type variable, an unknown to infer; the same name means the same unknown within a definition |
+| `inl t`, `inr t` | an injection; `as T + U` is optional |
+
+Each definition, and each `let x = t in u`, gets a **type scheme** like `∀α. α → α`, and each use of the name gets a fresh instance of it (let-polymorphism). A λ-bound variable has a single type.
 
 ## Evaluation strategies
 

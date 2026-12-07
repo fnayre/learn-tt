@@ -32,8 +32,9 @@ export type Term =
   | { tag: 'Pair'; fst: Term; snd: Term }
   | { tag: 'Fst'; arg: Term }
   | { tag: 'Snd'; arg: Term }
-  | { tag: 'Inl'; arg: Term; ann: Type }
-  | { tag: 'Inr'; arg: Term; ann: Type }
+  /** The annotation is the sum type; it is optional (null) only at the ml level, where it is inferred. */
+  | { tag: 'Inl'; arg: Term; ann: Type | null }
+  | { tag: 'Inr'; arg: Term; ann: Type | null }
   | { tag: 'Case'; scrut: Term; lx: string; left: Term; rx: string; right: Term }
   | { tag: 'Record'; fields: { label: string; term: Term }[] }
   | { tag: 'Proj'; arg: Term; label: string }
@@ -53,8 +54,10 @@ export type Term =
  * - `logic`: propositions as types (chapter 6): type variables, unit, pairs, sums, the empty
  *   type and `absurd`, `let`; no booleans, numbers or `fix`.
  * - `control`: everything in `data` and `logic`, plus `callcc` (chapter 7).
+ * - `ml`: the core of ML (chapter 8): `data` without records, where type annotations are
+ *   optional and types are inferred; annotations may use type variables 'a, 'b, ….
  */
-export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control';
+export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml';
 
 // ---------- constructors ----------
 
@@ -218,7 +221,7 @@ export function allNames(t: Term, out = new Set<string>()): Set<string> {
 }
 
 const SUB = '₀₁₂₃₄₅₆₇₈₉';
-const toSub = (n: number) => String(n).split('').map((d) => SUB[+d]).join('');
+export const toSub = (n: number) => String(n).split('').map((d) => SUB[+d]).join('');
 
 /** A variant of `base` (x → x₁, x₂, …) not in `avoid`. */
 export function fresh(base: string, avoid: ReadonlySet<string>): string {
@@ -289,7 +292,10 @@ function sameNode(a: Term, b: Term): boolean {
       const bb = b as typeof a;
       return a.ann === null ? bb.ann === null : bb.ann !== null && typeEq(a.ann, bb.ann);
     }
-    case 'Inl': case 'Inr': case 'Absurd': case 'Abort': return typeEq(a.ann, (b as typeof a).ann);
+    case 'Inl': case 'Inr': case 'Absurd': case 'Abort': {
+      const x = a.ann, y = (b as typeof a).ann;
+      return x === null || y === null ? x === y : typeEq(x, y);
+    }
     case 'Proj': return a.label === (b as typeof a).label;
     case 'Record': {
       const bb = b as typeof a;

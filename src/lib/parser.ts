@@ -19,6 +19,10 @@
 // variables (atomic propositions) A, B, …. Types can be written as propositions:
 //   A /\ B  or  A ∧ B  for  A * B,   A \/ B  or  A ∨ B  for  A + B,
 //   ~A  or  ¬A  for  A -> Empty,   False / ⊥  for Empty,   True / ⊤  for Unit.
+//
+// The `ml` level of chapter 8 is the data level without records, where annotations are
+// optional: `\x. t`, and `inl t`, `inr t` without `as`. Annotations may name type
+// variables 'a, 'b, …, which stand for unknown types to infer.
 
 import { type Level, type Term, type Type, Bool, Empty, Nat, Unit, tvar, arrow, app, churchNumeral, freeVars, lam, nat, prod, sum, v } from './syntax';
 
@@ -37,6 +41,7 @@ const KEYWORDS: Record<Level, Set<string>> = {
   data: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix']),
   logic: new Set(['let', 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'absurd']),
   control: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix', 'absurd', 'callcc']),
+  ml: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix']),
 };
 
 /** The keywords of a level (for syntax highlighting). */
@@ -53,6 +58,8 @@ function tokenize(src: string, level: Level): Token[] {
       if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
       if (s.startsWith('--', i)) break;
       const tok = (kind: TokKind, text: string) => { toks.push({ kind, text, line: ln + 1, col: i }); i += text.length; };
+      const tv = level === 'ml' ? /^'[a-z][A-Za-z0-9_]*/.exec(s.slice(i)) : null;
+      if (tv) { tok('ident', tv[0]); continue; }
       const id = /^[A-Za-z_][A-Za-z0-9_']*[₀-₉]*/.exec(s.slice(i));
       if (id) { tok(KEYWORDS[level].has(id[0]) ? 'kw' : 'ident', id[0]); continue; }
       const num = /^[0-9]+/.exec(s.slice(i));
@@ -93,7 +100,7 @@ class Parser {
   }
 
   /** Pairs, sums, unit and let. */
-  private get data() { return this.level === 'data' || this.level === 'logic' || this.level === 'control'; }
+  private get data() { return this.level === 'data' || this.level === 'logic' || this.level === 'control' || this.level === 'ml'; }
   /** Records and fix. */
   private get records() { return this.level === 'data' || this.level === 'control'; }
   /** Propositions: type variables, ~, Empty and absurd. */
@@ -121,6 +128,7 @@ class Parser {
     if (t.kind === 'ident' && t.text === 'Bool') { this.next(); return Bool; }
     if (t.kind === 'ident' && t.text === 'Nat') { this.next(); return Nat; }
     if (this.data && t.kind === 'ident' && t.text === 'Unit') { this.next(); return Unit; }
+    if (this.level === 'ml' && t.kind === 'ident' && t.text.startsWith("'")) { this.next(); return tvar(t.text); }
     if (this.logic) {
       if (this.is('~')) { this.next(); return arrow(this.atype(), Empty); }
       if (t.kind === 'ident' && (t.text === 'Empty' || t.text === 'False')) { this.next(); return Empty; }
@@ -142,7 +150,8 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const all = this.records ? 'Bool, Nat, Unit, T -> U, T * U, T + U and records {x: T, …}' : 'Bool, Nat and T -> U';
+    const all = this.records ? 'Bool, Nat, Unit, T -> U, T * U, T + U and records {x: T, …}'
+      : this.level === 'ml' ? "Bool, Nat, Unit, T -> U, T * U, T + U and type variables 'a, 'b, …" : 'Bool, Nat and T -> U';
     if (t.kind === 'ident') this.fail(`unknown type '${t.text}' (the types are ${all})`);
     return this.fail(`expected a type, found ${describe(t)}`);
   }
@@ -197,6 +206,7 @@ class Parser {
       this.expect('as', "'as' and the type of the result (absurd t as T)");
       return { tag: 'Absurd', arg, ann: this.type() };
     }
+    if (this.level === 'ml' && !this.is('as')) return { tag: kw.text === 'inl' ? 'Inl' : 'Inr', arg, ann: null };
     this.expect('as', `'as' and the sum type (${kw.text} t as T + U)`);
     const ann = this.type();
     return { tag: kw.text === 'inl' ? 'Inl' : 'Inr', arg, ann };
@@ -255,7 +265,7 @@ class Parser {
   private startsAtom(): boolean {
     const t = this.peek();
     if (t.kind === 'ident' || t.kind === 'num') return true;
-    const kws = this.level === 'control' ? ATOM_KEYWORDS_CONTROL : this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
+    const kws = this.level === 'control' ? ATOM_KEYWORDS_CONTROL : this.level === 'ml' ? ATOM_KEYWORDS_ML : this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
     return kws.some((k) => this.is(k));
   }
 
@@ -311,7 +321,7 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const unary = this.level === 'control' ? UNARY_CONTROL : this.records ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
+    const unary = this.level === 'control' ? UNARY_CONTROL : this.records || this.level === 'ml' ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
     for (const [kw, tag] of unary) {
       if (this.is(kw)) {
         this.next();
@@ -331,6 +341,7 @@ const UNARY_LOGIC = [['fst', 'Fst'], ['snd', 'Snd']] as const;
 const UNARY_CONTROL = [...UNARY_DATA, ['callcc', 'CallCC']] as const;
 const ATOM_KEYWORDS_CONTROL = [...ATOM_KEYWORDS_DATA, 'callcc'];
 const ATOM_KEYWORDS_LOGIC = ['(', 'unit', 'fst', 'snd'];
+const ATOM_KEYWORDS_ML = [...ATOM_KEYWORDS, 'unit', 'fst', 'snd', 'fix'];
 
 function describe(t: Token): string {
   return t.kind === 'eof' ? 'the end of the input' : `'${t.text}'`;
@@ -390,7 +401,7 @@ export function parseProgram(src: string, level: Level, opts: { open?: boolean }
 
 /** Is this item, which starts with `let`, a `let x = t in u` expression rather than a definition? */
 function isLetIn(item: Token[], level: Level): boolean {
-  if (level !== 'data') return false;
+  if (level !== 'data' && level !== 'logic' && level !== 'control' && level !== 'ml') return false;
   // A definition's `let` is matched by no `in`: count lets and ins at the item's top level.
   let depth = 0;
   for (const t of item) {
