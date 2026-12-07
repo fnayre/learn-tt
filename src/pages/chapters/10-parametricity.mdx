@@ -94,23 +94,39 @@ T-TApp is where impredicativity enters: $U$ can be any type, including a $\foral
 
 ## Theorems for free
 
-The relations are general, but the most useful case is a function: take $R$ to be the graph of a function $h : A \to B$, that is, $(a, b) \in R$ when $h\ a = b$. Then $\llbracket X \to X \rrbracket_{X \mapsto h}$ relates $f$ and $g$ when, for all $a$, $h\ (f\ a) = g\ (h\ a)$. With $f$ and $g$ both instances of the same polymorphic function, that's an equation:
+A relation can be anything, but one kind is especially useful: the **graph of a function**. Given $h : A \to B$, relate $a$ to $b$ when $h\ a = b$. Think of $h$ as a change of representation, or as any transformation of the data: doubling a number, or converting it to a boolean with "is it even?". With this relation, "related" means "one is the transform of the other", and the abstraction theorem turns into equations.
+
+Here is the derivation for $f : \forall X.\ X \to X$, with $X$ interpreted by the graph of $h$:
 
 $$
-\text{for every function } h : A \to B \text{ and every } a : A:\qquad h\ (f\ [A]\ a) = f\ [B]\ (h\ a)
+\begin{aligned}
+& (f\ [A],\ f\ [B]) \in \llbracket X \to X \rrbracket_{X \mapsto h} \\
+\iff\ & \text{for all } a : A \text{ and } b : B \text{ with } h\ a = b:\quad h\ (f\ [A]\ a) = f\ [B]\ b && \text{(arrow clause; results related by } h\text{)} \\
+\iff\ & \text{for all } a : A:\quad h\ (f\ [A]\ a) = f\ [B]\ (h\ a) && (b \text{ is determined by } a)
+\end{aligned}
 $$
 
-"Applying $h$ after $f$ is the same as applying $f$ after $h$." Wadler called these **free theorems**: you get one for every polymorphic function, without looking at its code. The **Free theorem** tab computes them. For each definition with a polymorphic type, it applies the definition of $\llbracket T \rrbracket$, with the type variables in front interpreted by functions $h, k, \ldots$, and simplifies. Then it *tests* the theorem: it takes every type to be $\mathsf{Nat}$, picks the functions $h$ among a few from $\mathsf{Nat}$ to $\mathsf{Nat}$, chooses the other variables at random, and runs both sides of each equation.
+"Applying $h$ after $f$ is the same as applying $f$ after $h$": $f$ **commutes** with every function. Wadler called these **free theorems**: you get one for every polymorphic function, without looking at its code.
+
+**Reading a theorem off a type.** The derivation is mechanical, and a few rules cover most types. Interpret each type variable $X, Y, \ldots$ by its own function $h, k, \ldots$ Then each part of the type contributes to the equation as follows:
+
+- **$X$ as an argument**: the right side receives $h\ a$ where the left side receives $a$.
+- **$X$ in the result**: $h$ is applied to the left side's result. A result of type $X \times Y$ gets $h$ and $k$ on its components.
+- **A type without variables in the result**, like $\mathsf{Nat}$: the two results are equal, with nothing applied.
+- **An argument of type $X \to \mathsf{Bool}$**, a test on $X$. Two tests $p : A \to \mathsf{Bool}$ and $q : B \to \mathsf{Bool}$ are related when $p\ a = q\ (h\ a)$ for all $a$, that is, when $p = q \circ h$. For every $q$, there is exactly one such $p$, so the theorem takes any $q$ on the $B$ side and uses $q \circ h$ on the $A$ side. The test is moved *backwards* along $h$, because $X$ is to the left of its arrow.
+- **An argument of type $X \to X$**. Now $p : A \to A$ and $q : B \to B$ are related when $h \circ p = q \circ h$. Given $q$, such a $p$ may not exist: $X$ is on both sides of the arrow, and neither rule above applies. The theorem keeps the relation as a **hypothesis**: "if $h \circ p = q \circ h$, then …".
+
+The **Free theorem** tab applies these rules. For each definition with a polymorphic type, it unfolds $\llbracket T \rrbracket$, with the type variables in front interpreted by functions $h, k, \ldots$, and simplifies. Then it *tests* the theorem: it takes every type to be $\mathsf{Nat}$, picks the functions $h$ among a few from $\mathsf{Nat}$ to $\mathsf{Nat}$, chooses the other variables at random, and runs both sides of each equation.
 
 <Lab level="systemf" tabs="theorem,types,run" example="pr-id" examples="pr-id,pr-swap,pr-const,pr-test,pr-twice" />
 
-- *The identity*: the theorem above.
-- *Swap* has two type variables, so two functions: swapping and then applying $h$ and $k$ to the components is the same as applying $h$ and $k$ and then swapping.
-- *Ignoring the argument*: $\mathsf{size}\ x = \mathsf{size}\ (h\ x)$ for every $h$. Take $h$ to be a constant function $\lambda y.\ x_0$: then $\mathsf{size}\ x = \mathsf{size}\ x_0$ for every $x$, so $\mathsf{size}$ is constant.
-- *Testing a value*: the argument `p : X → Bool` appears to the left of an arrow, so it is moved *backwards* along $h$: running `split` on $h\ x$ with the test $p$ is the same as running it on $x$ with the test $\lambda a.\ p\ (h\ a)$, then applying $h$ inside the result.
-- *Twice*: the argument `f : X → X` has $X$ on both sides of the arrow, so the relation isn't a function any more, and the theorem gets a hypothesis: if $h$ turns $p$ into $q$ ($h \circ p = q \circ h$), then $h$ turns $\mathsf{twice}\ p$ into $\mathsf{twice}\ q$. The tester can't check such theorems: random $p$ and $q$ almost never satisfy the hypothesis.
+- *The identity*: the theorem derived above.
+- *Swap*, of type $\forall X\, Y.\ X \times Y \to Y \times X$, has two type variables, so two functions $h$ and $k$: $(k\ b, h\ a) = \mathsf{swap}\ (h\ a, k\ b)$. Swapping and then transforming the components is the same as transforming them and then swapping.
+- *Ignoring the argument*: the result is a $\mathsf{Nat}$, so the theorem is $\mathsf{size}\ x = \mathsf{size}\ (h\ x)$ for every $h$. Now choose $h$ cleverly: a constant function $\lambda y.\ x_0$. Then $\mathsf{size}\ x = \mathsf{size}\ x_0$ for every $x$, so $\mathsf{size}$ is constant. Free theorems are used like this: state the general equation, then pick the $h$ that answers your question.
+- *Testing a value*: the test `p : X → Bool` is moved backwards. Running `split` on $h\ x$ with a test $q$ is the same as running it on $x$ with the test $q \circ h$, then applying $h$ inside the result.
+- *Twice*: the argument `f : X → X` gives a hypothesis. If $h$ turns $p$ into $q$ ($h \circ p = q \circ h$), then $h$ turns $\mathsf{twice}\ p$ into $\mathsf{twice}\ q$. The tester can't check such theorems: random $p$ and $q$ almost never satisfy the hypothesis. Exercise 2 shows what this theorem is good for.
 
-The classic free theorems are about lists. The Lab's language has no type $\mathsf{List}\ X$ (it needs functions from types to types, chapter 12), but the theorems are as easy to derive. In Haskell notation:
+The classic free theorems are about lists. The Lab's language has no type $\mathsf{List}\ X$ (it needs functions from types to types, chapter 12), but the theorems are as easy to derive. The relation for $\mathsf{List}\ X$ relates two lists of the same length whose elements are related one by one. When $X$ is interpreted by the graph of $h$, that's the graph of $\mathsf{map}\ h$: $h$ on the elements becomes $\mathsf{map}\ h$ on the lists. In Haskell notation:
 
 | The function's type | Its free theorem | For example |
 |---|---|---|
