@@ -64,7 +64,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 |---|---------|----------|-----------|--------|
 | 8 | Type inference (Hindley–Milner) | ML core | constraints, unification, let-polymorphism, algorithm W (short: the abstract interpretation course covers it at length) | ✅ |
 | 9 | System F | System F | ∀ types, type abstraction/application, typed Church encodings, impredicativity, undecidability of inference, second-order logic | ✅ |
-| 10 | Parametricity | System F | relational interpretation of types, "Theorems for free!", free theorems derived from signatures | ⬜ |
+| 10 | Parametricity | System F | relational interpretation of types, "Theorems for free!", free theorems derived from signatures | ✅ |
 | 11 | Existential types | System F + ∃ | abstract data types, modules and interfaces, information hiding, encoding ∃ with ∀ | ⬜ |
 | 12 | Type operators and kinds | Fω | type-level functions, kinds, a λ-calculus one level up, type-level computation | ⬜ |
 
@@ -138,7 +138,7 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 
 | Widget | Chapters | What it does |
 |--------|----------|--------------|
-| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types) |
+| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10) |
 | SafetyGrid | 1 | sorts programs into "goes wrong?" × "accepted?", showing soundness and false alarms |
 | RuleGame | 3 | build a typing derivation goal-first by picking rules |
 | ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |

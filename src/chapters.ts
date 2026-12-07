@@ -19,7 +19,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 7, part: II, slug: '07-classical', title: 'Classical logic and control', blurb: 'call/cc has the type of Peirce’s law; the double-negation translation is the CPS transform.', ready: true },
   { n: 8, part: III, slug: '08-inference', title: 'Type inference', blurb: 'Hindley–Milner: types without annotations, by unification, and let-polymorphism.', ready: true },
   { n: 9, part: III, slug: '09-system-f', title: 'System F', blurb: 'Polymorphism as an explicit λ over types. Typed Church encodings, impredicativity, and why inference becomes undecidable.', ready: true },
-  { n: 10, part: III, slug: '10-parametricity', title: 'Parametricity', blurb: 'A polymorphic function can’t inspect its type argument, so its type alone tells you what it does: theorems for free.', ready: false },
+  { n: 10, part: III, slug: '10-parametricity', title: 'Parametricity', blurb: 'A polymorphic function can’t inspect its type argument, so its type alone tells you what it does: theorems for free.', ready: true },
   { n: 11, part: III, slug: '11-existentials', title: 'Existential types', blurb: 'Abstract data types, modules and interfaces, and information hiding, as a quantifier.', ready: false },
   { n: 12, part: III, slug: '12-kinds', title: 'Type operators and kinds', blurb: 'Fω: functions from types to types, and a λ-calculus one level up.', ready: false },
   { n: 13, part: IV, slug: '13-subtyping', title: 'Subtyping', blurb: 'Subsumption, records, variance, and why TypeScript is unsound on purpose.', ready: false },

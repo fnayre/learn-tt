@@ -22,7 +22,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 7 | Classical logic and control | ✅ |
 | 8 | Type inference (Hindley–Milner) | ✅ |
 | 9 | System F | ✅ |
-| 10–26 | Parametricity … separation logic | planned (see PLAN.md) |
+| 10 | Parametricity | ✅ |
+| 11–26 | Existential types … beyond | planned (see PLAN.md) |
 
 ## Development
 

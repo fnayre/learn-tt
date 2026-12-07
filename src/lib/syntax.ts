@@ -49,7 +49,10 @@ export type Term =
   | { tag: 'Abort'; arg: Term; ann: Type }
   // chapter 9: System F. ΛX. t abstracts over a type, t [T] applies to a type.
   | { tag: 'TAbs'; param: string; body: Term }
-  | { tag: 'TApp'; fn: Term; arg: Type };
+  | { tag: 'TApp'; fn: Term; arg: Type }
+  // chapter 10: a primitive that is not part of System F. `eq [T] a b` compares two values of
+  // any type, like OCaml's polymorphic (=): it looks at its arguments, which breaks parametricity.
+  | { tag: 'PolyEq' };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).

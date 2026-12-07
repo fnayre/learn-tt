@@ -520,6 +520,77 @@ type False = forall X. X
 -- A ∨ B is "every C that follows from A and from B holds".
 /\\A B. \\a:A. /\\C. \\l:A -> C. \\r:B -> C. l a
 `),
+
+  // ---------- chapter 10: parametricity ----------
+  ex('systemf', 'pr-guess', 'Guess the function', `
+-- What can a function of each of these types do?
+-- The Inhabitants tab lists every term of each type.
+type Id = forall X. X -> X
+type Choose = forall X. X -> X -> X
+type Swap = forall X Y. X * Y -> Y * X
+type Apply = forall X Y. (X -> Y) -> X -> Y
+type Cast = forall X Y. X -> Y
+`),
+  ex('systemf', 'pr-mine', 'Which one is it?', `
+-- Three terms of type Choose. Each one behaves like one of
+-- the inhabitants, whatever it computes on the way.
+type Choose = forall X. X -> X -> X
+let first = /\\X. \\x:X. \\y:X. x
+let tricky = /\\X. \\x:X. \\y:X. snd ((\\z:X. y) x, fst (y, x))
+let test = /\\X. \\x:X. \\y:X. if iszero (pred 1) then y else x
+`),
+  ex('systemf', 'pr-church', 'Church encodings are exact', `
+-- The Church encodings of chapter 9: does each type contain
+-- exactly the values it was meant to encode?
+type CBool = forall X. X -> X -> X
+type CNat = forall X. (X -> X) -> X -> X
+type Tree = forall X. (X -> X -> X) -> X -> X
+type Void = forall X. X
+`),
+  ex('systemf', 'pr-id', 'The identity', `
+-- For every function h: h (id x) = id (h x).
+let id = /\\X. \\x:X. x
+`),
+  ex('systemf', 'pr-swap', 'Swap', `
+let swap = /\\X Y. \\p:X * Y. (snd p, fst p)
+`),
+  ex('systemf', 'pr-const', 'Ignoring the argument', `
+-- A function of type ∀X. X → Nat can't look at its argument.
+let size = /\\X. \\x:X. 3
+`),
+  ex('systemf', 'pr-twice', 'Twice', `
+-- A Church numeral: its theorem has a hypothesis.
+let twice = /\\X. \\f:X -> X. \\x:X. f (f x)
+`),
+  ex('systemf', 'pr-test', 'Testing a value', `
+-- The test p decides which side x goes to: h moves x,
+-- and the test is moved back along h.
+let split = /\\X. \\p:X -> Bool. \\x:X.
+  if p x then inl x as X + X else inr x as X + X
+`),
+  ex('systemf', 'pr-eq', 'Breaking parametricity', `
+-- eq [T] a b compares two values of any type T, like
+-- OCaml's (=). It is not part of System F.
+let pick = /\\X. \\x:X. \\y:X. \\z:X. if eq [X] x y then z else x
+pick [Nat] 2 2 7
+`),
+  ex('systemf', 'pr-eq-swap', 'A harmless comparison', `
+-- This function uses eq, but its result doesn't depend on it.
+let swap2 = /\\X. \\p:X * X. if eq [X] (fst p) (snd p) then p else (snd p, fst p)
+swap2 [Nat] (1, 2)
+`),
+  ex('systemf', 'pr-eq-dict', 'Passing the comparison', `
+-- Haskell's Eq a => a -> ...: the comparison is an argument.
+-- The free theorem says how it must be moved along h.
+let pick = /\\X. \\same:X -> X -> Bool. \\x:X. \\y:X. \\z:X.
+  if same x y then z else x
+pick [Nat] (eq [Nat]) 2 2 7
+`),
+  ex('systemf', 'pr-eq-choose', 'A comparison in disguise', `
+-- Which of the two inhabitants of Choose is this?
+type Choose = forall X. X -> X -> X
+let same = /\\X. \\x:X. \\y:X. if eq [X] x y then x else y
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

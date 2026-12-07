@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyRule, hint, isComplete, openNode, type GameNode, GAME_RULES } from './builder';
 import { decodeBool, decodeNumeral, deBruijn, readBack } from './church';
-import { type Strategy, run, step, STRATEGIES } from './eval';
+import { type Strategy, evaluate, run, step, STRATEGIES } from './eval';
 import { EXAMPLES, RULE_PUZZLES, SAFETY_PROGRAMS, exampleById } from './examples';
 import { parseProgram, parseTerm, parseType, tryParse } from './parser';
 import { print, printMarked, printProp, printSegments, printType } from './print';
@@ -14,6 +14,7 @@ import { type Term, type Type, Bool, Empty, Nat, alphaEq, app, arrow, freeVars, 
 import { checkProgram, derive, firstError, typeOf } from './typecheck';
 import { foldAliases } from './print';
 import { erase, substTy, substTyInTerm, tvar } from './syntax';
+import { etaReduce, formulaInline, freeTheorem, inhabitants, normalForm, printFormula, testTheorem, whichInhabitant } from './param';
 import { canonicalScheme, ftv, generate, globalSchemes, greek, inferProgram, inferTerm, isInstance, printScheme, solve, solvedType } from './infer';
 
 const defsOf = (src: string, level: 'untyped' | 'stlc' = 'untyped') => {
@@ -773,7 +774,7 @@ describe('System F (chapter 9)', () => {
       'sf-logic-id': ['∀A. A → A', 'ΛA. λa:A. a'],
       'sf-logic-bot': ['∀A. False → A', 'ΛA. λe:∀X. X. e [A]'],
     };
-    for (const e of EXAMPLES.filter((e) => e.level === 'systemf')) {
+    for (const e of EXAMPLES.filter((e) => e.level === 'systemf' && e.id.startsWith('sf-'))) {
       if (e.id === 'sf-wrong') { expect(typeIn(e.source)).toContain('error'); continue; }
       expect(typeIn(e.source), e.id).not.toContain('error');
       if (want[e.id]) {
@@ -804,5 +805,85 @@ describe('System F (chapter 9)', () => {
         expect(typeEq(typeOf(s.after, [], globals, undefined, F)!, T), `${id}: ${print(s.after)}`).toBe(true);
       }
     }
+  });
+});
+
+describe('chapter 10: parametricity', () => {
+  const F = { closedTypes: true };
+  const T = (s: string) => parseType(s, 'systemf');
+  const prog = (src: string) => {
+    const p = parseProgram(src, 'systemf');
+    return { p, defs: new Map(p.defs.map((d) => [d.name, d.term])), items: checkProgram(p, undefined, F) };
+  };
+
+  it('eq compares values of any type, and is typed ∀X. X → X → Bool', () => {
+    const { p, defs, items } = prog('let pick = /\\X. \\x:X. \\y:X. \\z:X. if eq [X] x y then z else x\npick [Nat] 2 2 7');
+    expect(printType(items[0].type!)).toBe('∀X. X → X → X → X');
+    expect(print(run(p.main!.term, 'cbv', defs).final)).toBe('7');
+    expect(print(evaluate(parseTerm('eq [Nat * Bool] (1, true) (1, false)', 'systemf')))).toBe('false');
+    const partial = run(parseTerm('eq [Nat] 1', 'systemf'), 'cbv');
+    expect(partial.outcome).toBe('value');
+    // the erased program runs too
+    expect(print(run(erase(p.main!.term), 'cbv', new Map([...defs].map(([x, t]) => [x, erase(t)]))).final)).toBe('7');
+  });
+
+  it('free theorems: functions as relations', () => {
+    expect(printFormula(freeTheorem('f', T('forall X. X -> X'))!)).toBe('for all types A, B and every function h : A → B,\nfor all x : A,\n    h (f x) = f (h x)');
+    expect(formulaInline(freeTheorem('f', T('forall X. X -> Nat'))!)).toBe('for all types A, B and every function h : A → B, for all x : A, f x = f (h x)');
+    // a contravariant argument: the function is composed with h
+    expect(formulaInline(freeTheorem('f', T('forall X. (X -> Bool) -> X -> Bool'))!)).toBe('for all types A, B and every function h : A → B, for all p : B → Bool and x : A, f (λa. p (h a)) x = f p (h x)');
+    // an argument of mixed variance: a hypothesis
+    const twice = freeTheorem('n', T('forall X. (X -> X) -> X -> X'))!;
+    expect(formulaInline(twice)).toBe('for all types A, B and every function h : A → B, for all p : A → A and q : B → B, if for all x : A, h (p x) = q (h x) then for all y : A, h (n p y) = n q (h y)');
+    // a ∀ inside: an arbitrary relation
+    expect(formulaInline(freeTheorem('f', T('forall X. (forall Y. Y -> X) -> X'))!)).toContain('every relation S between C and D');
+    expect(freeTheorem('f', T('Nat -> Nat'))).toBeNull();
+  });
+
+  it('every chapter 10 example is well typed', () => {
+    for (const e of EXAMPLES.filter((e) => e.id.startsWith('pr-'))) {
+      for (const it of prog(e.source).items) expect(it.type, `${e.id}: ${it.name}`).not.toBeNull();
+    }
+  });
+
+  it('free theorems hold for System F programs, and fail with eq', () => {
+    for (const id of ['pr-id', 'pr-swap', 'pr-const', 'pr-test', 'pr-mine', 'pr-eq-swap', 'pr-eq-choose']) {
+      const { defs, items } = prog(exampleById(id)!.source);
+      for (const it of items.filter((it) => it.name && it.type?.tag === 'Forall')) {
+        expect(testTheorem(freeTheorem(it.name!, it.type!, defs.keys())!, defs).status, `${id}: ${it.name}`).toBe('ok');
+      }
+    }
+    const { defs, items } = prog(exampleById('pr-eq')!.source);
+    const r = testTheorem(freeTheorem('pick', items[0].type!)!, defs);
+    expect(r.status).toBe('fail');
+    const { items: tw } = prog(exampleById('pr-twice')!.source);
+    expect(testTheorem(freeTheorem('twice', tw[0].type!)!, new Map()).status).toBe('untestable');
+  });
+
+  it('inhabitants: every term of a type, up to βη', () => {
+    const show = (s: string) => {
+      const r = inhabitants(T(s));
+      return [r.terms.map((t) => print(t)), r.complete, r.infinite];
+    };
+    expect(show('forall X. X -> X')).toEqual([['ΛX. λx:X. x'], true, false]);
+    expect(show('forall X. X -> X -> X')).toEqual([['ΛX. λx:X. λy:X. x', 'ΛX. λx:X. λy:X. y'], true, false]);
+    expect(show('forall X Y. X * Y -> Y * X')).toEqual([['ΛX Y. λp:X × Y. (snd p, fst p)'], true, false]);
+    expect(show('forall X Y. X -> Y')).toEqual([[], true, false]);
+    expect(show('forall X. (X -> X) -> X')).toEqual([[], true, false]);
+    const n = inhabitants(T('forall X. (X -> X) -> X -> X'), 5);
+    expect(n.infinite).toBe(true);
+    expect(n.terms.map((t) => print(erase(t)))).toEqual(['λf x. x', 'λf x. f x', 'λf x. f (f x)', 'λf x. f (f (f x))', 'λf x. f (f (f (f x)))']);
+    expect(inhabitants(T('forall X. X -> Nat')).error).toContain('Nat');
+    expect(inhabitants(T('forall X. X * X -> X * X')).terms.length).toBe(4);
+  });
+
+  it('matches a definition with the inhabitant it normalizes to', () => {
+    const { defs } = prog(exampleById('pr-mine')!.source);
+    const cands = inhabitants(T('forall X. X -> X -> X')).terms;
+    expect(['first', 'tricky', 'test'].map((x) => whichInhabitant(defs.get(x)!, cands, defs))).toEqual([0, 1, 1]);
+    const { defs: d2 } = prog(exampleById('pr-eq-choose')!.source);
+    expect(whichInhabitant(d2.get('same')!, cands, d2)).toBe(-1); // stuck on eq of two variables
+    expect(print(normalForm(parseTerm('(\\p:Nat * Nat. fst p) (1, 2)', 'systemf'), new Map())!)).toBe('1');
+    expect(print(etaReduce(parseTerm('\\x:Nat. f x', 'systemf', { open: true })))).toBe('f');
   });
 });
