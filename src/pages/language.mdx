@@ -14,7 +14,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | logic | 6 | λ, application, unit, pairs, sums, `let … in …` and `absurd`; types are propositions; no numbers, booleans, records or `fix` |
 | control | 7 | everything in data and logic, plus `callcc` |
 | ml | 8 | everything in data except records; annotations are optional, and types are inferred |
-| systemf | 9 | everything in data except records and `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations |
+| systemf | 9 | everything in data except records and `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations; `eq` (chapter 10) |
 
 ## Programs
 
@@ -126,6 +126,7 @@ The systemf level is System F (chapter 9): the data level without records and `f
 | `t [T]` | a type application: give the type `T` to `t` |
 | `forall X. T` or `∀X. T` | the type of type abstractions; `forall X Y. T` for two |
 | `type N = T` | an item that names a closed type; `N` can then be used in the types below it |
+| `eq [T] t u` | compares two values of any type `T`: `eq` has type `∀X. X → X → Bool`. Not part of System F: chapter 10 adds it to break parametricity |
 
 Type variables are capitalized names (`X`, `A`, `R`…), and every type variable in a type must be bound by a `forall` or by an enclosing `/\`.
 

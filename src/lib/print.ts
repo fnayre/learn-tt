@@ -98,6 +98,7 @@ function render(t: Term, opts: PrintOptions): string {
       case 'True': return 'true';
       case 'False': return 'false';
       case 'Zero': return '0';
+      case 'PolyEq': return 'eq';
       case 'Lam': {
         let s: string;
         if (t.ann) {

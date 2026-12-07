@@ -6,7 +6,7 @@
 // that justify it, outermost first, e.g. [E-App1, E-AppAbs].
 
 import { type Bugs, NO_BUGS } from './bugs';
-import { type Path, type Renaming, type Term, type Type, allNames, children, numeralValue, replaceAt, size, subst, substTyInTerm, subtermAt } from './syntax';
+import { type Path, type Renaming, type Term, type Type, allNames, alphaEq, erase, children, numeralValue, replaceAt, size, subst, substTyInTerm, subtermAt } from './syntax';
 
 /**
  * - `cbv`: call-by-value. Arguments are evaluated before the call; no evaluation under λ.
@@ -43,13 +43,23 @@ export interface Step {
 /** Values: λ-abstractions, booleans, numerals, unit, and pairs, injections and records of values. */
 export function isValue(t: Term): boolean {
   switch (t.tag) {
-    case 'Lam': case 'TAbs': case 'True': case 'False': case 'Zero': case 'Unit': return true;
+    case 'Lam': case 'TAbs': case 'True': case 'False': case 'Zero': case 'Unit': case 'PolyEq': return true;
+    case 'TApp': return t.fn.tag === 'PolyEq';
+    case 'App': return isEqFn(t.fn) && isValue(t.arg);
     case 'Succ': return numeralValue(t) !== null;
     case 'Pair': return isValue(t.fst) && isValue(t.snd);
     case 'Inl': case 'Inr': return isValue(t.arg);
     case 'Record': return t.fields.every((f) => isValue(f.term));
     default: return false;
   }
+}
+
+/** `eq` or `eq [T]`: the primitive equality, waiting for its arguments (chapter 10). */
+const isEqFn = (t: Term) => t.tag === 'PolyEq' || (t.tag === 'TApp' && t.fn.tag === 'PolyEq');
+
+/** Structural equality of two values, as `eq` computes it. Functions are compared by their code. */
+function sameValue(a: Term, b: Term): boolean {
+  return alphaEq(erase(a), erase(b));
 }
 
 interface Found { rules: string[]; path: Path; reduct: Term; renamings: Renaming[]; unfolded?: string; control?: 'capture' | 'abort' }
@@ -87,7 +97,7 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       bound.set(t.param, bound.get(t.param)! - 1);
       return r;
     }
-    case 'True': case 'False': case 'Zero': case 'Unit':
+    case 'True': case 'False': case 'Zero': case 'Unit': case 'PolyEq':
       return null;
     case 'App': {
       const { fn, arg } = t;
@@ -101,13 +111,21 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
           if (!isValue(fn)) return under('E-App1', 0);
           if (bugs.has('app-by-name') && fn.tag === 'Lam') return contract();
           if (!isValue(arg)) return under('E-App2', 1);
+          if (fn.tag === 'App' && isEqFn(fn.fn)) return here('E-Eq', sameValue(fn.arg, arg) ? { tag: 'True' } : { tag: 'False' });
           return fn.tag === 'Lam' ? contract() : null;
         case 'cbn':
+          if (fn.tag === 'App' && isEqFn(fn.fn)) {
+            if (!isValue(fn.arg)) return under('E-App1', 0);
+            if (!isValue(arg)) return under('E-App2', 1);
+            return here('E-Eq', sameValue(fn.arg, arg) ? { tag: 'True' } : { tag: 'False' });
+          }
           return fn.tag === 'Lam' ? contract() : under('E-App1', 0);
         case 'normal':
+          if (fn.tag === 'App' && isEqFn(fn.fn) && isValue(fn.arg) && isValue(arg)) return here('E-Eq', sameValue(fn.arg, arg) ? { tag: 'True' } : { tag: 'False' });
           return fn.tag === 'Lam' ? contract() : under('E-App1', 0) ?? under('E-App2', 1);
         case 'applicative':
-          return under('E-App1', 0) ?? under('E-App2', 1) ?? (fn.tag === 'Lam' ? contract() : null);
+          return under('E-App1', 0) ?? under('E-App2', 1) ?? (fn.tag === 'Lam' ? contract()
+            : fn.tag === 'App' && isEqFn(fn.fn) && isValue(fn.arg) && isValue(arg) ? here('E-Eq', sameValue(fn.arg, arg) ? { tag: 'True' } : { tag: 'False' }) : null);
       }
       return null;
     }
@@ -282,10 +300,10 @@ export function findStuck(t: Term, path: Path = [], bugs: Bugs = NO_BUGS): Path 
       if (t.tag === 'Pred' && t.arg.tag === 'Zero' && bugs.has('no-pred-zero')) return path;
       break;
     case 'App':
-      if (isValue(t.fn) && t.fn.tag !== 'Lam') return path;
+      if (isValue(t.fn) && t.fn.tag !== 'Lam' && !isEqFn(t.fn) && !(t.fn.tag === 'App' && isEqFn(t.fn.fn))) return path;
       break;
     case 'TApp':
-      if (isValue(t.fn) && t.fn.tag !== 'TAbs') return path;
+      if (isValue(t.fn) && t.fn.tag !== 'TAbs' && t.fn.tag !== 'PolyEq') return path;
       break;
     case 'Fst': case 'Snd':
       if (isValue(t.arg) && t.arg.tag !== 'Pair') return path;

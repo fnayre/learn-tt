@@ -45,7 +45,7 @@ export function substTypeInTerm(t: Term, name: string, U: Type): Term {
   const ty = (T: Type) => substType(T, name, U);
   const go = (t: Term): Term => {
     switch (t.tag) {
-      case 'Var': case 'True': case 'False': case 'Zero': case 'Unit': return t;
+      case 'Var': case 'True': case 'False': case 'Zero': case 'Unit': case 'PolyEq': return t;
       case 'Lam': return { ...t, ann: t.ann && ty(t.ann), body: go(t.body) };
       case 'App': return { tag: 'App', fn: go(t.fn), arg: go(t.arg) };
       case 'If': return { tag: 'If', cond: go(t.cond), then: go(t.then), else: go(t.else) };

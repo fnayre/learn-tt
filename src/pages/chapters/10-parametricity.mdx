@@ -1,0 +1,186 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 10-parametricity
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+import Proof from '../../components/Proof.astro';
+
+Here is a function, with its type but without its code:
+
+$$
+f : \forall X.\ X \to X
+$$
+
+What does it do? It receives a type $X$ and a value $x$ of that type. It knows nothing about $X$: not how to build a value of type $X$, not how to take one apart, not how to compare two of them. The only value of type $X$ it has is $x$, so that's what it returns. **Every function of this type is the identity.**
+
+In Java, the same type, `<T> T f(T x)`, says much less. The method can test `x instanceof String` and return something else for strings, return `null`, or throw an exception. Chapter 9 noted that a System F program can't ask what its type argument is, which is why types can be erased. This chapter is about the other consequence: since a polymorphic function must work *the same way* at every type, its type alone says a lot about what it does. Christopher Strachey called this kind of polymorphism **parametric** (1967), as opposed to **ad hoc** polymorphism, where the code depends on the type, like overloading. John Reynolds turned the intuition into a theorem (1983), and Philip Wadler showed how to read off a theorem about any function from its type alone: **theorems for free** (1989).
+
+## What a type allows
+
+Some types have so few inhabitants that you can list them all. A function of type $\forall X.\ X \to X \to X$ has two values of type $X$ and must return one of them: it is $\lambda x\, y.\ x$ or $\lambda x\, y.\ y$. A function of type $\forall X\, Y.\ X \times Y \to Y \times X$ can only swap. And $\forall X\, Y.\ X \to Y$ has no inhabitant at all: from an $X$, there's no way to make a $Y$. The **Inhabitants** tab lists the terms of each polymorphic type in the program:
+
+<Lab level="systemf" tabs="inhabit,types" example="pr-guess" examples="pr-guess,pr-mine,pr-church" />
+
+The terms are listed **up to βη**: two terms that compute the same thing are listed once. Every System F term has a normal form (chapter 9), and in the normal form of a term of these types, there's nothing left to compute: it can only take its arguments apart and apply them. Listing normal forms is proof search, the same as the prover of chapter 6. The tab looks for the η-long normal forms: each function is written with all the λs its type asks for, so $\lambda f.\ f$ is listed as $\lambda f.\ \lambda x.\ f\ x$.
+
+*Which one is it?* has three definitions of type `Choose`. However they compute, each one *behaves* as one of the two inhabitants: the tab normalizes the definition, and marks the inhabitant it is equal to. *Church encodings are exact* answers a question left open in chapter 9: are there values of type $\mathsf{CBool}$ that are not booleans? No: $\mathsf{CBool}$ has exactly two inhabitants, $\mathsf{tru}$ and $\mathsf{fls}$, and $\mathsf{CNat}$ has exactly one per number, the Church numerals. `Tree` is the type of binary trees with unlabeled leaves, and `Void` is falsity: it has no inhabitants.
+
+The tab handles types built from type variables, $\to$, $\times$ and $\mathsf{Unit}$. With $\mathsf{Nat}$ in the type, the list is usually infinite: $\forall X.\ X \to \mathsf{Nat}$ contains $\lambda x.\ 0$, $\lambda x.\ 1$, and so on. Then the type can't say *which* function it is, but it still says something: none of them can look at $x$, so each one is **constant**. That's a theorem about $f$, not a list. To get such theorems in general, Reynolds' idea is to read types as relations.
+
+## Types as relations
+
+Run the same polymorphic function at two types: $f\ [A]$ and $f\ [B]$. Since $f$ can't tell $A$ from $B$, it must treat them the same way: if it is given *corresponding* arguments, it must give corresponding results. Make "corresponding" precise with a relation $R$ between $A$ and $B$, a set of pairs $(a, b)$. For example, $A$ could be lists and $B$ arrays, with $R$ relating a list to the array that has the same elements: any sensible function on sequences must give corresponding results for both representations.
+
+Reynolds defines, for each type $T$, a relation $\llbracket T \rrbracket$ between its values, by induction on $T$. A type variable is interpreted by a relation $\rho(X)$, given in advance; a type without variables means equality:
+
+$$
+\begin{aligned}
+\llbracket X \rrbracket_\rho &= \rho(X) \qquad\qquad \llbracket \mathsf{Nat} \rrbracket_\rho = \{(n, n)\} \qquad\qquad \llbracket \mathsf{Bool} \rrbracket_\rho = \{(b, b)\} \\
+\llbracket A \times B \rrbracket_\rho &= \{ ((a, b), (a', b')) \mid (a, a') \in \llbracket A \rrbracket_\rho \text{ and } (b, b') \in \llbracket B \rrbracket_\rho \} \\
+\llbracket A \to B \rrbracket_\rho &= \{ (f, g) \mid \text{for all } (a, a') \in \llbracket A \rrbracket_\rho,\ (f\ a, g\ a') \in \llbracket B \rrbracket_\rho \} \\
+\llbracket \forall X.\ T \rrbracket_\rho &= \{ (f, g) \mid \text{for all types } A, B \text{ and every relation } R \text{ between } A \text{ and } B,\ (f\ [A], g\ [B]) \in \llbracket T \rrbracket_{\rho,\, X \mapsto R} \}
+\end{aligned}
+$$
+
+Two functions are related if they send related arguments to related results. Two polymorphic values are related if, at any two types, they are related for *every* way of relating those types.
+
+<Insight title="The abstraction theorem (Reynolds, 1983)">
+Every closed term is related to itself: if $\vdash t : T$, then $(t, t) \in \llbracket T \rrbracket$.
+</Insight>
+
+This is the formal version of "works the same way at every type", and it is called **parametricity**. Take $f : \forall X.\ X \to X$ again. Pick any type $A$, any value $a : A$, and relate $A$ to itself by the relation $R = \{(a, a)\}$, which holds of $a$ only. By the theorem, $(f, f) \in \llbracket \forall X.\ X \to X \rrbracket$, so $(f\ [A], f\ [A]) \in \llbracket X \to X \rrbracket_{X \mapsto R}$: $f$ maps arguments related by $R$ to results related by $R$. Now $(a, a) \in R$, so $(f\ [A]\ a, f\ [A]\ a) \in R$, which means $f\ [A]\ a = a$. Every function of this type is the identity, now as a theorem.
+
+<Proof title="Why the abstraction theorem holds (a sketch)">
+The relations $\llbracket T \rrbracket$ are a **logical relation**, like the sets $R_T$ of chapter 5: defined by induction on types, with functions relating related arguments to related results. The proof also follows chapter 5. Generalize the statement to open terms: if $\Gamma \vdash t : T$, then for every assignment $\rho$ of relations to the type variables in scope, and every two substitutions $\gamma, \gamma'$ that give related values to the variables of $\Gamma$, $(\gamma\, t, \gamma'\, t) \in \llbracket T \rrbracket_\rho$. Then go by induction on the typing derivation, with one case per rule:
+
+- **T-Var**: the values of a variable are related, by assumption.
+- **T-Abs** and **T-App**: exactly the definition of $\llbracket A \to B \rrbracket$. T-App applies related functions to related arguments; T-Abs extends $\gamma, \gamma'$ with any two related arguments, and uses the induction hypothesis on the body.
+- **T-TAbs**: for $\Lambda X.\ t$, given types $A, B$ and a relation $R$, extend $\rho$ with $X \mapsto R$, and use the induction hypothesis on $t$. The side condition that $X$ is not free in $\Gamma$ is what makes this possible: the values in $\gamma$ don't depend on how $X$ is interpreted.
+- **T-TApp**: from $(f, g) \in \llbracket \forall X.\ T \rrbracket_\rho$, instantiate the "every relation" with $R = \llbracket U \rrbracket_\rho$, and use $\llbracket [X := U]\,T \rrbracket_\rho = \llbracket T \rrbracket_{\rho,\, X \mapsto \llbracket U \rrbracket_\rho}$, which is proved by induction on $T$.
+- The rules for constants, pairs, `if`, `case` and arithmetic: their values are related to themselves, because a type without variables is equality.
+
+T-TApp is where impredicativity enters: $U$ can be any type, including a $\forall$ type, so $\llbracket \forall X.\ T \rrbracket$ must quantify over *all* relations, not only those of smaller types. It's the same move as Girard's candidates in chapter 9. Every rule of System F preserves the relations. To break parametricity, add a construct that doesn't: below, `eq`.
+</Proof>
+
+## Theorems for free
+
+The relations are general, but the most useful case is a function: take $R$ to be the graph of a function $h : A \to B$, that is, $(a, b) \in R$ when $h\ a = b$. Then $\llbracket X \to X \rrbracket_{X \mapsto h}$ relates $f$ and $g$ when, for all $a$, $h\ (f\ a) = g\ (h\ a)$. With $f$ and $g$ both instances of the same polymorphic function, that's an equation:
+
+$$
+\text{for every function } h : A \to B \text{ and every } a : A:\qquad h\ (f\ [A]\ a) = f\ [B]\ (h\ a)
+$$
+
+"Applying $h$ after $f$ is the same as applying $f$ after $h$." Wadler called these **free theorems**: you get one for every polymorphic function, without looking at its code. The **Free theorem** tab computes them. For each definition with a polymorphic type, it applies the definition of $\llbracket T \rrbracket$, with the type variables in front interpreted by functions $h, k, \ldots$, and simplifies. Then it *tests* the theorem: it takes every type to be $\mathsf{Nat}$, picks the functions $h$ among a few from $\mathsf{Nat}$ to $\mathsf{Nat}$, chooses the other variables at random, and runs both sides of each equation.
+
+<Lab level="systemf" tabs="theorem,types,run" example="pr-id" examples="pr-id,pr-swap,pr-const,pr-test,pr-twice" />
+
+- *The identity*: the theorem above.
+- *Swap* has two type variables, so two functions: swapping and then applying $h$ and $k$ to the components is the same as applying $h$ and $k$ and then swapping.
+- *Ignoring the argument*: $\mathsf{size}\ x = \mathsf{size}\ (h\ x)$ for every $h$. Take $h$ to be a constant function $\lambda y.\ x_0$: then $\mathsf{size}\ x = \mathsf{size}\ x_0$ for every $x$, so $\mathsf{size}$ is constant.
+- *Testing a value*: the argument `p : X → Bool` appears to the left of an arrow, so it is moved *backwards* along $h$: running `split` on $h\ x$ with the test $p$ is the same as running it on $x$ with the test $\lambda a.\ p\ (h\ a)$, then applying $h$ inside the result.
+- *Twice*: the argument `f : X → X` has $X$ on both sides of the arrow, so the relation isn't a function any more, and the theorem gets a hypothesis: if $h$ turns $p$ into $q$ ($h \circ p = q \circ h$), then $h$ turns $\mathsf{twice}\ p$ into $\mathsf{twice}\ q$. The tester can't check such theorems: random $p$ and $q$ almost never satisfy the hypothesis.
+
+The classic free theorems are about lists. The Lab's language has no type $\mathsf{List}\ X$ (it needs functions from types to types, chapter 12), but the theorems are as easy to derive. In Haskell notation:
+
+| The function's type | Its free theorem | For example |
+|---|---|---|
+| $\forall X.\ \mathsf{List}\ X \to \mathsf{List}\ X$ | $\mathsf{map}\ h\ (r\ xs) = r\ (\mathsf{map}\ h\ xs)$ | `reverse`, `tail`, `take 3`, `cycle` |
+| $\forall X.\ \mathsf{List}\ X \to \mathsf{Nat}$ | $\ell\ (\mathsf{map}\ h\ xs) = \ell\ xs$ | `length` |
+| $\forall X.\ (X \to \mathsf{Bool}) \to \mathsf{List}\ X \to \mathsf{List}\ X$ | $\mathsf{map}\ h\ (f\ (p \circ h)\ xs) = f\ p\ (\mathsf{map}\ h\ xs)$ | `filter`, `takeWhile` |
+| $\forall X.\ \mathsf{List}\ (\mathsf{List}\ X) \to \mathsf{List}\ X$ | $\mathsf{map}\ h\ (c\ xss) = c\ (\mathsf{map}\ (\mathsf{map}\ h)\ xss)$ | `concat` |
+| $\forall X.\ (X \to X \to \mathsf{Bool}) \to \mathsf{List}\ X \to \mathsf{List}\ X$ | if $\mathit{le}\ x\ y = \mathit{le}'\ (h\ x)\ (h\ y)$, then $\mathsf{map}\ h\ (s\ \mathit{le}\ xs) = s\ \mathit{le}'\ (\mathsf{map}\ h\ xs)$ | `sortBy` |
+
+The first line says: a function of type $\forall X.\ \mathsf{List}\ X \to \mathsf{List}\ X$ can only *rearrange* its input: drop, duplicate and reorder elements, in a way that depends only on the length of the list. So it commutes with $\mathsf{map}$. The last line says a sorting function commutes with any $h$ that preserves the order.
+
+<Insight title="What free theorems are used for">
+**Optimization.** GHC's "short-cut fusion" rewrites $\mathsf{foldr}\ c\ n\ (\mathsf{build}\ g)$ into $g\ c\ n$, which avoids building an intermediate list. The rewrite is correct because of the free theorem of $g : \forall X.\ (A \to X \to X) \to X \to X$ (Gill, Launchbury and Peyton Jones, 1993).
+
+**Testing.** To test a property of a polymorphic function, it is enough to test it at one well-chosen type: parametricity transfers the result to every other type (Bernardy, Jansson and Claessen, 2010).
+
+**Reasoning.** A type is a specification that the compiler checks. A function `f :: [a] -> [a]` can't invent elements, so any element of its result occurs in its input, whatever the code says.
+</Insight>
+
+## Breaking parametricity
+
+Parametricity is a property of the whole language: a single construct that looks at the values of an unknown type breaks it for every program. Here is one: `eq [T] a b` compares two values of any type, like OCaml's polymorphic `(=)`, Java's `equals` or JavaScript's `===`. Its type is $\forall X.\ X \to X \to \mathsf{Bool}$, and it isn't part of System F: the Lab accepts it at the systemf level for the sake of this section.
+
+<Lab level="systemf" tabs="theorem,run,inhabit" example="pr-eq" examples="pr-eq,pr-eq-swap,pr-eq-choose,pr-eq-dict" />
+
+`pick` has the type of a function that returns one of its three arguments, which it does. But it chooses by comparing $x$ and $y$, and $h$ can make different values equal. The tester finds such an $h$: the free theorem fails. The abstraction theorem has no case for `eq`, and it can't have one: $(\mathsf{eq}, \mathsf{eq}) \in \llbracket \forall X.\ X \to X \to \mathsf{Bool} \rrbracket$ would say that for every relation $R$, if $a\ R\ b$ and $a'\ R\ b'$, then $a = a'$ exactly when $b = b'$. That fails for every relation that relates two different values to the same one.
+
+Using `eq` doesn't always break the theorem. In *A harmless comparison*, `swap2` compares the components but swaps them either way: when they are equal, swapping changes nothing. In *A comparison in disguise*, `same` returns $x$ if $x = y$, and $y$ otherwise, so it always returns $y$. Parametricity is about what a function does, not about how it is written, but the Inhabitants tab can't see that: it doesn't evaluate `eq` on unknown values.
+
+*Passing the comparison* is how Haskell keeps parametricity with equality: the type `Eq a => a -> a -> a -> a` means that the comparison is an extra argument, of type $X \to X \to \mathsf{Bool}$. That type appears in the free theorem, which now says to compare the values $h\ x$ and $h\ y$ instead of $x$ and $y$.
+
+Real languages have many such leaks, and each one weakens the free theorems:
+
+- **Reflection and type tests.** Java's `instanceof` and `getClass()`, C#'s `typeof(T)` (.NET keeps type arguments at run time), Go's type switches on a value of type `any`, and TypeScript's `typeof x === 'number'`. Each lets a generic function behave differently at one type.
+- **Polymorphic equality, comparison and hashing**, as in OCaml and Java: `pick` above.
+- **Non-termination and exceptions.** With `fix` or `throw`, $\forall X.\ X \to X$ also contains a function that never returns. Free theorems then only hold for functions $h$ that preserve non-termination ($h$ must be *strict*). Haskell's `seq`, which can tell a non-terminating value from a function, weakens them further (Johann and Voigtländer, 2004).
+- **Unsafe casts**: `Obj.magic` in OCaml, `unsafeCoerce` in Haskell, a cast from `Object` in Java. They inhabit $\forall X\, Y.\ X \to Y$, which System F proves empty.
+
+Haskell's answer to type tests is to make them visible in the type: a function that uses the class `Typeable a` has that constraint in its type, and its free theorem is adjusted accordingly, like `Eq a` above.
+
+## Abstraction
+
+Reynolds' 1983 paper is called *Types, Abstraction and Parametric Polymorphism*, and abstraction was his motivation. A program that uses a data structure through an interface, without knowing its representation, is polymorphic in the representation. Then, by the abstraction theorem, replacing one representation by another, related to it, can't change what the program computes. That's **representation independence**: a queue as a list, or as a pair of lists, gives the same results to every client that only uses the queue operations. Chapter 11 makes this precise with existential types, whose free theorem is exactly representation independence.
+
+Parametricity also has a security reading. A function of type $\forall X.\ X \times \mathsf{Nat} \to \mathsf{Nat}$ receives a secret of type $X$ and a public number. Its free theorem says that its result can't depend on the secret: the program is **noninterferent**, the property that information-flow type systems enforce (Bowman and Ahmed, 2015).
+
+<Exercise n="1" title="Always the same choice">
+The text showed, with the relation $\{(a, a)\}$, that every $f : \forall X.\ X \to X$ is the identity. For $f : \forall X.\ X \to X \to X$, use the abstraction theorem twice:
+
+1. With the relation $R = \{(x, x), (y, y)\}$ on a type $A$, show that $f\ [A]\ x\ y$ is $x$ or $y$.
+2. With the relation $R = \{(x, \mathsf{true}), (y, \mathsf{false})\}$ between $A$ and $\mathsf{Bool}$, show that if $f\ [\mathsf{Bool}]\ \mathsf{true}\ \mathsf{false} = \mathsf{true}$, then $f\ [A]\ x\ y = x$ for every type $A$ and all $x, y$, and otherwise it's always $y$.
+
+<Fragment slot="solution">
+1. By the theorem, $(f\ [A], f\ [A]) \in \llbracket X \to X \to X \rrbracket_{X \mapsto R}$. Since $(x, x) \in R$ and $(y, y) \in R$, $(f\ [A]\ x\ y, f\ [A]\ x\ y) \in R$: the result is a value related to itself by $R$, so it's $x$ or $y$.
+2. Now $(f\ [A], f\ [\mathsf{Bool}]) \in \llbracket X \to X \to X \rrbracket_{X \mapsto R}$, and $(x, \mathsf{true}), (y, \mathsf{false}) \in R$, so $(f\ [A]\ x\ y,\ f\ [\mathsf{Bool}]\ \mathsf{true}\ \mathsf{false}) \in R$. If the right side is $\mathsf{true}$, the left side is related to $\mathsf{true}$, so it's $x$. (If $x = y$, both answers are the same.) The choice is made once, at $\mathsf{Bool}$, for all types: that's why the Inhabitants tab finds exactly two terms.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Church numerals are numerals">
+Let $n : \forall X.\ (X \to X) \to X \to X$, and let $k = n\ [\mathsf{Nat}]\ (\lambda m.\ \mathsf{succ}\ m)\ 0$. Use the free theorem of *Twice* (it holds for every term of this type) to show that $n\ [B]\ q\ b = q^k\ b$ for every type $B$, every $q : B \to B$ and every $b : B$. So $n$ behaves as the Church numeral $k$.
+
+<Fragment slot="solution">
+Take $A = \mathsf{Nat}$, $p = \lambda m.\ \mathsf{succ}\ m$, and $h : \mathsf{Nat} \to B$ defined by $h\ m = q^m\ b$. The hypothesis holds: $h\ (p\ m) = q^{m+1}\ b = q\ (h\ m)$. So $h\ (n\ p\ 0) = n\ q\ (h\ 0)$. The left side is $h\ k = q^k\ b$, and the right side is $n\ q\ b$. This is the general argument behind *Church encodings are exact*: with infinitely many inhabitants, the Inhabitants tab can only show the beginning of the list.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Sorting two values">
+In the Lab, define `sort2 : forall X. (X -> X -> Bool) -> X * X -> X * X`, which returns the two values in order, according to the comparison it is given. Look at its free theorem: what does it say about $h$ and the comparison? Can the tester check it?
+
+<Fragment slot="solution">
+`let sort2 = /\X. \le:X -> X -> Bool. \p:X * X. if le (fst p) (snd p) then p else (snd p, fst p)`. The comparison has $X$ only to the left of arrows, so it is moved back along $h$, as with `eq` in *Passing the comparison*: sorting $(h\ x, h\ y)$ with $\mathit{le}$ is the same as sorting $(x, y)$ with $\lambda a\, b.\ \mathit{le}\ (h\ a)\ (h\ b)$ and applying $h$ to both components. Taking $\mathit{le}'$ on $A$ with $\mathit{le}'\ a\ b = \mathit{le}\ (h\ a)\ (h\ b)$, this is the theorem from the table, for lists of length 2. The tester does check this one: there is no hypothesis, because the comparison on $A$ is defined from the one on $B$.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Two secrets">
+A function of type $\forall X.\ X \times X \to \mathsf{Nat}$ receives two secrets. Using `eq`, write one that tells whether they are equal. Which free theorem does it break? Without `eq`, what can such a function compute?
+
+<Fragment slot="solution">
+`let leak = /\X. \p:X * X. if eq [X] (fst p) (snd p) then 1 else 0`. Its free theorem, $\mathit{leak}\ (x, y) = \mathit{leak}\ (h\ x, h\ y)$, fails when $x \ne y$ and $h$ makes them equal. Without `eq`, the theorem holds, and with a constant function $h$ (into $\mathsf{Unit}$, say) it says that the result is the same for all secrets: the function is constant.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- John C. Reynolds, *Types, Abstraction and Parametric Polymorphism* (1983): the relational interpretation and the abstraction theorem.
+- Philip Wadler, *Theorems for free!* (1989): free theorems, with many examples about lists.
+- Christopher Strachey, *Fundamental Concepts in Programming Languages* (1967): parametric and ad hoc polymorphism.
+- Robert Harper, *Practical Foundations for Programming Languages*, the chapter on parametricity.
+- Andrew Gill, John Launchbury and Simon Peyton Jones, *A Short Cut to Deforestation* (1993).
+- Jean-Philippe Bernardy, Patrik Jansson and Koen Claessen, *Testing Polymorphic Properties* (2010).
+- Patricia Johann and Janis Voigtländer, *Free Theorems in the Presence of seq* (2004).
+- William J. Bowman and Amal Ahmed, *Noninterference for Free* (2015).
+- John C. Reynolds, *Polymorphism is not Set-Theoretic* (1984): why the relations can't be replaced by sets.
+</Deeper>
+
+<InTheCode>
+- `src/lib/param.ts`: `freeTheorem` builds the relation of a type, with functions for the outer ∀s and arbitrary relations for the inner ones; `testTheorem` runs it on random arguments; `inhabitants` enumerates η-long normal forms, with loop checks to decide whether there are infinitely many; `normalForm` and `whichInhabitant` match a definition with an inhabitant.
+- `src/lib/eval.ts`: E-Eq, the rule of `eq`, which compares two values.
+- `src/lib/typecheck.ts`: T-Eq.
+</InTheCode>

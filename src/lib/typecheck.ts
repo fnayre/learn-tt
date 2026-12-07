@@ -45,6 +45,9 @@ export type Globals = ReadonlyMap<string, Type | null>;
 
 const show = printType;
 
+/** The type of the primitive `eq` (chapter 10): ∀X. X → X → Bool. */
+export const EQ_TYPE: Type = { tag: 'Forall', name: 'X', body: arrow(tvar('X'), arrow(tvar('X'), Bool)) };
+
 /** Build the derivation of Γ ⊢ t : T. `bugs` enables deliberately wrong rules (see bugs.ts). */
 export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS, opts: CheckOptions = {}): Derivation {
   const go = (t: Term, ctx: Ctx): Derivation => {
@@ -65,6 +68,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
       case 'False': return node('T-False', Bool);
       case 'Zero': return node('T-Zero', Nat);
       case 'Unit': return node('T-Unit', Unit);
+      case 'PolyEq': return node('T-Eq', EQ_TYPE);
 
       case 'Succ': case 'Pred': case 'IsZero': {
         const rule = t.tag === 'Succ' ? 'T-Succ' : t.tag === 'Pred' ? 'T-Pred' : 'T-IsZero';

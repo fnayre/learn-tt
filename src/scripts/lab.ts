@@ -13,12 +13,13 @@ import { CpsError, cps, runnable, substType, withIdentity } from '../lib/cps';
 import { type Constraint, type Constraints, type MLItem, type Solution, canonicalScheme, ftv, generate, globalSchemes, inferProgram, printScheme, solve, solvedType } from '../lib/infer';
 import { type Level, type Path, type Term, type Type, Empty, erase, replaceAt, typeEq } from '../lib/syntax';
 import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
+import { freeTheorem, inhabitants, printFormula, testTheorem, whichInhabitant } from '../lib/param';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, renderTree, stepView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
   logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'], ml: ['types', 'unify', 'tree', 'run'],
@@ -159,7 +160,7 @@ class Lab extends HTMLElement {
       this.editor.decorate(ann, new Map([[res.error.line, 'cm-line-error']]));
     } else {
       this.program = res.program;
-      const typed = this.level !== 'untyped' && (this.tabs.includes('types') || this.tabs.includes('tree'));
+      const typed = this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit'].some((t) => this.tabs.includes(t as Tab));
       this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program)
         : checkProgram(res.program, undefined, { closedTypes: this.level === 'systemf' });
       const ann = new Map<number, Annotation>();
@@ -205,6 +206,8 @@ class Lab extends HTMLElement {
       case 'cps': return this.renderCps();
       case 'unify': return this.renderUnify();
       case 'erase': return this.renderErase();
+      case 'theorem': return this.renderTheorem();
+      case 'inhabit': return this.renderInhabitants();
     }
   }
 
@@ -523,6 +526,91 @@ class Lab extends HTMLElement {
         : r1.steps.length - typeSteps === r2.steps.length
           ? `✓ The erased program computes the erasure of the same result, in ${typeSteps} fewer step${typeSteps === 1 ? '' : 's'}: the E-TAppTAbs steps, which only pass types around, disappear.`
           : `✓ The erased program computes the erasure of the same result, in ${r2.steps.length} steps instead of ${r1.steps.length}.`));
+  }
+
+  // ---------- Free theorem: what the type of a definition says about it ----------
+
+  private renderTheorem() {
+    const items = this.checked.filter((it) => it.name && it.type?.tag === 'Forall');
+    if (!items.length) {
+      this.panel.append(h('p', { class: 'hint' }, this.checked.some((it) => !it.type)
+        ? 'Fix the type errors first.'
+        : 'Define something with a polymorphic type (a ∀ in front) to see its free theorem.'));
+      return;
+    }
+    const names = this.program!.defs.map((d) => d.name);
+    for (const it of items) {
+      const f = freeTheorem(it.name!, it.type!, names)!;
+      const box = h('div', { class: 'theorem' },
+        h('p', { class: 'termhead' }, h('strong', {}, it.name!), ' : ', h('code', {}, printType(this.fold(it.type!)))),
+        h('pre', { class: 'term formula' }, printFormula(f)));
+      const r = testTheorem(f, this.defs);
+      if (r.status === 'ok') {
+        box.append(h('p', { class: 'good small' }, `✓ Tested with every type at Nat, the functions h among a few from Nat to Nat, and random arguments: it held in all ${r.trials} cases.`));
+      } else if (r.status === 'fail') {
+        const uses = JSON.stringify(this.program!.defs.find((d) => d.name === it.name)?.term ?? '').includes('PolyEq');
+        box.append(h('div', { class: 'outcome' },
+          h('p', { class: 'status bad' }, '✗ The theorem fails'),
+          h('p', {}, 'With every type at Nat and ', ...r.assignment.flatMap(({ name, value }, i) => [i ? ', ' : '', h('code', {}, `${name} = ${value}`)]), ':'),
+          h('div', { class: 'term' }, r.equation),
+          h('p', {}, 'The left side computes ', h('code', {}, r.left), ' and the right side ', h('code', {}, r.right), '. ',
+            uses ? `${it.name} is not parametric: it uses eq, which looks at the values of type X.` : `${it.name} is not parametric.`)));
+      } else {
+        box.append(h('p', { class: 'muted small' }, r.status === 'untestable' ? `Not tested automatically: ${r.reason}.` : r.message));
+      }
+      this.panel.append(box);
+    }
+    this.panel.append(h('p', { class: 'hint' }, 'The types A, B, … and the functions h, k, … are arbitrary. Type arguments are left out: f x stands for f [A] x on the left of an equation, and f [B] x on the right.'));
+  }
+
+  // ---------- Inhabitants: every term of a type ----------
+
+  private renderInhabitants() {
+    const groups: { title: string; type: Type; defs: { name: string; term: Term }[] }[] = [];
+    for (const a of this.program!.types ?? []) groups.push({ title: a.name, type: a.type, defs: [] });
+    for (const it of this.checked) {
+      if (!it.name || it.type?.tag !== 'Forall') continue;
+      const term = this.program!.defs.find((d) => d.name === it.name)!.term;
+      const g = groups.find((g) => typeEq(g.type, it.type!));
+      if (g) g.defs.push({ name: it.name, term });
+      else groups.push({ title: it.name, type: it.type, defs: [{ name: it.name, term }] });
+    }
+    if (!groups.length) {
+      this.panel.append(h('p', { class: 'hint' }, 'Write a polymorphic type, as type T = forall X. …, or a definition with a polymorphic type, to see the terms of its type.'));
+      return;
+    }
+    for (const g of groups) {
+      const inh = inhabitants(g.type);
+      const isAlias = !g.defs.some((d) => d.name === g.title);
+      const box = h('div', { class: 'theorem' },
+        h('p', { class: 'termhead' }, h('strong', {}, g.title), isAlias ? ' = ' : ' : ', h('code', {}, printType(isAlias ? g.type : this.fold(g.type)))));
+      if (inh.error) {
+        box.append(h('p', { class: 'muted small' }, `Not available: ${inh.error}.`));
+        this.panel.append(box);
+        continue;
+      }
+      const marks = g.defs.map((d) => ({ name: d.name, i: whichInhabitant(d.term, inh.terms, this.defs) }));
+      const n = inh.terms.length;
+      box.append(h('p', {}, !n ? 'No closed term has this type.'
+        : inh.complete ? `${n === 1 ? 'Exactly one term has' : `Exactly ${n} terms have`} this type, up to βη:`
+        : inh.infinite ? `Infinitely many terms have this type. The ${n} smallest:`
+        : `At least ${n} terms have this type:`));
+      if (n) {
+        const ol = h('ol', { class: 'inhabitants' });
+        for (const [i, t] of inh.terms.entries()) {
+          const mine = marks.filter((m) => m.i === i).map((m) => m.name);
+          ol.append(h('li', { class: mine.length ? 'picked' : '' }, h('code', {}, print(t)), mine.length ? h('span', { class: 'good small' }, `  ← ${mine.join(', ')}`) : ''));
+        }
+        box.append(ol);
+      }
+      for (const m of marks) {
+        if (m.i < 0) box.append(h('p', { class: 'small' }, h('strong', {}, m.name), inh.complete
+          ? ' is none of these: it must use something outside System F, like eq.'
+          : ' is not among those shown.'));
+      }
+      this.panel.append(box);
+    }
+    this.panel.append(h('p', { class: 'hint' }, 'Terms are listed in normal form, with every λ the type asks for (η-long). A definition is matched with the term it normalizes to.'));
   }
 
   // ---------- Unify: constraints, then unification step by step ----------

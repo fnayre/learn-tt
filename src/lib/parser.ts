@@ -48,7 +48,7 @@ const KEYWORDS: Record<Level, Set<string>> = {
   logic: new Set(['let', 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'absurd']),
   control: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix', 'absurd', 'callcc']),
   ml: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix']),
-  systemf: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'forall', 'type']),
+  systemf: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'forall', 'type', 'eq']),
 };
 
 /** The keywords of a level (for syntax highlighting). */
@@ -360,6 +360,7 @@ class Parser {
     if (this.is('true')) { this.next(); return { tag: 'True' }; }
     if (this.is('false')) { this.next(); return { tag: 'False' }; }
     if (this.data && this.is('unit')) { this.next(); return { tag: 'Unit' }; }
+    if (this.level === 'systemf' && this.is('eq')) { this.next(); return { tag: 'PolyEq' }; }
     if (this.records && this.is('{')) {
       this.next();
       const fields: { label: string; term: Term }[] = [];
@@ -395,7 +396,7 @@ const UNARY_CONTROL = [...UNARY_DATA, ['callcc', 'CallCC']] as const;
 const ATOM_KEYWORDS_CONTROL = [...ATOM_KEYWORDS_DATA, 'callcc'];
 const ATOM_KEYWORDS_LOGIC = ['(', 'unit', 'fst', 'snd'];
 const ATOM_KEYWORDS_ML = [...ATOM_KEYWORDS, 'unit', 'fst', 'snd', 'fix'];
-const ATOM_KEYWORDS_F = [...ATOM_KEYWORDS, 'unit', 'fst', 'snd'];
+const ATOM_KEYWORDS_F = [...ATOM_KEYWORDS, 'unit', 'fst', 'snd', 'eq'];
 const UNARY_F = [...UNARY, ['fst', 'Fst'], ['snd', 'Snd']] as const;
 
 function describe(t: Token): string {
