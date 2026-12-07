@@ -149,7 +149,7 @@ function render(t: Term, opts: PrintOptions): string {
         const params = [t.param];
         let body = t.body, bodyPath = [...path, 0];
         while (body.tag === 'TAbs' && !isMark(bodyPath)) { params.push(body.param); body = body.body; bodyPath = [...bodyPath, 0]; }
-        const s = `${opts.ascii ? '/\\' : 'Λ'}${params.join(' ')}. ${go(body, 0, bodyPath)}`;
+        const s = `${opts.ascii ? 'forall ' : 'Λ'}${params.join(' ')}. ${go(body, 0, bodyPath)}`;
         return prec > 0 ? `(${s})` : s;
       }
       case 'TApp': {

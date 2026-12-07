@@ -424,30 +424,30 @@ d4
   // ---------- chapter 9: System F ----------
   ex('systemf', 'sf-id', 'The polymorphic identity', `
 -- One identity function for every type X. To use it, first give it a type.
-let id = /\\X. \\x:X. x
+let id = forall X. \\x:X. x
 (id [Nat] 3, id [Bool] true)
 `),
   ex('systemf', 'sf-rank2', 'A polymorphic argument', `
 -- Rejected in chapter 8: f is used at two types. Here f's type says
 -- that it must work at every type.
 let both = \\f:(forall X. X -> X). (f [Nat] 1, f [Bool] true)
-both (/\\X. \\x:X. x)
+both (forall X. \\x:X. x)
 `),
   ex('systemf', 'sf-twice', 'Twice, for every type', `
-let twice = /\\X. \\f:X -> X. \\x:X. f (f x)
+let twice = forall X. \\f:X -> X. \\x:X. f (f x)
 (twice [Nat] (\\n:Nat. succ n) 0, twice [Bool] (\\b:Bool. if b then false else true) true)
 `),
   ex('systemf', 'sf-wrong', 'Forgetting the type argument', `
 -- id is a type abstraction: it must be applied to a type before a value.
-let id = /\\X. \\x:X. x
+let id = forall X. \\x:X. x
 id 3
 `),
   ex('systemf', 'sf-bool', 'Church booleans', `
 -- A boolean chooses between two things, of any type X.
 type CBool = forall X. X -> X -> X
-let tru = /\\X. \\t:X. \\f:X. t
-let fls = /\\X. \\t:X. \\f:X. f
-let not = \\b:CBool. /\\X. \\t:X. \\f:X. b [X] f t
+let tru = forall X. \\t:X. \\f:X. t
+let fls = forall X. \\t:X. \\f:X. f
+let not = \\b:CBool. forall X. \\t:X. \\f:X. b [X] f t
 let and = \\a:CBool. \\b:CBool. a [CBool] b fls
 let toBool = \\b:CBool. b [Bool] true false
 toBool (and tru (not fls))
@@ -455,9 +455,9 @@ toBool (and tru (not fls))
   ex('systemf', 'sf-nat', 'Church numerals', `
 -- n iterates a function n times, on any type X.
 type CNat = forall X. (X -> X) -> X -> X
-let zero = /\\X. \\s:X -> X. \\z:X. z
-let csucc = \\n:CNat. /\\X. \\s:X -> X. \\z:X. s (n [X] s z)
-let plus = \\m:CNat. \\n:CNat. /\\X. \\s:X -> X. \\z:X. m [X] s (n [X] s z)
+let zero = forall X. \\s:X -> X. \\z:X. z
+let csucc = \\n:CNat. forall X. \\s:X -> X. \\z:X. s (n [X] s z)
+let plus = \\m:CNat. \\n:CNat. forall X. \\s:X -> X. \\z:X. m [X] s (n [X] s z)
 let times = \\m:CNat. \\n:CNat. m [CNat] (plus n) zero
 let exp = \\m:CNat. \\n:CNat. n [CNat] (times m) (csucc zero)
 let toNat = \\n:CNat. n [Nat] (\\k:Nat. succ k) 0
@@ -468,8 +468,8 @@ toNat (exp two three)
   ex('systemf', 'sf-pred', 'The predecessor', `
 -- Iterate on pairs: (0, 0), (0, 1), (1, 2), …, (n-1, n). Keep the first.
 type CNat = forall X. (X -> X) -> X -> X
-let zero = /\\X. \\s:X -> X. \\z:X. z
-let csucc = \\n:CNat. /\\X. \\s:X -> X. \\z:X. s (n [X] s z)
+let zero = forall X. \\s:X -> X. \\z:X. z
+let csucc = \\n:CNat. forall X. \\s:X -> X. \\z:X. s (n [X] s z)
 let cpred = \\n:CNat. fst (n [CNat * CNat] (\\p:CNat * CNat. (snd p, csucc (snd p))) (zero, zero))
 let toNat = \\n:CNat. n [Nat] (\\k:Nat. succ k) 0
 toNat (cpred (csucc (csucc (csucc zero))))
@@ -477,8 +477,8 @@ toNat (cpred (csucc (csucc (csucc zero))))
   ex('systemf', 'sf-list', 'Lists', `
 -- A list is its own fold: give it what to do with each element, and with the end.
 type List = forall R. (Nat -> R -> R) -> R -> R
-let nil = /\\R. \\c:Nat -> R -> R. \\n:R. n
-let cons = \\h:Nat. \\t:List. /\\R. \\c:Nat -> R -> R. \\n:R. c h (t [R] c n)
+let nil = forall R. \\c:Nat -> R -> R. \\n:R. n
+let cons = \\h:Nat. \\t:List. forall R. \\c:Nat -> R -> R. \\n:R. c h (t [R] c n)
 let length = \\l:List. l [Nat] (\\h:Nat. \\k:Nat. succ k) 0
 let isEmpty = \\l:List. l [Bool] (\\h:Nat. \\b:Bool. false) true
 let incr = \\l:List. l [List] (\\h:Nat. \\t:List. cons (succ h) t) nil
@@ -489,36 +489,36 @@ let head = \\l:List. l [Nat] (\\h:Nat. \\k:Nat. h) 0
 -- λx. x x has a type in System F: if x is polymorphic, it can be
 -- instantiated at its own type.
 let self = \\x:(forall X. X -> X). x [forall X. X -> X] x
-self (/\\X. \\x:X. x)
+self (forall X. \\x:X. x)
 `),
   ex('systemf', 'sf-ack', "Ackermann's function", `
 -- Iterate at the type CNat -> CNat: a function that no simply typed
 -- program can define. ack 2 2 = 7.
 type CNat = forall X. (X -> X) -> X -> X
-let zero = /\\X. \\s:X -> X. \\z:X. z
-let csucc = \\n:CNat. /\\X. \\s:X -> X. \\z:X. s (n [X] s z)
+let zero = forall X. \\s:X -> X. \\z:X. z
+let csucc = \\n:CNat. forall X. \\s:X -> X. \\z:X. s (n [X] s z)
 let ack = \\m:CNat. m [CNat -> CNat] (\\f:CNat -> CNat. \\n:CNat. n [CNat] f (f (csucc zero))) csucc
 let toNat = \\n:CNat. n [Nat] (\\k:Nat. succ k) 0
 let two = csucc (csucc zero)
 toNat (ack two two)
 `),
   ex('systemf', 'sf-logic-id', 'A proof of ∀A. A → A', `
-/\\A. \\a:A. a
+forall A. \\a:A. a
 `),
   ex('systemf', 'sf-logic-bot', 'Falsity is ∀X. X', `
 -- ⊥ is "every proposition is true". From it, prove any A.
 type False = forall X. X
-/\\A. \\e:False. e [A]
+forall A. \\e:False. e [A]
 `),
   ex('systemf', 'sf-logic-and', 'Conjunction without ∧', `
 -- A ∧ B is "every C that follows from A and B holds".
 -- This proves that ∧, defined this way, commutes.
-/\\A B. \\p:(forall C. (A -> B -> C) -> C).
-  p [forall C. (B -> A -> C) -> C] (\\a:A. \\b:B. /\\C. \\k:B -> A -> C. k b a)
+forall A B. \\p:(forall C. (A -> B -> C) -> C).
+  p [forall C. (B -> A -> C) -> C] (\\a:A. \\b:B. forall C. \\k:B -> A -> C. k b a)
 `),
   ex('systemf', 'sf-logic-or', 'Disjunction without ∨', `
 -- A ∨ B is "every C that follows from A and from B holds".
-/\\A B. \\a:A. /\\C. \\l:A -> C. \\r:B -> C. l a
+forall A B. \\a:A. forall C. \\l:A -> C. \\r:B -> C. l a
 `),
 ];
 

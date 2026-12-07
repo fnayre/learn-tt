@@ -729,13 +729,15 @@ describe('System F (chapter 9)', () => {
   };
 
   it('parses Λ, type application, ∀ and type abbreviations, and prints them back', () => {
-    const t = parseTerm('/\\X Y. \\f:forall Z. Z -> X. f [Y]', 'systemf');
+    const t = parseTerm('forall X Y. \\f:forall Z. Z -> X. f [Y]', 'systemf');
     expect(print(t)).toBe('ΛX Y. λf:∀Z. Z → X. f [Y]');
-    expect(print(t, { ascii: true })).toBe('/\\X Y. \\f:forall Z. Z -> X. f [Y]');
+    expect(print(t, { ascii: true })).toBe('forall X Y. \\f:forall Z. Z -> X. f [Y]');
     expect(printType(parseType('(forall X. X) -> forall Y. Y * Y', 'systemf'))).toBe('(∀X. X) → ∀Y. Y × Y');
-    const p = parseProgram('type T = forall X. X -> X\nlet id = /\\X. \\x:X. x\nid [T] id', 'systemf');
+    const p = parseProgram('type T = forall X. X -> X\nlet id = forall X. \\x:X. x\nid [T] id', 'systemf');
     expect(p.types?.map((a) => a.name)).toEqual(['T']);
     expect(tryParse('type T = X -> X', 'systemf').ok).toBe(false);
+    expect(print(parseTerm('/\\X. \\x:X. x', 'systemf'))).toBe('ΛX. λx:X. x'); // the older notation still works
+    expect(print(parseTerm('∀X. \\x:X. x', 'systemf'))).toBe('ΛX. λx:X. x');
   });
 
   it('types are equal up to the names of bound variables', () => {
@@ -746,17 +748,17 @@ describe('System F (chapter 9)', () => {
   it('substitution of types avoids capture', () => {
     const T = parseType('forall Y. X -> Y', 'systemf');
     expect(printType(substTy(T, 'X', tvar('Y')))).toBe('∀Y₁. Y → Y₁');
-    const t = parseTerm('/\\Y. \\x:X. x', 'systemf', { open: true });
+    const t = parseTerm('forall Y. \\x:X. x', 'systemf', { open: true });
     expect(print(substTyInTerm(t, 'X', tvar('Y')))).toBe('ΛY₁. λx:Y. x');
   });
 
   it('T-TAbs and T-TApp', () => {
-    expect(typeIn('/\\X. \\x:X. x')).toBe('∀X. X → X');
-    expect(typeIn('(/\\X. \\x:X. x) [Nat]')).toBe('Nat → Nat');
-    expect(typeIn('/\\X. \\x:X. /\\X. x')).toBe('∀X. X → ∀X₁. X');
+    expect(typeIn('forall X. \\x:X. x')).toBe('∀X. X → X');
+    expect(typeIn('(forall X. \\x:X. x) [Nat]')).toBe('Nat → Nat');
+    expect(typeIn('forall X. \\x:X. forall X. x')).toBe('∀X. X → ∀X₁. X');
     expect(typeIn('\\x:X. x')).toContain('not in scope');
     expect(typeIn('(\\x:Nat. x) [Nat]')).toContain('not polymorphic');
-    expect(typeIn('(/\\X. \\x:X. x) 3')).toContain('apply it to a type first');
+    expect(typeIn('(forall X. \\x:X. x) 3')).toContain('apply it to a type first');
   });
 
   it('every System F example has the expected type and value', () => {

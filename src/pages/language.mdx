@@ -14,7 +14,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | logic | 6 | λ, application, unit, pairs, sums, `let … in …` and `absurd`; types are propositions; no numbers, booleans, records or `fix` |
 | control | 7 | everything in data and logic, plus `callcc` |
 | ml | 8 | everything in data except records; annotations are optional, and types are inferred |
-| systemf | 9 | everything in data except records and `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations |
+| systemf | 9 | everything in data except records and `fix`, plus `forall X. t`, `t [T]`, `forall X. T` and `type` abbreviations |
 
 ## Programs
 
@@ -122,12 +122,12 @@ The systemf level is System F (chapter 9): the data level without records and `f
 
 | Syntax | Meaning |
 |--------|---------|
-| `/\X. t` or `ΛX. t` | a type abstraction: a function of a type `X`; `/\X Y. t` abstracts over two |
+| `forall X. t` (also `/\X. t` or `ΛX. t`) | in a term: a type abstraction, a function of a type `X`; `forall X Y. t` abstracts over two |
 | `t [T]` | a type application: give the type `T` to `t` |
-| `forall X. T` or `∀X. T` | the type of type abstractions; `forall X Y. T` for two |
+| `forall X. T` or `∀X. T` | in a type: the type of type abstractions; `forall X Y. T` for two |
 | `type N = T` | an item that names a closed type; `N` can then be used in the types below it |
 
-Type variables are capitalized names (`X`, `A`, `R`…), and every type variable in a type must be bound by a `forall` or by an enclosing `/\`.
+Type variables are capitalized names (`X`, `A`, `R`…), and every type variable in a type must be bound by an enclosing `forall`, in the type or in the term.
 
 ## Evaluation strategies
 

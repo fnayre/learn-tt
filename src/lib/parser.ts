@@ -21,7 +21,7 @@
 //   ~A  or  ¬A  for  A -> Empty,   False / ⊥  for Empty,   True / ⊤  for Unit.
 //
 // The `systemf` level of chapter 9 is the data level without records and fix, plus
-//   /\X. t  or  ΛX. t      type abstraction
+//   forall X. t  or  /\X. t  or  ΛX. t   type abstraction (in a term, forall is Λ)
 //   t [T]                  type application
 //   forall X. T  or  ∀X. T  polymorphic types; type variables are capitalized names X, A, …
 //   type CNat = forall X. (X -> X) -> X -> X     an abbreviation for a closed type
@@ -195,7 +195,7 @@ class Parser {
 
   term(): Term {
     if (this.is('\\')) return this.lambda();
-    if (this.is('Λ')) return this.typeLambda();
+    if (this.is('Λ') || (this.level === 'systemf' && this.is('forall'))) return this.typeLambda();
     if (this.is('if')) return this.ifThenElse();
     if (this.data) {
       if (this.is('let')) return this.letIn();
@@ -207,7 +207,7 @@ class Parser {
 
   /** Terms that extend as far to the right as possible; allowed as the last argument of an application. */
   private startsOpenTerm(): boolean {
-    return this.is('\\') || this.is('Λ') || this.is('if') || (this.data && ['let', 'case', 'inl', 'inr', 'absurd'].some((k) => this.is(k)));
+    return this.is('\\') || this.is('Λ') || (this.level === 'systemf' && this.is('forall')) || this.is('if') || (this.data && ['let', 'case', 'inl', 'inr', 'absurd'].some((k) => this.is(k)));
   }
 
   private letIn(): Term {

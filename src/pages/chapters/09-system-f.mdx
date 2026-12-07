@@ -23,9 +23,11 @@ System F was found twice. Jean-Yves Girard defined it in 1972, to study the proo
 
 System F adds two constructs and one type to the STLC:
 
-- $\Lambda X.\ t$, a **type abstraction**: a function whose parameter $X$ is a type. Write it `/\X. t`.
+- $\Lambda X.\ t$, a **type abstraction**: a function whose parameter $X$ is a type. Write it `forall X. t`.
 - $t\ [T]$, a **type application**: give the type $T$ to $t$. Write it `t [T]`.
 - $\forall X.\ T$, the type of type abstractions. Write it `forall X. T`.
+
+The same keyword serves for the term and its type: in a term, `forall X. t` is the Λ, and in a type, `forall X. T` is the ∀. There's no ambiguity, since terms and types never appear in the same place. The Lab displays the term with Λ, as in the math. (`/\X. t` is accepted too.)
 
 The identity function for every type is $\Lambda X.\ \lambda x{:}X.\ x$, of type $\forall X.\ X \to X$. To use it on 3, first give it the type: `id [Nat] 3`. The rules:
 
@@ -155,13 +157,13 @@ Typability in System F is undecidable: no algorithm decides, for every untyped �
 
 Even when a term has types, there's no best one. `\x. x x` has the type $(\forall X.\ X \to X) \to (\forall X.\ X \to X)$, as in *Self-application*, and also $(\forall X.\ X) \to (\forall X.\ X)$, and neither is an instance of the other (exercise 2). Principal types, the property that made Hindley–Milner work, are gone.
 
-That's why ML stops at rank 1. Haskell, OCaml and Scala allow higher-rank types, but only where the programmer writes them, and their checkers propagate the annotations to where they're needed (chapter 15). Hindley–Milner itself is a fragment of System F: the compiler can **elaborate** an ML program into System F by adding a Λ at each generalization and a type application at each instantiation. `let id = \x. x in (id 1, id true)` becomes `let id = /\X. \x:X. x in (id [Nat] 1, id [Bool] true)`. GHC does exactly that: its internal language, Core, is an extension of System F.
+That's why ML stops at rank 1. Haskell, OCaml and Scala allow higher-rank types, but only where the programmer writes them, and their checkers propagate the annotations to where they're needed (chapter 15). Hindley–Milner itself is a fragment of System F: the compiler can **elaborate** an ML program into System F by adding a Λ at each generalization and a type application at each instantiation. `let id = \x. x in (id 1, id true)` becomes `let id = forall X. \x:X. x in (id [Nat] 1, id [Bool] true)`. GHC does exactly that: its internal language, Core, is an extension of System F.
 
 <Exercise n="1" title="More booleans">
 Using the definitions of *Church booleans*, write `or` and `xor` of type $\mathsf{CBool} \to \mathsf{CBool} \to \mathsf{CBool}$, and test them with `toBool`.
 
 <Fragment slot="solution">
-`let or = \a:CBool. \b:CBool. a [CBool] tru b`: if `a` is true, the answer is `tru`, otherwise it's `b`. `let xor = \a:CBool. \b:CBool. a [CBool] (not b) b`. Both instantiate $X$ with $\mathsf{CBool}$ itself, impredicatively. A predicative version passes the type along: `\a:CBool. \b:CBool. /\X. \t:X. \f:X. a [X] t (b [X] t f)`.
+`let or = \a:CBool. \b:CBool. a [CBool] tru b`: if `a` is true, the answer is `tru`, otherwise it's `b`. `let xor = \a:CBool. \b:CBool. a [CBool] (not b) b`. Both instantiate $X$ with $\mathsf{CBool}$ itself, impredicatively. A predicative version passes the type along: `\a:CBool. \b:CBool. forall X. \t:X. \f:X. a [X] t (b [X] t f)`.
 </Fragment>
 </Exercise>
 
@@ -177,7 +179,7 @@ Check that `\x:(forall X. X). x [(forall X. X) -> forall X. X] x` has type $(\fo
 `exp` in *Church numerals* instantiates numerals at $\mathsf{CNat}$. Write `exp m n` (computing $m^n$) by instantiating `n` at $X \to X$ instead, where $X$ is the type variable of the result.
 
 <Fragment slot="solution">
-`let exp = \m:CNat. \n:CNat. /\X. n [X -> X] (m [X])`. `m [X]` has type $(X \to X) \to X \to X$: it turns a function into its $m$-th iterate. `n [X -> X]` iterates that $n$ times: the result turns $s$ into $s$ iterated $m^n$ times. Exponentiation of Church numerals is "apply $n$ to $m$", and only needs instantiation with a type without $\forall$.
+`let exp = \m:CNat. \n:CNat. forall X. n [X -> X] (m [X])`. `m [X]` has type $(X \to X) \to X \to X$: it turns a function into its $m$-th iterate. `n [X -> X]` iterates that $n$ times: the result turns $s$ into $s$ iterated $m^n$ times. Exponentiation of Church numerals is "apply $n$ to $m$", and only needs instantiation with a type without $\forall$.
 </Fragment>
 </Exercise>
 
@@ -186,8 +188,8 @@ With $A \lor B = \forall C.\ (A \to C) \to (B \to C) \to C$, write a proof of $\
 
 <Fragment slot="solution">
 ```
-/\A B. \d:(forall C. (A -> C) -> (B -> C) -> C).
-  /\C. \l:B -> C. \r:A -> C. d [C] r l
+forall A B. \d:(forall C. (A -> C) -> (B -> C) -> C).
+  forall C. \l:B -> C. \r:A -> C. d [C] r l
 ```
 To use the disjunction `d` at the goal $C$, give it what to do in each case: if $A$, use `r`; if $B$, use `l`. That's the case analysis of chapter 6, written with ∀E and →E only.
 </Fragment>
@@ -198,9 +200,9 @@ The program *Polymorphic definitions* of chapter 8 is `compose swap swap (id 1, 
 
 <Fragment slot="solution">
 ```
-let id = /\X. \x:X. x
-let compose = /\A B C. \f:A -> B. \g:C -> A. \x:C. f (g x)
-let swap = /\A B. \p:A * B. (snd p, fst p)
+let id = forall X. \x:X. x
+let compose = forall A B C. \f:A -> B. \g:C -> A. \x:C. f (g x)
+let swap = forall A B. \p:A * B. (snd p, fst p)
 compose [Bool * Nat] [Nat * Bool] [Nat * Bool] (swap [Bool] [Nat]) (swap [Nat] [Bool]) (id [Nat] 1, id [Bool] true)
 ```
 Each of the three type arguments of `compose` is a solution of the unification of chapter 8, and each instantiation of a scheme becomes a type application.
