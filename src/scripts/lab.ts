@@ -10,17 +10,18 @@ import { audit } from '../lib/soundness';
 import { inlineDefs, redexes } from '../lib/normalize';
 import { derive } from '../lib/typecheck';
 import { CpsError, cps, runnable, substType, withIdentity } from '../lib/cps';
+import { type Constraint, type Constraints, type MLItem, type Solution, canonicalScheme, ftv, generate, globalSchemes, inferProgram, printScheme, solve, solvedType } from '../lib/infer';
 import { type Level, type Path, type Term, type Type, Empty, replaceAt, typeEq } from '../lib/syntax';
 import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, renderTree, stepView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
-  logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'],
+  logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'], ml: ['types', 'unify', 'tree', 'run'],
 };
 
 /** How each kind of detour looks in logic, for the Normalize tab. */
@@ -59,6 +60,8 @@ const OUTCOME_TEXT: Record<Run['outcome'], string> = {
   'too-big': 'the term grew too large',
 };
 
+const eqText = (e: Constraint) => `${printType(e.left)} = ${printType(e.right)}`;
+
 class Lab extends HTMLElement {
   private level: Level = 'stlc';
   private tabs: Tab[] = [];
@@ -75,6 +78,10 @@ class Lab extends HTMLElement {
   private showTerms = false;
   private proofPos = 0;
   private proofSteps: { term: Term; rule?: string; path?: Path }[] | null = null;
+  private unifyPos = 0;
+  private unify: { c: Constraints; s: Solution } | null = null;
+  /** The equation whose origin is highlighted in the Unify tab (an index into the constraints). */
+  private unifyPick = -1;
   private timer: number | undefined;
   private tabBar!: HTMLElement;
   private controls!: HTMLElement;
@@ -139,6 +146,8 @@ class Lab extends HTMLElement {
     this.runs.clear();
     this.pos = 0;
     this.proofSteps = null;
+    this.unify = null;
+    this.unifyPick = -1;
     if (!res.ok) {
       this.program = null;
       this.checked = [];
@@ -147,11 +156,11 @@ class Lab extends HTMLElement {
     } else {
       this.program = res.program;
       const typed = this.level !== 'untyped' && (this.tabs.includes('types') || this.tabs.includes('tree'));
-      this.checked = typed ? checkProgram(res.program) : [];
+      this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program) : checkProgram(res.program);
       const ann = new Map<number, Annotation>();
       const lines = new Map<number, string>();
       for (const it of this.checked) {
-        if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.level === 'logic' ? printProp(it.type) : printType(it.type)}`, cls: 'good' });
+        if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.typeText(it)}`, cls: 'good' });
         else {
           const e = firstError(it.derivation);
           ann.set(it.line, { text: e?.error ?? 'type error', cls: 'bad' });
@@ -162,6 +171,11 @@ class Lab extends HTMLElement {
       if (this.treeItem >= this.checked.length) this.treeItem = -1;
     }
     this.render();
+  }
+
+  private typeText(it: ItemResult): string {
+    if (this.level === 'ml') { const s = (it as MLItem).scheme; return s ? printScheme(s) : '?'; }
+    return this.level === 'logic' ? printProp(it.type!) : printType(it.type!);
   }
 
   private render() {
@@ -181,6 +195,7 @@ class Lab extends HTMLElement {
       case 'safety': return this.renderSafety();
       case 'proof': return this.renderProof();
       case 'cps': return this.renderCps();
+      case 'unify': return this.renderUnify();
     }
   }
 
@@ -321,7 +336,7 @@ class Lab extends HTMLElement {
       const name = it.name ?? (this.level === 'arith' ? 'the program' : 'the result');
       const li = h('li', {}, h('span', { class: 'ln' }, `line ${it.line}`), ' ', h('strong', {}, name), ' ');
       if (it.type) {
-        li.append(h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, printType(it.type)));
+        li.append(h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, this.typeText(it)));
         if (this.level === 'logic') li.append(h('span', { class: 'muted' }, ', a proof of '), h('code', { class: 'j-type' }, printProp(it.type)));
       }
       else li.append(h('span', { class: 'bad' }, firstError(it.derivation)?.error ?? 'type error'));
@@ -360,6 +375,10 @@ class Lab extends HTMLElement {
       this.panel.append(h('p', { class: 'hint' }, logic
         ? 'A proof in natural deduction: each line is a proposition, proved from the ones above it by the named rule. Tick the box to see the same tree as a typing derivation.'
         : 'The same tree as a typing derivation: erase the terms and rename the rules, and you get the proof.'));
+      return;
+    }
+    if (this.level === 'ml') {
+      this.panel.append(h('p', { class: 'hint' }, 'Every unknown is replaced by its solution; the ones left are named α, β, …. Γ shows the variables bound by λ, case and let, with the type scheme of each let. Click a judgment to fold it.'));
       return;
     }
     this.panel.append(h('p', { class: 'hint' }, this.level === 'arith'
@@ -457,6 +476,87 @@ class Lab extends HTMLElement {
         this.panel.append(h('p', {}, 'Run it with the identity continuation ', h('code', {}, `λx:${printType(c.target)}. x`), ` (so ${R} = ${printType(c.target)}): it computes `,
           h('code', {}, print(r2.final)), ` in ${r2.steps.length} steps. The original program computes `, h('code', {}, print(r1.final)), ` in ${r1.steps.length} steps.`));
       }
+    }
+  }
+
+  // ---------- Unify: constraints, then unification step by step ----------
+
+  private renderUnify() {
+    if (!this.program?.main) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to infer: end the program with an expression.'));
+      return;
+    }
+    const main = this.program.main.term;
+    if (!this.unify) {
+      const c = generate(main, globalSchemes(this.checked as MLItem[]));
+      this.unify = { c, s: solve(c.constraints) };
+      this.unifyPos = 0;
+    }
+    const { c, s } = this.unify;
+    if (c.error) {
+      this.panel.append(h('p', { class: 'status bad' }, 'No equations'), h('p', { class: 'hint' }, `${c.error}.`));
+      return;
+    }
+    const n = s.steps.length;
+    this.unifyPos = Math.min(this.unifyPos, n);
+    const pos = this.unifyPos;
+    const btn = (label: string, title: string, to: () => number) => {
+      const b = h('button', { title, 'aria-label': title }, label);
+      b.addEventListener('click', () => { this.unifyPos = Math.max(0, Math.min(n, to())); this.unifyPick = -1; this.render(); });
+      return b;
+    };
+    this.controls.append(h('div', { class: 'stepper' },
+      btn('⏮', 'Start', () => 0), btn('◀', 'Previous step', () => this.unifyPos - 1), btn('▶', 'Next step', () => this.unifyPos + 1), btn('⏭', 'End', () => n),
+      h('span', { class: 'counter' }, `step ${pos} / ${n}`)));
+
+    const step = s.steps[pos];
+    const pending = step ? step.pending : s.ok ? [] : s.steps[n - 1].pending;
+    const subst = step ? step.subst : s.subst;
+    const focus: Constraint | undefined = this.unifyPick >= 0 ? c.constraints[this.unifyPick] : step?.eq ?? (s.ok ? undefined : s.failed);
+    this.panel.append(termView(main, focus?.path ?? null));
+    if (c.hasLet) {
+      this.panel.append(h('p', { class: 'hint warn-note' }, '⚠ This tab treats let x = t in u like (λx. u) t: x has one type, the same everywhere. The Types tab uses let-polymorphism.'));
+    }
+    this.panel.append(h('p', {}, 'The expression has type ', h('code', {}, printType(c.type!)), c.constraints.length
+      ? `, where the unknowns are solutions of ${c.constraints.length} equation${c.constraints.length === 1 ? '' : 's'}:`
+      : ', with no equations to solve.'));
+
+    // all the equations, where they come from
+    const all = h('ol', { class: 'eqs origins' });
+    for (const [i, e] of c.constraints.entries()) {
+      const li = h('li', { class: i === this.unifyPick ? 'picked' : '' }, h('code', {}, eqText(e)), h('span', { class: 'muted eq-why' }, e.why), h('span', { class: 'rulechain' }, ` (${e.rule})`));
+      li.addEventListener('click', () => { this.unifyPick = this.unifyPick === i ? -1 : i; this.render(); });
+      all.append(li);
+    }
+    const unknowns = h('ul', { class: 'eqs' }, ...c.unknowns.map((u) => h('li', {}, h('code', {}, u.name), h('span', { class: 'muted' }, ` ${u.why}`))));
+    this.panel.append(all, h('details', { class: 'why' }, h('summary', {}, `The unknowns (${c.unknowns.length})`), unknowns));
+    this.panel.append(h('p', { class: 'hint' }, 'Click an equation to see which part of the program it comes from.'));
+
+    // the state of unification
+    const left = h('div', {}, h('p', { class: 'termhead' }, 'Equations left'));
+    if (pending.length) left.append(h('ol', { class: 'eqs state' }, ...pending.map((e, i) => h('li', { class: i === 0 && step ? 'current' : '' }, h('code', {}, eqText(e))))));
+    else left.append(h('p', { class: 'muted' }, 'none'));
+    const right = h('div', {}, h('p', { class: 'termhead' }, 'Solution so far'));
+    if (subst.length) right.append(h('ul', { class: 'eqs state' }, ...subst.map(([x, T]) => h('li', {}, h('code', {}, `${x} := ${printType(T)}`)))));
+    else right.append(h('p', { class: 'muted' }, 'nothing yet'));
+    this.panel.append(h('div', { class: 'unify-state' }, left, right));
+
+    if (step) {
+      const bad = step.rule === 'Clash' || step.rule === 'Occurs';
+      this.panel.append(h('p', { class: 'next-step' }, h('span', { class: 'muted' }, 'next: '), h('code', {}, eqText(step.eq)), '  ',
+        h('span', { class: `rulechain${bad ? ' bad' : ''}` }, step.rule), h('br'), step.message));
+    } else if (s.ok) {
+      const T = solvedType(c, s)!;
+      const sch = canonicalScheme({ vars: ftv(T), type: T });
+      this.panel.append(h('div', { class: 'outcome' },
+        h('p', { class: 'status good' }, 'Solved'),
+        h('p', {}, 'Apply the solution to the type of the expression: ', h('code', {}, printType(T)), '.',
+          ...(sch.vars.length ? [' The unknowns left can be anything: renamed, the principal type scheme is ', h('code', {}, printScheme(sch)), '.'] : []))));
+    } else {
+      const f = s.failed!;
+      this.panel.append(h('div', { class: 'outcome' },
+        h('p', { class: 'status bad' }, 'No solution: the expression has no type'),
+        h('p', {}, 'The equation ', h('code', {}, eqText(f)), ` that failed comes from ${f.rule} (${f.why}), at the highlighted part of the program. But all the equations solved before it contributed: the mistake may be elsewhere.`)));
     }
   }
 

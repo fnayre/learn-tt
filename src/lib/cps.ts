@@ -49,7 +49,8 @@ export function substTypeInTerm(t: Term, name: string, U: Type): Term {
       case 'App': return { tag: 'App', fn: go(t.fn), arg: go(t.arg) };
       case 'If': return { tag: 'If', cond: go(t.cond), then: go(t.then), else: go(t.else) };
       case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': case 'CallCC': return { tag: t.tag, arg: go(t.arg) };
-      case 'Inl': case 'Inr': case 'Absurd': case 'Abort': return { ...t, arg: go(t.arg), ann: ty(t.ann) };
+      case 'Inl': case 'Inr': return { ...t, arg: go(t.arg), ann: t.ann && ty(t.ann) };
+      case 'Absurd': case 'Abort': return { ...t, arg: go(t.arg), ann: ty(t.ann) };
       case 'Proj': return { ...t, arg: go(t.arg) };
       case 'Pair': return { tag: 'Pair', fst: go(t.fst), snd: go(t.snd) };
       case 'Case': return { ...t, scrut: go(t.scrut), left: go(t.left), right: go(t.right) };
@@ -143,7 +144,7 @@ export function cps(t: Term): CpsResult {
       case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd':
         return go(p[0], metaCont(p[0].type!, (x) => K.apply({ tag: t.tag, arg: x } as Term)));
       case 'Inl': case 'Inr':
-        return go(p[0], metaCont(p[0].type!, (x) => K.apply({ tag: t.tag, arg: x, ann: ty(t.ann) })));
+        return go(p[0], metaCont(p[0].type!, (x) => K.apply({ tag: t.tag, arg: x, ann: t.ann && ty(t.ann) })));
       case 'Absurd':
         return go(p[0], metaCont(p[0].type!, (x) => ({ tag: 'Absurd', arg: x, ann: R })));
       case 'Pair':

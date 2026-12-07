@@ -351,6 +351,75 @@ dne (\\k:~Nat. k 42)
 -- The type of callcc, as a proposition.
 \\f:(A -> B) -> A. callcc f
 `),
+
+  // ---------- chapter 8: ml (type inference) ----------
+  ex('ml', 'ml-twice', 'Twice, without types', `
+-- In chapter 3 this was \\f:Nat -> Nat. \\x:Nat. f (f x).
+-- No annotations here: the type is inferred.
+\\f x. f (f x)
+`),
+  ex('ml', 'ml-compose', 'Composition', `
+\\f g x. f (g x)
+`),
+  ex('ml', 'ml-numbers', 'Numbers fix the types', `
+-- iszero and succ say that x and y are numbers.
+\\x y. if iszero x then y else succ y
+`),
+  ex('ml', 'ml-self', 'λx. x x', `
+-- The function x is applied to itself: its type would contain itself.
+\\x. x x
+`),
+  ex('ml', 'ml-clash', 'A clash', `
+-- x is used as a boolean, then as a number.
+\\x. if x then 0 else x
+`),
+  ex('ml', 'ml-sum', 'Sums', `
+-- inl and inr need no annotation: the other side is inferred.
+\\s. case s of inl n => succ n | inr b => if b then 1 else 0
+`),
+  ex('ml', 'ml-let', 'let-polymorphism', `
+-- id is used at two types: Nat → Nat and Bool → Bool.
+let id = \\x. x in (id 1, id true)
+`),
+  ex('ml', 'ml-lambda', 'λ is not let', `
+-- The same program with a λ instead of let: rejected.
+(\\id. (id 1, id true)) (\\x. x)
+`),
+  ex('ml', 'ml-defs', 'Polymorphic definitions', `
+let id = \\x. x
+let compose = \\f g x. f (g x)
+let swap = \\p. (snd p, fst p)
+compose swap swap (id 1, id true)
+`),
+  ex('ml', 'ml-lemma', 'One proof for every proposition', `
+-- swap proves A ∧ B → B ∧ A for all A and B: a lemma, proved once,
+-- used here at two different instances.
+let swap = \\p. (snd p, fst p)
+(swap (1, true), swap (unit, (0, false)))
+`),
+  ex('ml', 'ml-plus', 'Recursion', `
+let plus = fix (\\plus m n. if iszero m then n else succ (plus (pred m) n))
+plus 2 3
+`),
+  ex('ml', 'ml-blame', 'Where is the mistake?', `
+-- x is a number on line 4 and a boolean on line 5.
+-- Which line is wrong? The checker blames the second.
+\\b x.
+  let y = if b then x else 1 in
+  (y, if x then 2 else 3)
+`),
+  ex('ml', 'ml-annot', 'Annotations are equations', `
+-- 'a is an unknown, like the others: the annotation only says
+-- that x and y have the same type.
+\\(x y: 'a). if true then x else y
+`),
+  ex('ml', 'ml-explode', 'Exponential types', `
+-- Each definition doubles the size of the type.
+let d = \\x. (x, x)
+let d2 = \\x. d (d x)
+let d4 = \\x. d2 (d2 x)
+d4
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

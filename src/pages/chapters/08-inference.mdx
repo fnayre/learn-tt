@@ -1,0 +1,228 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 08-inference
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+import Proof from '../../components/Proof.astro';
+
+Since chapter 3, every λ has carried its type: `\f:Nat -> Nat. \x:Nat. f (f x)`. Chapter 3 called this the Church style, and promised that we would drop the annotations. In OCaml, Haskell, F# or Elm, you write
+
+```
+\f x. f (f x)
+```
+
+and the compiler answers that this has type $(\alpha \to \alpha) \to \alpha \to \alpha$, for every type $\alpha$. It didn't guess: it found the *most general* type, of which every other type of the program is an instance. This chapter shows how, with the algorithm Robin Milner put at the heart of ML in 1978, now called **Hindley–Milner**. It has three ingredients: unknowns and equations, unification, and let-polymorphism.
+
+The language of this chapter, the **core of ML**, is the language of chapter 4 without records (they need more machinery, see the end of the chapter), where annotations are optional: `\x. t`, and `inl t` without `as`.
+
+## Unknowns and equations
+
+What's the type of `\f x. f (f x)`? Proceed as if it had one, and give every type we don't know a name:
+
+- the parameter `f` has some type $\alpha$, and `x` some type $\beta$;
+- `f x` is an application: T-App says that `f` must be a function, from the type of `x` to the type of the result, call it $\gamma$. That's an equation: $\alpha = \beta \to \gamma$;
+- `f (f x)` likewise, with a result of type $\delta$: $\alpha = \gamma \to \delta$.
+
+The whole term has type $\alpha \to \beta \to \delta$, provided the unknowns satisfy the two equations. Each typing rule of chapter 3, read from the bottom, says what it needs from the types of the subterms: T-App that the function's type is an arrow from the argument's type, T-If that the condition is $\mathsf{Bool}$ and the branches agree, T-Succ that the argument is $\mathsf{Nat}$, and so on. The only rule that used to *read* an annotation, T-Abs, now invents a fresh unknown for the parameter.
+
+$$
+\textsf{T-Abs}\ \dfrac{\Gamma, x{:}\alpha \vdash t : T \quad \alpha \text{ fresh}}{\Gamma \vdash \lambda x.\ t : \alpha \to T}
+\qquad
+\textsf{T-App}\ \dfrac{\Gamma \vdash t_1 : T_1 \quad \Gamma \vdash t_2 : T_2 \quad \beta \text{ fresh}}{\Gamma \vdash t_1\ t_2 : \beta} \quad T_1 = T_2 \to \beta
+$$
+
+So type inference is two problems: walk the term once and collect the equations, then solve them. The **Unify** tab does both. It lists the equations, with the rule that asks for each one (click an equation to see where it comes from), then solves them, one step at a time.
+
+<Lab level="ml" tabs="unify,types" example="ml-twice" examples="ml-twice,ml-compose,ml-numbers,ml-sum,ml-self,ml-clash" />
+
+## Unification
+
+The equations are between types with unknowns, and a solution is a **substitution**: an assignment of types to unknowns that makes both sides of every equation the same. Finding one is **unification**, an algorithm John Alan Robinson published in 1965, for automated theorem proving, before anyone used it for types. It rewrites the list of equations with six rules, taking the first equation each time:
+
+| Rule | Equation | What it does |
+|------|----------|--------------|
+| Delete | $T = T$ | drop it: it holds |
+| Decompose | $A \to B = C \to D$ | replace it by $A = C$ and $B = D$ (same for $\times$ and $+$) |
+| Orient | $T = \alpha$, $T$ not an unknown | turn it around: $\alpha = T$ |
+| Eliminate | $\alpha = T$, $\alpha$ not in $T$ | record $\alpha := T$, and replace $\alpha$ by $T$ everywhere |
+| Clash | $\mathsf{Nat} = \mathsf{Bool}$, $\mathsf{Nat} = A \to B$, … | fail: no type has both forms |
+| Occurs | $\alpha = T$, $\alpha$ in $T$, $T \neq \alpha$ | fail: $\alpha$ would be infinite |
+
+Step through *Twice, without types*: Eliminate records $\alpha := \beta \to \gamma$ and rewrites the second equation into $\beta \to \gamma = \gamma \to \delta$, Decompose splits it, and two more Eliminates finish. Applied to the type of the term, $\alpha \to \beta \to \delta$, the solution gives $(\delta \to \delta) \to \delta \to \delta$.
+
+The two failures are the two ways a program can be ill typed here. In *A clash*, `x` is used as a condition and returned where a number is: $\mathsf{Bool} = \mathsf{Nat}$. In *λx. x x*, the only equation is $\alpha = \alpha \to \beta$: the argument `x` must have the type of the function `x`, which is an arrow from it. That's the argument of chapter 3 for why self-application has no type, now done by a machine: the **occurs check** refuses to solve $\alpha$ by a type that contains $\alpha$, since types are finite.
+
+<Insight title="Most general unifiers">
+A substitution $\sigma$ **unifies** a set of equations if $\sigma(S) = \sigma(T)$ for each equation $S = T$. A unifier $\sigma$ is **most general** if every other unifier $\tau$ is $\sigma$ followed by something: $\tau = \rho \circ \sigma$ for some $\rho$. Robinson's theorem: if a set of equations has a unifier, the algorithm terminates with a most general one; if it has none, the algorithm fails.
+</Insight>
+
+<Proof title="Why unification works">
+**Each rule keeps the same unifiers.** Delete and Orient obviously do. Decompose: $\sigma(A \to B) = \sigma(C \to D)$ means $\sigma(A) \to \sigma(B) = \sigma(C) \to \sigma(D)$, which holds iff $\sigma(A) = \sigma(C)$ and $\sigma(B) = \sigma(D)$, since types are trees. Eliminate: if $\sigma(\alpha) = \sigma(T)$, then for any type $U$, $\sigma(U) = \sigma([\alpha := T]U)$, because the two differ only where $\alpha$ was, and there $\sigma$ gives the same thing. So $\sigma$ unifies the remaining equations iff it unifies them after replacing $\alpha$ by $T$.
+
+**The failures are real.** A Clash has no unifier: a substitution doesn't change the outermost constructor of a type that isn't an unknown. Occurs has none either: if $\alpha$ appears strictly inside $T$, then $\sigma(\alpha)$ appears strictly inside $\sigma(T)$, so it is strictly smaller and can't be equal to it.
+
+**It terminates.** Eliminate removes $\alpha$ from the equations for good: the number of unknowns in the equations goes down. The other rules don't add unknowns. Decompose and Delete make the equations smaller, and Orient is used at most once per equation before one of the others applies.
+
+**The result is most general.** At the end, the recorded bindings $\alpha_1 := T_1, \ldots, \alpha_n := T_n$ form a substitution $\sigma$ in which no $\alpha_i$ appears in any $T_j$. It unifies the original equations, since the rules kept the same unifiers. And any unifier $\tau$ of the original equations unifies the bindings, so $\tau(\alpha_i) = \tau(T_i)$, which says that $\tau = \tau \circ \sigma$: $\tau$ is $\sigma$ followed by $\tau$.
+</Proof>
+
+## Principal types
+
+Unification explains why inference doesn't have to guess. Take any typing of a program, with the λs annotated in any way that type-checks. The types it gives to the subterms satisfy the equations, so they form a unifier. Since the solution $\sigma$ found by unification is most general, that typing is $\sigma$ followed by some $\rho$: the type it gives the program is an instance of the one we found.
+
+<Insight title="Principal types (Hindley, 1969)">
+If a term has a type, it has a **principal type** $T$: every type of the term is $\rho(T)$ for some substitution $\rho$ of its type variables. Inference computes it, or fails if the term has no type at all.
+</Insight>
+
+`\x. x` has types $\mathsf{Nat} \to \mathsf{Nat}$, $\mathsf{Bool} \to \mathsf{Bool}$, $(\mathsf{Nat} \to \mathsf{Bool}) \to \mathsf{Nat} \to \mathsf{Bool}$ and infinitely many more: all instances of its principal type $\alpha \to \alpha$. The unknowns left in a solved type are the parts that the program doesn't constrain, and could be anything. Nothing is lost by computing the principal type: it says exactly which types the program has.
+
+Annotations still work: the Lab accepts `\x:Nat. t`, and type variables `'a`, `'b` in annotations. Each is one more equation, and `'a` is just an unknown with a name. In *Annotations are equations* below, `\(x y: 'a). …` only says that `x` and `y` have the same type. OCaml does the same: `fun (x : 'a) -> x + 1` is accepted, with `'a` = `int`.
+
+## let-polymorphism
+
+The identity function has every type of the form $\alpha \to \alpha$. Can a program use it at two of them?
+
+```
+let id = \x. x in (id 1, id true)
+```
+
+Not with the equations so far. `let x = t in u` was typed like `(λx. u) t`: `x` has one type, here $\alpha \to \alpha$ with $\alpha$ an unknown. `id 1` asks $\alpha = \mathsf{Nat}$, `id true` asks $\alpha = \mathsf{Bool}$, and unification fails. Yet this program can't go wrong. Step through it in the Unify tab, then look at the Types tab:
+
+<Lab level="ml" tabs="unify,types,tree,run" example="ml-let" examples="ml-let,ml-lambda,ml-defs,ml-annot" />
+
+The Types tab accepts it, because it uses Milner's idea: after typing `\x. x` and solving its equations, **generalize** the unknowns left in its type: `id` gets the **type scheme** $\forall \alpha.\ \alpha \to \alpha$. Each use of `id` takes a fresh copy of it, with new unknowns: **instantiation**. `id 1` instantiates $\alpha$ with $\mathsf{Nat}$, `id true` with $\mathsf{Bool}$. Two rules change. The context now maps variables to schemes $\forall \alpha_1 \ldots \alpha_n.\ T$, and a plain type is a scheme with $n = 0$:
+
+$$
+\textsf{T-Var}\ \dfrac{x : \forall \alpha_1 \ldots \alpha_n.\ T \in \Gamma \quad \beta_1, \ldots, \beta_n \text{ fresh}}{\Gamma \vdash x : [\alpha_1 := \beta_1, \ldots, \alpha_n := \beta_n]\,T}
+\qquad
+\textsf{T-Let}\ \dfrac{\Gamma \vdash t_1 : T_1 \quad \Gamma, x : \mathrm{gen}_\Gamma(T_1) \vdash t_2 : T_2}{\Gamma \vdash \mathsf{let}\ x = t_1\ \mathsf{in}\ t_2 : T_2}
+$$
+
+where $\mathrm{gen}_\Gamma(T) = \forall \alpha_1 \ldots \alpha_n.\ T$ quantifies the unknowns $\alpha_i$ of $T$ (after solving) that are **not in $\Gamma$**. The Derivation tab shows both: $\Gamma$ lists `id` with its scheme in the body of the let, and each use of `id` says how it was instantiated. Definitions are let-bound too: in *Polymorphic definitions*, `id`, `compose` and `swap` each get a scheme, used at several types.
+
+The restriction "not in $\Gamma$" matters. In `\y. let g = y in …`, the type of `g` is the unknown type $\alpha$ of `y`. That $\alpha$ is one type, chosen by whoever calls the function: generalizing it would let the body use `g` as a boolean and as a number, `if g then succ g else 0`, and the call with `true` would get stuck (exercise 4).
+
+Why only `let`, and not λ? Try *λ is not let*: `(\id. (id 1, id true)) (\x. x)` is rejected. A λ doesn't know its argument. Its parameter could be any function, and only a function that works at every type could be used at both $\mathsf{Nat}$ and $\mathsf{Bool}$. Saying so needs the type $(\forall \alpha.\ \alpha \to \alpha) \to \mathsf{Nat} \times \mathsf{Bool}$, with a $\forall$ to the left of an arrow. Hindley–Milner types have their $\forall$s only on the outside, at the top of a scheme: this is **rank-1** (or **prenex**) polymorphism. A `let`, on the other hand, sees its value, generalizes it, and only passes it to its body.
+
+<Insight title="The compromise of ML">
+Hindley–Milner polymorphism is exactly as much polymorphism as can be inferred without annotations: every typable program has a principal type scheme, and inference finds it. Allowing $\forall$ anywhere in types is System F, the next chapter. It is more expressive, and inference for it is undecidable (Wells, 1994).
+</Insight>
+
+One more restriction appears in real languages. With mutable references, generalization is unsound: if `let r = ref []` gave `r` the type $\forall \alpha.\ \alpha\ \mathsf{list}\ \mathsf{ref}$, a program could store a list of numbers in `r` and read it as a list of booleans. OCaml and Standard ML generalize only when the let-bound expression is a value, like a λ: that's the **value restriction** (Wright, 1995). Our language has no mutation, so it generalizes every `let`.
+
+## Algorithm W
+
+Generalization needs the type of the let-bound value *solved*: an unknown can be generalized only once we know it isn't equal to something in $\Gamma$. So real inference doesn't collect all the equations first. It solves them as it goes, keeping the substitution found so far. That's **algorithm W**, of Luis Damas and Robin Milner (1982):
+
+```
+W(Γ, x)                = a fresh instance of the scheme Γ(x)
+W(Γ, λx. t)            = α fresh;  T = W(Γ + x:α, t);  return α → T
+W(Γ, t₁ t₂)            = T₁ = W(Γ, t₁);  T₂ = W(Γ, t₂);  β fresh
+                         unify T₁ with T₂ → β  (or fail);  return β
+W(Γ, let x = t₁ in t₂) = T₁ = W(Γ, t₁);  return W(Γ + x : gen_Γ(T₁), t₂)
+```
+
+where unify extends a global substitution, applied to every type before it's used. The other constructs follow the same pattern. The Types and Derivation tabs run it.
+
+<Insight title="Soundness and completeness of W (Damas and Milner, 1982)">
+If W succeeds on $t$ with type $T$, then $t$ has type $T$ with the rules above (soundness), and $\forall \vec\alpha.\ T$ is a principal type scheme: every type of $t$ is an instance of it (completeness). If $t$ has a type, W succeeds.
+</Insight>
+
+There is a price. When the equations have no solution, W stops at the first one it can't solve, and reports it there. That's not always where the mistake is:
+
+<Lab level="ml" tabs="types,tree,unify" example="ml-blame" examples="ml-blame,ml-clash,ml-self" />
+
+`x` is a number on line 4 and a boolean on line 5. Either line could be the mistake; W reads left to right and blames the second. In a large program, the two uses can be far apart, in different functions, and the error points at the one the programmer didn't get wrong. Better error messages for Hindley–Milner are still a research topic: they look at all the equations at once and search for the most likely culprit (Heeren's Helium, 2005; Zhang and Myers' SHErrLoc, 2014).
+
+## One proof, every proposition
+
+In chapters 6 and 7, a lemma proved for $A \land B$ couldn't be used for $B \land A$: the types were fixed, and each use needed its own copy of the proof. With let-polymorphism, the problem is gone. Read the scheme of `swap` as a proposition:
+
+$$
+\mathtt{swap} : \forall \alpha\, \beta.\ \alpha \times \beta \to \beta \times \alpha
+$$
+
+is a proof of $A \land B \to B \land A$ *for all* propositions $A$ and $B$, proved once and instantiated at each use:
+
+<Lab level="ml" tabs="types,tree,run" example="ml-lemma" examples="ml-lemma" />
+
+That's how logicians use propositional variables anyway: a proved formula is a **schema**, and each of its instances is proved too. But a scheme can't be an assumption: in `\swap. …`, the parameter `swap` has one fixed type. The $\forall$ of a scheme is a quantifier that only appears outermost, never inside a proposition. Making $\forall \alpha.\ T$ a type of its own, which functions can take and return, turns propositional logic into **second-order** propositional logic. That's System F, next chapter.
+
+## The price of let: exponential types
+
+Each instance of a scheme copies its type. Copies of copies grow fast:
+
+<Lab level="ml" tabs="types" example="ml-explode" examples="ml-explode" />
+
+The result type of `d4` has 16 copies of $\alpha$; that of `d8`, built the same way, has 256, and $d_{2^k}$ has $2^{2^k}$ in a program of size proportional to $k$. Inference has to write those types down, or at least represent them: Hindley–Milner inference is **DEXPTIME-complete** (Kfoury, Tiuryn and Urzyczyn; Mairson; both 1990). Without let-polymorphism, unification can be done in linear time (Paterson and Wegman, 1978). In practice, programs don't nest lets like this, and ML compilers infer types in time close to linear.
+
+## Where Hindley–Milner stops
+
+The algorithm is fragile: most extensions of the type system break principal types or decidability.
+
+- **Records.** What's the type of `\r. r.x`? Any record with a field `x`, whatever its other fields. Without a way to say "and other fields", there's no principal type, which is why this chapter's language has no records. **Row polymorphism** (Wand, 1987; Rémy, 1989) adds row variables for "the other fields", and is used for OCaml's objects and polymorphic variants, and PureScript's records.
+- **Subtyping** (chapter 13): with $\mathsf{Nat} <: \mathsf{Int}$, equations become inequalities, and principal types need constraints in them. Most languages with subtyping, like TypeScript, Java or Scala, infer only locally.
+- **Higher-rank types and GADTs**: inference is undecidable or has no principal types, so the programmer writes some annotations, and the checker propagates them. That's bidirectional type checking (chapter 15), which GHC and OCaml use for these features.
+- **Type classes** (Wadler and Blott, 1989) are the extension that worked: schemes get constraints, like $\forall \alpha.\ \mathsf{Eq}\ \alpha \Rightarrow \alpha \to \alpha \to \mathsf{Bool}$, and inference stays decidable with principal types. That's Haskell.
+
+If you've followed [Learn Abstract Interpretation](https://yelouafi.github.io/learn-abstract-interpretation/), there's another way to see this chapter: Hindley–Milner inference is an abstract interpreter whose abstract values are types with unknowns, and unification computes the best abstraction of a set of constraints (Cousot, *Types as Abstract Interpretations*, 1997). That course looks at it from that side, and in more detail.
+
+<Exercise n="1" title="Infer by hand">
+Find the principal types of `\f g x. g (f x)`, of `\x y z. x z (y z)` (the S combinator of combinatory logic), and of `\f. f (f 1)`. Check your answers in the first Lab.
+
+<Fragment slot="solution">
+$(\alpha \to \beta) \to (\beta \to \gamma) \to \alpha \to \gamma$: composition in the other order. $(\alpha \to \beta \to \gamma) \to (\alpha \to \beta) \to \alpha \to \gamma$: read as a proposition, that's the axiom $(A \to B \to C) \to (A \to B) \to A \to C$ of Hilbert-style logic, which comes with the S combinator under Curry–Howard. And $(\mathsf{Nat} \to \mathsf{Nat}) \to \mathsf{Nat}$: since `f` takes `1`, its argument is a number, and since it takes `f 1`, its result is too.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Unify by hand">
+Solve $\alpha \to \beta = (\beta \to \gamma) \to (\mathsf{Nat} \to \gamma)$ with the rules of unification. Then try $\alpha \to \alpha = (\beta \to \gamma) \to (\mathsf{Nat} \to \beta)$.
+
+<Fragment slot="solution">
+Decompose gives $\alpha = \beta \to \gamma$ and $\beta = \mathsf{Nat} \to \gamma$. Eliminate $\alpha := \beta \to \gamma$, then $\beta := \mathsf{Nat} \to \gamma$, which updates the first binding: the solution is $\alpha := (\mathsf{Nat} \to \gamma) \to \gamma$, $\beta := \mathsf{Nat} \to \gamma$, and $\gamma$ is free. In the second, Decompose gives $\alpha = \beta \to \gamma$ and $\alpha = \mathsf{Nat} \to \beta$. Eliminating $\alpha$ leaves $\beta \to \gamma = \mathsf{Nat} \to \beta$, so $\beta = \mathsf{Nat}$ and then $\gamma = \beta = \mathsf{Nat}$: $\alpha := \mathsf{Nat} \to \mathsf{Nat}$.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Without the occurs check">
+Some Prolog systems skip the occurs check, which is costly. Suppose type inference skipped it, and solved $\alpha = \alpha \to \beta$ with $\alpha := \alpha \to \beta$. Which terms would become typable, and what would we lose?
+
+<Fragment slot="solution">
+`\x. x x` would be typed, with an "infinite type" $\alpha = \alpha \to \beta$, and so would Ω $= (\lambda x.\ x\ x)\ (\lambda x.\ x\ x)$ and the Y combinator of chapter 2. Normalization (chapter 5) is lost: well-typed programs could loop. And substitutions would no longer be finite objects: applying $\alpha := \alpha \to \beta$ to $\alpha$ never ends. Allowing such types on purpose, with care, gives the recursive types of chapter 14.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Generalizing too much">
+Suppose T-Let generalized *every* unknown of $T_1$, including those in $\Gamma$. Find a program that would then be accepted and go wrong.
+
+<Fragment slot="solution">
+`(\y. let g = y in if g then succ g else 0) true`. The type of `y` is an unknown $\alpha$, in $\Gamma$. Generalized, `g` would get $\forall \alpha.\ \alpha$, a value of every type: the condition instantiates it to $\mathsf{Bool}$, and `succ g` to $\mathsf{Nat}$. The program is accepted, and three steps later it reaches `succ true`, which is stuck. With the correct rule, `g : α` is not generalized, and the two uses ask $\alpha = \mathsf{Bool}$ and $\alpha = \mathsf{Nat}$: a clash.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Exponential types, without let">
+The program `\x. (\d. d (d x)) (\y. (y, y))` uses `d` twice, like `d2`, but with a λ instead of a let. What happens? And how big is the type of `\x. (\y. (y, y)) ((\y. (y, y)) x)`?
+
+<Fragment slot="solution">
+The first is rejected: `d` is λ-bound, so it has a single type $\alpha \to \alpha \times \alpha$; applied to its own result, it needs $\alpha = \alpha \times \alpha$, and the occurs check fails. The second uses two separate copies of the function, which can have different types: it has type $\alpha \to (\alpha \times \alpha) \times \alpha \times \alpha$, like `d2`. Without let, a type can still be exponentially large when written out, but it is always small when its repeated parts are shared, as a graph: that's why unification can be done in linear time, and why let is what makes inference expensive.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Robin Milner, *A Theory of Type Polymorphism in Programming* (1978): ML's type system, algorithm W, and "well-typed programs cannot go wrong".
+- Luis Damas and Robin Milner, *Principal Type-Schemes for Functional Programs* (POPL 1982): the completeness of W.
+- J. Roger Hindley, *The Principal Type-Scheme of an Object in Combinatory Logic* (1969); J. A. Robinson, *A Machine-Oriented Logic Based on the Resolution Principle* (1965): unification.
+- Benjamin C. Pierce, *Types and Programming Languages*, chapter 22: constraint-based typing and let-polymorphism.
+- François Pottier and Didier Rémy, *The Essence of ML Type Inference*, in *Advanced Topics in Types and Programming Languages*, chapter 10: inference as constraint solving, with rows and more.
+- Harry Mairson, *Deciding ML Typability is Complete for Deterministic Exponential Time* (POPL 1990).
+- Andrew Wright, *Simple Imperative Polymorphism* (1995): the value restriction.
+- [Learn Abstract Interpretation](https://yelouafi.github.io/learn-abstract-interpretation/), and Patrick Cousot, *Types as Abstract Interpretations* (POPL 1997).
+</Deeper>
+
+<InTheCode>
+- `src/lib/infer.ts`: `generate` collects the equations and `solve` runs the unification rules one at a time (the Unify tab); the class `W` is algorithm W, with `unify`, `generalize` and instantiation, and `inferProgram` gives each definition a type scheme.
+- `src/lib/parser.ts`: the `ml` level, with optional annotations and type variables `'a`.
+</InTheCode>

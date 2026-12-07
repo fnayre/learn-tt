@@ -32,9 +32,10 @@ export interface JudgmentOptions {
   logic?: boolean;
 }
 
-export function judgment(ctx: Ctx, term: Term, type: Type | null | string, opts: JudgmentOptions = {}): HTMLElement {
+export function judgment(ctx: Ctx | string, term: Term, type: Type | null | string, opts: JudgmentOptions = {}): HTMLElement {
+  if (typeof ctx === 'string' && opts.logic) ctx = [];
   if (opts.logic) {
-    const hyps = ctx.map(([x, T]) => `${x}: ${printProp(T)}`).join(', ');
+    const hyps = (ctx as Ctx).map(([x, T]) => `${x}: ${printProp(T)}`).join(', ');
     const prop = type === null ? '?' : typeof type === 'string' ? type : printProp(type);
     return h('span', { class: 'judgment' },
       ...(opts.showCtx !== false ? [h('span', { class: hyps ? 'j-ctx' : 'j-ctx muted' }, hyps || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' '] : []),
@@ -42,7 +43,8 @@ export function judgment(ctx: Ctx, term: Term, type: Type | null | string, opts:
   }
   const parts: (Node | string)[] = [];
   if (opts.showCtx !== false) {
-    if (ctx.length) parts.push(h('span', { class: 'j-ctx' }, printContext(ctx)), ' ');
+    const text = typeof ctx === 'string' ? ctx : printContext(ctx);
+    if (text) parts.push(h('span', { class: 'j-ctx' }, text), ' ');
     else parts.push(h('span', { class: 'j-ctx muted' }, 'Γ'), ' ');
     parts.push(h('span', { class: 'j-turn' }, '⊢'), ' ');
   }
@@ -84,7 +86,7 @@ export function renderTree(n: ViewNode): HTMLElement {
 /** A typing derivation as a view tree. `foldBelow`: collapse nodes deeper than this. */
 export function derivationView(d: Derivation, opts: JudgmentOptions & { foldBelow?: number } = {}, depth = 0): ViewNode {
   return {
-    conclusion: judgment(d.ctx, d.term, d.type, opts),
+    conclusion: judgment(d.ctxText ?? d.ctx, d.term, d.type, opts),
     rule: opts.logic ? LOGIC_RULES[d.rule] ?? d.rule : d.rule,
     side: opts.logic && d.rule === 'T-Var' && d.term.tag === 'Var' ? d.term.name : d.side,
     premises: d.premises.map((p) => derivationView(p, opts, depth + 1)),

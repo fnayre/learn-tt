@@ -62,7 +62,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 
 | # | Chapter | Language | Key ideas | Status |
 |---|---------|----------|-----------|--------|
-| 8 | Type inference (Hindley–Milner) | ML core | constraints, unification, let-polymorphism, algorithm W (short: the abstract interpretation course covers it at length) | ⬜ |
+| 8 | Type inference (Hindley–Milner) | ML core | constraints, unification, let-polymorphism, algorithm W (short: the abstract interpretation course covers it at length) | ✅ |
 | 9 | System F | System F | ∀ types, type abstraction/application, typed Church encodings, impredicativity, undecidability of inference, second-order logic | ⬜ |
 | 10 | Parametricity | System F | relational interpretation of types, "Theorems for free!", free theorems derived from signatures | ⬜ |
 | 11 | Existential types | System F + ∃ | abstract data types, modules and interfaces, information hiding, encoding ∃ with ∀ | ⬜ |
@@ -128,6 +128,8 @@ enables a set of constructs and a set of typing rules.
   preservation along a run, and random search for counterexamples (chapter 4).
 - `normalize.ts`: all redexes with their degrees, Turing's measure, exploring
   every reduction order (chapter 5).
+- `infer.ts`: Hindley–Milner (chapter 8): constraint generation, unification
+  step by step, algorithm W with type schemes and derivations.
 
 Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 `nbe.ts`, `linear.ts`, `seplogic.ts`…) rather than growing one checker.
@@ -142,7 +144,7 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 | ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |
 | BreakIt | 4 | add an unsound rule and find a well-typed program that gets stuck, or let random search (with shrinking) find one |
 | Reduce | 5 | reduce any redex, anywhere; Turing's measure; explore every reduction order |
-| Unify / NbE steppers | 8, 18 | step through unification, normalization by evaluation |
+| Lab Unify tab / NbE stepper | 8, 18 | the equations of a term and unification one rule at a time; normalization by evaluation |
 | Goals | 19–21 | holes and goal display for the proof assistant |
 | HeapDiagram | 24–25 | heaps, `*` splitting, the frame rule |
 

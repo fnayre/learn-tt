@@ -202,3 +202,18 @@ details.proof > summary { cursor: pointer; font-weight: 600; color: var(--accent
 details.proof[open] > summary { margin-bottom: 0.5rem; }
 tt-lab .safety-table td:nth-child(2) { white-space: nowrap; }
 @media (max-width: 600px) { tt-lab .safety-table :is(td, th):nth-child(2) { display: none; } }
+
+/* The Unify tab (chapter 8). */
+tt-lab .eqs { list-style: none; padding: 0; margin: 0.3em 0; }
+tt-lab .eqs li { padding: 0.12rem 0.5rem; border-radius: 6px; }
+tt-lab .eqs code { border: none; background: none; padding: 0; }
+tt-lab .eqs.origins li { cursor: pointer; }
+tt-lab .eqs .eq-why { margin-left: 1.2em; }
+tt-lab .eqs.origins li:hover { background: var(--bg-soft); }
+tt-lab .eqs li.picked, tt-lab .eqs li.current { background: var(--accent-soft); }
+tt-lab .eqs.origins { counter-reset: eq; }
+tt-lab .eqs.origins li::before { counter-increment: eq; content: counter(eq) '. '; color: var(--muted); font-size: 0.8rem; }
+tt-lab .unify-state { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; border-top: 1px solid var(--border); margin-top: 0.5rem; padding-top: 0.3rem; }
+tt-lab .unify-state .termhead { margin: 0.3em 0 0; }
+tt-lab .rulechain.bad { color: var(--err); }
+@media (max-width: 600px) { tt-lab .unify-state { grid-template-columns: 1fr; } }

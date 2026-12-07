@@ -109,7 +109,7 @@ function render(t: Term, opts: PrintOptions): string {
         return prec > 1 ? `(${s})` : s;
       }
       case 'Inl': case 'Inr': case 'Absurd': {
-        const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])} as ${printType(t.ann, opts.ascii)}`;
+        const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])}${t.ann ? ` as ${printType(t.ann, opts.ascii)}` : ''}`;
         return prec > 0 ? `(${s})` : s;
       }
       case 'Case': {

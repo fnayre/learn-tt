@@ -15,6 +15,7 @@ const language = (level: Level) => StreamLanguage.define<null>({
   token(stream) {
     if (stream.eatSpace()) return null;
     if (stream.match('--')) { stream.skipToEnd(); return 'comment'; }
+    if (level === 'ml' && stream.match(/^'[a-z][A-Za-z0-9_]*/)) return 'typeName';
     const word = stream.match(/^[A-Za-z_][A-Za-z0-9_']*/) as RegExpMatchArray | null;
     if (word) {
       if (keywordsOf(level).has(word[0])) return 'keyword';
