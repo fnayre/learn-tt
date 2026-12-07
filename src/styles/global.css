@@ -223,6 +223,7 @@ tt-lab .theorem { border-bottom: 1px solid var(--border); padding-bottom: 0.4rem
 tt-lab .theorem:last-of-type { border-bottom: none; }
 tt-lab .theorem .termhead { margin: 0.4em 0 0.2em; }
 tt-lab pre.formula { white-space: pre-wrap; overflow-x: auto; padding: 0.6rem 0.7rem; margin: 0.3rem 0; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); line-height: 1.5; }
+tt-lab pre.encoded { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.6rem 0.7rem; margin: 0.3rem 0 0.8rem; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); line-height: 1.5; font-size: 0.86rem; }
 tt-lab .inhabitants { margin: 0.3em 0; padding-left: 2em; }
 tt-lab .inhabitants li { padding: 0.1rem 0.4rem; border-radius: 6px; }
 tt-lab .inhabitants li.picked { background: var(--accent-soft); }

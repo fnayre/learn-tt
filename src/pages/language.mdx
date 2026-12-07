@@ -14,7 +14,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | logic | 6 | λ, application, unit, pairs, sums, `let … in …` and `absurd`; types are propositions; no numbers, booleans, records or `fix` |
 | control | 7 | everything in data and logic, plus `callcc` |
 | ml | 8 | everything in data except records; annotations are optional, and types are inferred |
-| systemf | 9 | everything in data except records and `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations; `eq` (chapter 10) |
+| systemf | 9 | everything in data except `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations; `eq` (chapter 10); records and existential types (chapter 11) |
 
 ## Programs
 
@@ -118,7 +118,7 @@ Each definition, and each `let x = t in u`, gets a **type scheme** like `∀α. 
 
 ### The systemf level
 
-The systemf level is System F (chapter 9): the data level without records and `fix`, where every λ is annotated, plus:
+The systemf level is System F (chapter 9): the data level without `fix`, where every λ is annotated, plus:
 
 | Syntax | Meaning |
 |--------|---------|
@@ -127,8 +127,11 @@ The systemf level is System F (chapter 9): the data level without records and `f
 | `forall X. T` or `∀X. T` | the type of type abstractions; `forall X Y. T` for two |
 | `type N = T` | an item that names a closed type; `N` can then be used in the types below it |
 | `eq [T] t u` | compares two values of any type `T`: `eq` has type `∀X. X → X → Bool`. Not part of System F: chapter 10 adds it to break parametricity |
+| `exists X. T` or `∃X. T` | an existential type (chapter 11): some type `X`, hidden, with a value of type `T` |
+| `{*T, t} as exists X. U` | a package: the witness type `T`, and `t` of type `U` with `X` replaced by `T` |
+| `let {X, x} = t in u` | opens the package `t`: in `u`, `X` is a new type and `x` has type `U`; `X` can't appear in the type of `u` |
 
-Type variables are capitalized names (`X`, `A`, `R`…), and every type variable in a type must be bound by a `forall` or by an enclosing `/\`.
+Type variables are capitalized names (`X`, `A`, `R`…), and every type variable in a type must be bound by a `forall`, an `exists`, an enclosing `/\` or an enclosing `let {X, x} = …`.
 
 ## Evaluation strategies
 

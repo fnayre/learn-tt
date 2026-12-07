@@ -15,6 +15,7 @@ import { checkProgram, derive, firstError, typeOf } from './typecheck';
 import { foldAliases } from './print';
 import { erase, substTy, substTyInTerm, tvar } from './syntax';
 import { etaReduce, formulaInline, freeTheorem, inhabitants, normalForm, printFormula, testTheorem, whichInhabitant } from './param';
+import { encodeProgram, encodeType, hasExists, observe, packageGroups, signature } from './exists';
 import { canonicalScheme, ftv, generate, globalSchemes, greek, inferProgram, inferTerm, isInstance, printScheme, solve, solvedType } from './infer';
 
 const defsOf = (src: string, level: 'untyped' | 'stlc' = 'untyped') => {
@@ -885,5 +886,122 @@ describe('chapter 10: parametricity', () => {
     expect(whichInhabitant(d2.get('same')!, cands, d2)).toBe(-1); // stuck on eq of two variables
     expect(print(normalForm(parseTerm('(\\p:Nat * Nat. fst p) (1, 2)', 'systemf'), new Map())!)).toBe('1');
     expect(print(etaReduce(parseTerm('\\x:Nat. f x', 'systemf', { open: true })))).toBe('f');
+  });
+});
+
+describe('chapter 11: existential types', () => {
+  const F = { closedTypes: true };
+  const T = (s: string) => parseType(s, 'systemf');
+  const prog = (src: string) => {
+    const p = parseProgram(src, 'systemf');
+    return { p, defs: new Map(p.defs.map((d) => [d.name, d.term])), items: checkProgram(p, undefined, F) };
+  };
+  const typeIn = (src: string) => {
+    const { p, items } = prog(src);
+    const last = items[items.length - 1];
+    return last.type ? printType(foldAliases(last.type, p.types ?? [])) : `error: ${firstError(last.derivation)?.error}`;
+  };
+  const COUNTER = 'type Counter = exists X. {new: X, inc: X -> X, get: X -> Nat}\nlet counter = {*Nat, {new = 0, inc = \\n:Nat. succ n, get = \\n:Nat. n}} as Counter\n';
+
+  it('parses ∃ types, packages, unpacking and records, and prints them back', () => {
+    expect(printType(T('exists X Y. X * Y'))).toBe('∃X Y. X × Y');
+    expect(printType(T('∃X. {a: X, b: X -> Nat}'), true)).toBe('exists X. {a: X, b: X -> Nat}');
+    const t = parseTerm('let {X, p} = {*Nat, (0, \\n:Nat. n)} as exists X. X * (X -> Nat) in (snd p) (fst p)', 'systemf');
+    expect(print(t)).toBe('let {X, p} = {*Nat, (0, λn:Nat. n)} as ∃X. X × (X → Nat) in snd p (fst p)');
+    expect(print(parseTerm(print(t, { ascii: true }), 'systemf'))).toBe(print(t));
+    // a package as the last argument extends to the right; records and projections
+    expect(print(parseTerm('f {*Nat, 0} as exists X. X', 'systemf', { open: true }))).toBe('f ({*Nat, 0} as ∃X. X)');
+    expect(print(parseTerm('{a = 1, b = true}.b', 'systemf'))).toBe('{a = 1, b = true}.b');
+  });
+
+  it('T-Pack and T-Unpack, and abstract types that escape', () => {
+    expect(typeIn(COUNTER + 'counter')).toBe('Counter');
+    expect(typeIn(COUNTER + 'let {C, c} = counter in c.get (c.inc c.new)')).toBe('Nat');
+    expect(typeIn(COUNTER + 'let {C, c} = counter in c.get (succ c.new)')).toContain('has type C, but must be Nat');
+    expect(typeIn(COUNTER + 'let {C, c} = counter in c.new')).toContain("can't escape");
+    expect(typeIn('{*Nat, true} as exists X. X')).toContain('must have type Nat');
+    expect(typeIn('{*Nat, 0} as Nat')).toContain('not one');
+    expect(typeIn('let {X, x} = 0 in x')).toContain('existential type');
+    expect(typeIn('{*Y, 0} as exists X. Nat')).toContain('not in scope');
+    // the same witness can be packed at different types
+    expect(typeIn('{*Nat, 0} as exists X. X')).toBe('∃X. X');
+    expect(typeIn('{*Nat, 0} as exists X. Nat')).toBe('∃X. Nat');
+    // opening a package inside a Λ that binds the same name renames the abstract type
+    expect(typeIn('/\\X. \\x:X. let {X, y} = {*Nat, 0} as exists X. X in x')).toBe('∀X. X → X');
+    expect(derive(parseTerm('{*Nat, 0} as exists X. X', 'systemf'), [], new Map(), undefined, F).rule).toBe('T-Pack');
+  });
+
+  it('evaluates E-UnpackPack, substituting the witness type', () => {
+    const { p, defs } = prog(COUNTER + 'let {C, c} = counter in c.get (c.inc (c.inc c.new))');
+    const r = run(p.main!.term, 'cbv', defs);
+    expect(r.outcome).toBe('value');
+    expect(print(r.final)).toBe('2');
+    expect(r.steps.map((s) => s.rules[s.rules.length - 1])).toContain('E-UnpackPack');
+    const s = step(parseTerm('let {X, f} = {*Nat, \\x:Nat. x} as exists X. X -> X in /\\Y. \\y:X. y', 'systemf'), 'cbv')!;
+    expect(print(s.after)).toBe('ΛY. λy:Nat. y');
+    expect(print(erase(parseTerm('let {X, x} = {*Nat, 0} as exists X. X in x', 'systemf')))).toBe('let x = 0 in x');
+  });
+
+  it('encodes ∃ with ∀, and the encoding type-checks and runs', () => {
+    expect(printType(encodeType(T('exists X. X * (X -> Nat)')))).toBe('∀R. (∀X. X × (X → Nat) → R) → R');
+    expect(printType(encodeType(T('forall R. exists X. X -> R')))).toBe('∀R R₁. (∀X. (X → R) → R₁) → R₁');
+    for (const e of EXAMPLES.filter((e) => e.id.startsWith('ex-') && e.id !== 'ex-hide')) {
+      const { p, defs } = prog(e.source);
+      const enc = encodeProgram(p);
+      for (const it of enc.items) {
+        expect(it.checkedType && typeEq(it.checkedType, it.encodedType), `${e.id} ${it.name}`).toBe(true);
+        expect(hasExists(it.checkedType!)).toBe(false);
+      }
+      if (p.main && !hasExists(enc.items[enc.items.length - 1].type)) {
+        const encDefs = new Map(enc.program.defs.map((d) => [d.name, d.term]));
+        const a = run(p.main.term, 'cbv', defs, { maxSteps: 20000 }), b = run(enc.program.main!.term, 'cbv', encDefs, { maxSteps: 20000 });
+        expect(print(b.final), e.id).toBe(print(a.final));
+      }
+    }
+    // the encoding needs the program's types
+    expect(() => encodeProgram(prog('let x = succ true\nx').p)).toThrow();
+  });
+
+  it('observes packages with random clients', () => {
+    expect(signature(T('exists X. {new: X, inc: X -> X, get: X -> Nat, f: (X -> X) -> X}'))).toEqual({
+      ops: [{ label: 'new', args: [], result: 'X' }, { label: 'inc', args: ['X'], result: 'X' }, { label: 'get', args: ['X'], result: 'Nat' }], skipped: ['f'],
+    });
+    expect('error' in signature(T('exists X. X * X'))).toBe(true);
+    const result = (id: string) => {
+      const { defs, items } = prog(exampleById(id)!.source);
+      const g = packageGroups(items)[0];
+      return observe(g.names, g.type, defs);
+    };
+    const two = result('ex-two');
+    expect(two.status).toBe('agree');
+    const capped = result('ex-capped');
+    expect(capped.status).toBe('differ');
+    if (capped.status === 'differ') {
+      expect(print(capped.client)).toBe('m.get (m.inc (m.inc (m.inc (m.inc m.new))))');
+      expect(capped.results.map((r) => r.value)).toEqual(['4', '3']);
+    }
+    const sets = result('ex-sets');
+    expect(sets.status).toBe('differ');
+    if (sets.status === 'differ') expect(sets.results.map((r) => r.value)).toEqual(['true', 'true', 'false']);
+    const { defs, items } = prog(exampleById('ex-sets')!.source);
+    expect(observe(['fnset', 'listset'], packageGroups(items)[0].type, defs).status).toBe('agree');
+  });
+
+  it('runs the examples', () => {
+    const expected: Record<string, [string, string]> = {
+      'ex-counter': ['Nat', '2'],
+      'ex-hide': ['Nat', '1'],
+      'ex-objects': ['Nat × Nat', '(3, 1)'],
+      'ex-encode': ['Nat', '2'],
+      'ex-closure': ['Nat × Nat', '(6, 7)'],
+    };
+    for (const e of EXAMPLES.filter((e) => e.id.startsWith('ex-'))) {
+      const { p, defs, items } = prog(e.source);
+      const bad = items.filter((it) => !it.type).map((it) => it.name);
+      expect(bad, e.id).toEqual(e.id === 'ex-hide' ? ['cheat', 'leak'] : []);
+      if (!expected[e.id]) { expect(p.main, e.id).toBe(null); continue; }
+      expect(typeIn(e.source), e.id).toBe(expected[e.id][0]);
+      expect(print(run(p.main!.term, 'cbv', defs, { maxSteps: 20000 }).final), e.id).toBe(expected[e.id][1]);
+    }
   });
 });

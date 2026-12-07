@@ -223,6 +223,41 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         return node('T-TApp', substTy(p.type.body, p.type.name, t.arg), [p]);
       }
 
+      case 'Pack': {
+        // {*T, t} as ∃X. U  has type ∃X. U  when  t : [X := T] U
+        const p = go(t.arg, ctx);
+        const x = unbound(t.witness) ?? unbound(t.ann);
+        if (x) return fail('T-Pack', notInScope(x), [p]);
+        if (t.ann.tag !== 'Exists') return fail('T-Pack', `a package needs an existential type, {*T, t} as ∃X. U, but ${show(t.ann)} is not one`, [p]);
+        const want = substTy(t.ann.body, t.ann.name, t.witness);
+        if (!p.type) return node('T-Pack', null, [p]);
+        if (!typeEq(p.type, want)) return fail('T-Pack', `with ${t.ann.name} = ${show(t.witness)}, the implementation must have type ${show(want)}, but it has type ${show(p.type)}`, [p]);
+        return node('T-Pack', t.ann, [p], { side: `${t.ann.name} = ${show(t.witness)}` });
+      }
+
+      case 'Unpack': {
+        // let {X, x} = t in u: X is a new type variable, x : U, and X must not escape in the type of u
+        const p1 = go(t.value, ctx);
+        if (!p1.type) return node('T-Unpack', null, [p1]);
+        if (p1.type.tag !== 'Exists') return fail('T-Unpack', `let {${t.tyName}, ${t.name}} = … opens a package, of an existential type ∃X. U, but this has type ${show(p1.type)}`, [p1]);
+        let { tyName, body } = t;
+        const inScope = typeVarsOf(ctx);
+        if (inScope.has(tyName)) {
+          const used = new Set([...inScope, ...JSON.stringify(body).match(/[A-Z][A-Za-z0-9_']*[₀-₉]*/g) ?? []]);
+          const Y = freshTypeName(tyName, used);
+          body = substTyInTerm(body, tyName, tvar(Y));
+          tyName = Y;
+        }
+        const U = substTy(p1.type.body, p1.type.name, tvar(tyName));
+        const p2 = go(body, [...ctx, [tyName, KIND], [t.name, U]]);
+        const ps = [p1, p2];
+        if (!p2.type) return node('T-Unpack', null, ps);
+        if (ftvType(p2.type).has(tyName)) {
+          return fail('T-Unpack', `the result has type ${show(p2.type)}, which mentions the abstract type ${tyName}: ${tyName} only exists inside this let, so it can't escape`, ps);
+        }
+        return node('T-Unpack', p2.type, ps, tyName !== t.tyName ? { side: `${t.tyName} renamed to ${tyName}` } : { side: `${tyName} ∉ ${show(p2.type)}` });
+      }
+
       case 'Fix': {
         const p = go(t.arg, ctx);
         if (!p.type) return node('T-Fix', null, [p]);

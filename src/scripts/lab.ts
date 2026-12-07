@@ -13,13 +13,14 @@ import { CpsError, cps, runnable, substType, withIdentity } from '../lib/cps';
 import { type Constraint, type Constraints, type MLItem, type Solution, canonicalScheme, ftv, generate, globalSchemes, inferProgram, printScheme, solve, solvedType } from '../lib/infer';
 import { type Level, type Path, type Term, type Type, Empty, erase, replaceAt, typeEq } from '../lib/syntax';
 import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
+import { EncodeError, encodeProgram, hasExists, observe, packageGroups } from '../lib/exists';
 import { freeTheorem, inhabitants, printFormula, testTheorem, whichInhabitant } from '../lib/param';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, renderTree, stepView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
   logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'], ml: ['types', 'unify', 'tree', 'run'],
@@ -40,7 +41,7 @@ const PROOF_STEPS = 300;
 /** What the canonical forms lemma says a value of each type looks like. */
 const CANONICAL: Record<Type['tag'], string> = {
   Bool: 'true or false', Nat: 'a numeral', Unit: 'unit', Arrow: 'a λ-abstraction', Prod: 'a pair of values',
-  Sum: 'inl or inr of a value', Record: 'a record of values', Forall: 'a type abstraction ΛX. t', Empty: 'impossible: no value has type Empty', Var: 'whatever the variable stands for',
+  Sum: 'inl or inr of a value', Record: 'a record of values', Forall: 'a type abstraction ΛX. t', Exists: 'a package {*T, v} as ∃X. U', Empty: 'impossible: no value has type Empty', Var: 'whatever the variable stands for',
 };
 
 const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
@@ -160,7 +161,7 @@ class Lab extends HTMLElement {
       this.editor.decorate(ann, new Map([[res.error.line, 'cm-line-error']]));
     } else {
       this.program = res.program;
-      const typed = this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit'].some((t) => this.tabs.includes(t as Tab));
+      const typed = this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit', 'observe'].some((t) => this.tabs.includes(t as Tab));
       this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program)
         : checkProgram(res.program, undefined, { closedTypes: this.level === 'systemf' });
       const ann = new Map<number, Annotation>();
@@ -208,6 +209,8 @@ class Lab extends HTMLElement {
       case 'erase': return this.renderErase();
       case 'theorem': return this.renderTheorem();
       case 'inhabit': return this.renderInhabitants();
+      case 'encode': return this.renderEncode();
+      case 'observe': return this.renderObserve();
     }
   }
 
@@ -390,8 +393,8 @@ class Lab extends HTMLElement {
     this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(view)));
     if (this.level === 'systemf') {
       this.panel.append(h('p', { class: 'hint' }, logic
-        ? 'Second-order logic: ∀I proves ∀X. P by proving P for an arbitrary X (a type variable in the context); ∀E specializes it to any proposition.'
-        : 'Γ lists the type variables bound by Λ and the variables bound by λ. Click a judgment to fold it.'));
+        ? 'Second-order logic: ∀I proves ∀X. P by proving P for an arbitrary X (a type variable in the context); ∀E specializes it to any proposition. ∃I proves ∃X. P from P for one particular X, the witness; ∃E uses ∃X. P by assuming P for a new X.'
+        : 'Γ lists the type variables bound by Λ or by opening a package, and the variables bound by λ. Click a judgment to fold it.'));
       return;
     }
     if (this.level === 'logic') {
@@ -526,6 +529,85 @@ class Lab extends HTMLElement {
         : r1.steps.length - typeSteps === r2.steps.length
           ? `✓ The erased program computes the erasure of the same result, in ${typeSteps} fewer step${typeSteps === 1 ? '' : 's'}: the E-TAppTAbs steps, which only pass types around, disappear.`
           : `✓ The erased program computes the erasure of the same result, in ${r2.steps.length} steps instead of ${r1.steps.length}.`));
+  }
+
+  // ---------- Encode ∃: existential types are definable with ∀ ----------
+
+  private renderEncode() {
+    let enc: ReturnType<typeof encodeProgram>;
+    try {
+      enc = encodeProgram(this.program!);
+    } catch (e) {
+      if (!(e instanceof EncodeError)) throw e;
+      this.panel.append(h('p', { class: 'hint' }, 'Fix the type errors first: the encoding needs the types of the program.'));
+      return;
+    }
+    this.panel.append(h('p', {}, 'Every ∃X. T becomes ∀R. (∀X. T → R) → R. A package becomes a function that gives its witness type and its implementation to a client k, and opening a package applies it to the client:'));
+    const lines: string[] = [];
+    for (const a of enc.types) lines.push(`type ${a.name} = ${printType(a.type)}`);
+    for (const it of enc.items) lines.push(it.name ? `let ${it.name} = ${print(it.term)}` : print(it.term));
+    this.panel.append(h('pre', { class: 'term encoded' }, lines.join('\n')));
+    const rows = h('tbody');
+    for (const it of enc.items) {
+      const ok = !!it.checkedType && typeEq(it.checkedType, it.encodedType);
+      rows.append(h('tr', {},
+        h('td', {}, h('strong', {}, it.name ?? 'the result')),
+        h('td', {}, h('code', {}, printType(this.fold(it.type)))),
+        h('td', {}, h('code', {}, printType(it.encodedType))),
+        h('td', { class: ok ? 'good' : 'bad' }, ok ? '✓' : '✗')));
+    }
+    this.panel.append(h('div', { class: 'table-scroll' }, h('table', { class: 'strategies' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Type'), h('th', {}, 'Encoded'), h('th', {}, 'Checks'))), rows)));
+    const bad = enc.items.filter((it) => !it.checkedType || !typeEq(it.checkedType, it.encodedType));
+    this.panel.append(h('p', { class: bad.length ? 'bad small' : 'good small' }, bad.length
+      ? '✗ The type checker rejects part of the encoded program (a bug in the encoding).'
+      : '✓ The encoded program uses no ∃, and the System F type checker gives each item the encoding of its type.'));
+    const main = enc.items.find((it) => !it.name);
+    if (main && !hasExists(main.type) && this.program!.main) {
+      const r1 = this.runWith('cbv')!;
+      const r2 = run(enc.program.main!.term, 'cbv', new Map(enc.program.defs.map((d) => [d.name, d.term])), LIMITS);
+      if (r1.outcome === 'value' && r2.outcome === 'value') {
+        const same = print(erase(r1.final)) === print(erase(r2.final));
+        this.panel.append(h('p', {}, 'Run both: the original program computes ', h('code', {}, clip(print(r1.final))), ` in ${r1.steps.length} steps, the encoded one `,
+          h('code', {}, clip(print(r2.final))), ` in ${r2.steps.length} steps.`, same ? '' : ' The results differ!'));
+      }
+    }
+  }
+
+  // ---------- Observe: can a client tell two implementations apart? ----------
+
+  private renderObserve() {
+    const groups = packageGroups(this.checked);
+    if (!groups.length) {
+      this.panel.append(h('p', { class: 'hint' }, this.checked.some((it) => !it.type)
+        ? 'Fix the type errors first.'
+        : 'Define packages, {*T, t} as ∃X. {…}, to compare them.'));
+      return;
+    }
+    for (const g of groups) {
+      const box = h('div', { class: 'theorem' },
+        h('p', { class: 'termhead' }, ...g.names.flatMap((n, i) => i ? [', ', h('strong', {}, n)] : [h('strong', {}, n)]), ' : ', h('code', {}, printType(this.fold(g.type)))));
+      if (g.names.length < 2) {
+        box.append(h('p', { class: 'muted small' }, 'Only one package has this type: define another one to compare them.'));
+        this.panel.append(box);
+        continue;
+      }
+      const o = observe(g.names, g.type, this.defs);
+      if (o.status === 'untestable') {
+        box.append(h('p', { class: 'muted small' }, `Not tested: ${o.reason}.`));
+      } else if (o.status === 'agree') {
+        box.append(h('p', { class: 'good small' }, `✓ ${o.clients} different clients observe the same results with each package, for example:`),
+          h('ul', { class: 'eqs' }, ...o.examples.map((c) => h('li', {}, h('code', {}, print(c))))));
+      } else {
+        const rows = h('tbody', {}, ...o.results.map((r) => h('tr', {}, h('td', {}, h('strong', {}, r.name)), h('td', {}, h('code', {}, r.value)))));
+        box.append(h('div', { class: 'outcome' },
+          h('p', { class: 'status bad' }, '✗ A client tells them apart'),
+          h('div', { class: 'term' }, `let {X, m} = … in ${print(o.client)}`),
+          h('table', { class: 'strategies' }, h('thead', {}, h('tr', {}, h('th', {}, 'package'), h('th', {}, 'result'))), rows)));
+      }
+      this.panel.append(box);
+    }
+    this.panel.append(h('p', { class: 'hint' }, 'A client opens the package as m, builds values of the abstract type X with its operations, and observes one with an operation that returns Nat, Bool or Unit. The clients are generated at random; when some of them tell the packages apart, the smallest one is shown.'));
   }
 
   // ---------- Free theorem: what the type of a definition says about it ----------
