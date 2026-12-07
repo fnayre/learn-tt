@@ -5,23 +5,24 @@ import { deBruijn, readBack } from '../lib/church';
 import { type Defs, type Run, type Strategy, STRATEGIES, isFull, run } from '../lib/eval';
 import { EXAMPLES, exampleById, type Example } from '../lib/examples';
 import { type Program, tryParse } from '../lib/parser';
-import { print, printMarked, printProp, printType } from '../lib/print';
+import { foldAliases, print, printMarked, printProp, printType } from '../lib/print';
 import { audit } from '../lib/soundness';
 import { inlineDefs, redexes } from '../lib/normalize';
 import { derive } from '../lib/typecheck';
 import { CpsError, cps, runnable, substType, withIdentity } from '../lib/cps';
 import { type Constraint, type Constraints, type MLItem, type Solution, canonicalScheme, ftv, generate, globalSchemes, inferProgram, printScheme, solve, solvedType } from '../lib/infer';
-import { type Level, type Path, type Term, type Type, Empty, replaceAt, typeEq } from '../lib/syntax';
+import { type Level, type Path, type Term, type Type, Empty, erase, replaceAt, typeEq } from '../lib/syntax';
 import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, renderTree, stepView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
   logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'], ml: ['types', 'unify', 'tree', 'run'],
+  systemf: ['run', 'types', 'tree', 'erase'],
 };
 
 /** How each kind of detour looks in logic, for the Normalize tab. */
@@ -38,7 +39,7 @@ const PROOF_STEPS = 300;
 /** What the canonical forms lemma says a value of each type looks like. */
 const CANONICAL: Record<Type['tag'], string> = {
   Bool: 'true or false', Nat: 'a numeral', Unit: 'unit', Arrow: 'a λ-abstraction', Prod: 'a pair of values',
-  Sum: 'inl or inr of a value', Record: 'a record of values', Empty: 'impossible: no value has type Empty', Var: 'whatever the variable stands for',
+  Sum: 'inl or inr of a value', Record: 'a record of values', Forall: 'a type abstraction ΛX. t', Empty: 'impossible: no value has type Empty', Var: 'whatever the variable stands for',
 };
 
 const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
@@ -60,6 +61,7 @@ const OUTCOME_TEXT: Record<Run['outcome'], string> = {
   'too-big': 'the term grew too large',
 };
 
+const clip = (s: string) => s.length > 90 ? s.slice(0, 87) + '…' : s;
 const eqText = (e: Constraint) => `${printType(e.left)} = ${printType(e.right)}`;
 
 class Lab extends HTMLElement {
@@ -76,6 +78,8 @@ class Lab extends HTMLElement {
   private treeItem = -1;
   /** Logic level: show the derivation with its terms (a typing derivation) instead of as a proof. */
   private showTerms = false;
+  /** System F: show the derivation as a proof in second-order logic. */
+  private asProof = false;
   private proofPos = 0;
   private proofSteps: { term: Term; rule?: string; path?: Path }[] | null = null;
   private unifyPos = 0;
@@ -156,7 +160,8 @@ class Lab extends HTMLElement {
     } else {
       this.program = res.program;
       const typed = this.level !== 'untyped' && (this.tabs.includes('types') || this.tabs.includes('tree'));
-      this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program) : checkProgram(res.program);
+      this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program)
+        : checkProgram(res.program, undefined, { closedTypes: this.level === 'systemf' });
       const ann = new Map<number, Annotation>();
       const lines = new Map<number, string>();
       for (const it of this.checked) {
@@ -175,8 +180,11 @@ class Lab extends HTMLElement {
 
   private typeText(it: ItemResult): string {
     if (this.level === 'ml') { const s = (it as MLItem).scheme; return s ? printScheme(s) : '?'; }
-    return this.level === 'logic' ? printProp(it.type!) : printType(it.type!);
+    return this.level === 'logic' ? printProp(it.type!) : printType(this.fold(it.type!));
   }
+
+  /** Fold the program's type abbreviations back into types, for display. */
+  private fold = (T: Type): Type => foldAliases(T, this.program?.types ?? []);
 
   private render() {
     for (const [i, b] of [...this.tabBar.children].entries()) b.setAttribute('aria-selected', String(this.tabs[i] === this.tab));
@@ -196,6 +204,7 @@ class Lab extends HTMLElement {
       case 'proof': return this.renderProof();
       case 'cps': return this.renderCps();
       case 'unify': return this.renderUnify();
+      case 'erase': return this.renderErase();
     }
   }
 
@@ -363,14 +372,25 @@ class Lab extends HTMLElement {
       this.controls.append(h('label', {}, 'Derivation of ', sel));
     }
     const it = this.checked[idx];
-    const logic = this.level === 'logic' && !this.showTerms;
+    const logic = (this.level === 'logic' && !this.showTerms) || (this.level === 'systemf' && this.asProof);
     if (this.level === 'logic') {
       const box = h('input', { type: 'checkbox', ...(this.showTerms ? { checked: '' } : {}) }) as HTMLInputElement;
       box.addEventListener('change', () => { this.showTerms = box.checked; this.render(); });
       this.controls.append(h('label', {}, box, ' show the terms (typing derivation)'));
     }
-    const view = derivationView(it.derivation, { showCtx: this.level !== 'arith', foldBelow: 7, logic });
+    if (this.level === 'systemf') {
+      const box = h('input', { type: 'checkbox', ...(this.asProof ? { checked: '' } : {}) }) as HTMLInputElement;
+      box.addEventListener('change', () => { this.asProof = box.checked; this.render(); });
+      this.controls.append(h('label', {}, box, ' read it as a proof'));
+    }
+    const view = derivationView(it.derivation, { showCtx: this.level !== 'arith', foldBelow: 7, logic, fold: this.fold });
     this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(view)));
+    if (this.level === 'systemf') {
+      this.panel.append(h('p', { class: 'hint' }, logic
+        ? 'Second-order logic: ∀I proves ∀X. P by proving P for an arbitrary X (a type variable in the context); ∀E specializes it to any proposition.'
+        : 'Γ lists the type variables bound by Λ and the variables bound by λ. Click a judgment to fold it.'));
+      return;
+    }
     if (this.level === 'logic') {
       this.panel.append(h('p', { class: 'hint' }, logic
         ? 'A proof in natural deduction: each line is a proposition, proved from the ones above it by the named rule. Tick the box to see the same tree as a typing derivation.'
@@ -477,6 +497,32 @@ class Lab extends HTMLElement {
           h('code', {}, print(r2.final)), ` in ${r2.steps.length} steps. The original program computes `, h('code', {}, print(r1.final)), ` in ${r1.steps.length} steps.`));
       }
     }
+  }
+
+  // ---------- Erase: run the program without its types ----------
+
+  private renderErase() {
+    if (!this.program?.main) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to run: end the program with an expression.'));
+      return;
+    }
+    const defs = new Map([...this.defs].map(([x, t]) => [x, erase(t)]));
+    const e = erase(this.program.main.term);
+    const r1 = this.runWith('cbv')!, r2 = run(e, 'cbv', defs, LIMITS);
+    const same = print(erase(r1.final)) === print(r2.final);
+    const typeSteps = r1.steps.filter((s) => s.rules[s.rules.length - 1] === 'E-TAppTAbs').length;
+    this.panel.append(
+      h('p', {}, 'Without its Λs, type applications and annotations, the program is an untyped λ-term:'),
+      termView(e),
+      h('table', { class: 'strategies' },
+        h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Steps'), h('th', {}, 'Result'))),
+        h('tbody', {},
+          h('tr', {}, h('td', {}, 'with types'), h('td', { class: 'num' }, String(r1.steps.length)), h('td', {}, h('code', {}, clip(print(r1.final))))),
+          h('tr', {}, h('td', {}, 'erased'), h('td', { class: 'num' }, String(r2.steps.length)), h('td', {}, h('code', {}, clip(print(r2.final))))))),
+      h('p', { class: same ? 'good' : 'bad' }, !same ? '✗ The two results differ after erasure.'
+        : r1.steps.length - typeSteps === r2.steps.length
+          ? `✓ The erased program computes the erasure of the same result, in ${typeSteps} fewer step${typeSteps === 1 ? '' : 's'}: the E-TAppTAbs steps, which only pass types around, disappear.`
+          : `✓ The erased program computes the erasure of the same result, in ${r2.steps.length} steps instead of ${r1.steps.length}.`));
   }
 
   // ---------- Unify: constraints, then unification step by step ----------

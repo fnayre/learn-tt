@@ -7,9 +7,21 @@
 import type { Program } from './parser';
 import { printType } from './print';
 import { type Bugs, NO_BUGS } from './bugs';
-import { type Term, type Type, Bool, Nat, Unit, arrow, prod, typeEq } from './syntax';
+import { type Term, type Type, Bool, Nat, Unit, arrow, freshTypeName, ftvType, prod, substTy, substTyInTerm, tvar, typeEq } from './syntax';
 
 export type Ctx = readonly (readonly [string, Type])[];
+
+/**
+ * In a context, a type variable X bound by ΛX (chapter 9) is the entry [X, KIND]: read it
+ * as "X is a type". Compared by identity, so it can't be confused with a term's type.
+ */
+export const KIND: Type = { tag: 'Var', name: '*' };
+const typeVarsOf = (ctx: Ctx) => new Set(ctx.filter(([, T]) => T === KIND).map(([x]) => x));
+
+export interface CheckOptions {
+  /** System F: every type variable in a type must be bound, by ∀ or by an enclosing Λ. */
+  closedTypes?: boolean;
+}
 
 export interface Derivation {
   /** T-Var, T-Abs, T-App, T-True, … */
@@ -34,11 +46,19 @@ export type Globals = ReadonlyMap<string, Type | null>;
 const show = printType;
 
 /** Build the derivation of Γ ⊢ t : T. `bugs` enables deliberately wrong rules (see bugs.ts). */
-export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS): Derivation {
+export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS, opts: CheckOptions = {}): Derivation {
   const go = (t: Term, ctx: Ctx): Derivation => {
     const node = (rule: string, type: Type | null, premises: Derivation[] = [], extra: Partial<Derivation> = {}): Derivation =>
       ({ rule, ctx, term: t, type, premises, ...extra });
     const fail = (rule: string, error: string, premises: Derivation[] = []) => node(rule, null, premises, { error });
+    /** An annotation's type variables must be in scope (System F). */
+    const unbound = (T: Type): string | null => {
+      if (!opts.closedTypes) return null;
+      const scope = typeVarsOf(ctx);
+      for (const x of ftvType(T)) if (!scope.has(x)) return x;
+      return null;
+    };
+    const notInScope = (x: string) => `the type variable ${x} is not in scope: bind it with ΛX. … or ∀X. …`;
 
     switch (t.tag) {
       case 'True': return node('T-True', Bool);
@@ -66,7 +86,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
 
       case 'Var': {
         for (let i = ctx.length - 1; i >= 0; i--) {
-          if (ctx[i][0] === t.name) return node('T-Var', ctx[i][1], [], { side: `${t.name}:${show(ctx[i][1])} ∈ Γ` });
+          if (ctx[i][0] === t.name && ctx[i][1] !== KIND) return node('T-Var', ctx[i][1], [], { side: `${t.name}:${show(ctx[i][1])} ∈ Γ` });
         }
         if (globals.has(t.name)) {
           const ty = globals.get(t.name)!;
@@ -78,6 +98,8 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
 
       case 'Lam': {
         if (!t.ann) return fail('T-Abs', `the parameter ${t.param} has no type annotation (write λ${t.param}:T. …)`);
+        const x = unbound(t.ann);
+        if (x) return fail('T-Abs', notInScope(x));
         const p = go(t.body, [...ctx, [t.param, t.ann]]);
         return node('T-Abs', p.type && arrow(t.ann, p.type), [p]);
       }
@@ -86,6 +108,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         const ps = [go(t.fn, ctx), go(t.arg, ctx)];
         const [f, a] = ps.map((p) => p.type);
         if (!f) return node('T-App', null, ps);
+        if (f.tag === 'Forall') return fail('T-App', `this has the polymorphic type ${show(f)}: apply it to a type first, t [T], then to a value`, ps);
         if (f.tag !== 'Arrow') return fail('T-App', `this applies something of type ${show(f)}, which is not a function`, ps);
         if (!a) return node('T-App', null, ps);
         if (!typeEq(f.from, a) && !bugs.has('app-unchecked')) return fail('T-App', `the function expects an argument of type ${show(f.from)}, but the argument has type ${show(a)}`, ps);
@@ -110,6 +133,8 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         const rule = t.tag === 'Inl' ? 'T-Inl' : 'T-Inr', kw = t.tag.toLowerCase();
         const p = go(t.arg, ctx);
         if (!t.ann) return fail(rule, `${kw} needs its type: write ${kw} t as T + U`, [p]);
+        const ux = unbound(t.ann);
+        if (ux) return fail(rule, notInScope(ux), [p]);
         if (t.ann.tag !== 'Sum') return fail(rule, `${kw} … as T needs a sum type T₁ + T₂, but ${show(t.ann)} is not one`, [p]);
         if (!p.type) return node(rule, null, [p]);
         const side = t.tag === 'Inl' ? t.ann.left : t.ann.right;
@@ -172,6 +197,28 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         return node('T-Abort', p.type ? t.ann : null, [p]);
       }
 
+      case 'TAbs': {
+        // If X is already a type variable in scope, rename it first: X in the context means the outer X.
+        let { param, body } = t;
+        if (typeVarsOf(ctx).has(param)) {
+          const used = new Set([...typeVarsOf(ctx), ...JSON.stringify(body).match(/[A-Z][A-Za-z0-9_']*[₀-₉]*/g) ?? []]);
+          const Y = freshTypeName(param, used);
+          body = substTyInTerm(body, param, tvar(Y));
+          param = Y;
+        }
+        const p = go(body, [...ctx, [param, KIND]]);
+        return node('T-TAbs', p.type && { tag: 'Forall', name: param, body: p.type }, [p], param !== t.param ? { side: `${t.param} renamed to ${param}` } : {});
+      }
+
+      case 'TApp': {
+        const p = go(t.fn, ctx);
+        if (!p.type) return node('T-TApp', null, [p]);
+        const x = unbound(t.arg);
+        if (x) return fail('T-TApp', notInScope(x), [p]);
+        if (p.type.tag !== 'Forall') return fail('T-TApp', `this applies to a type something of type ${show(p.type)}, which is not polymorphic (a ∀ type)`, [p]);
+        return node('T-TApp', substTy(p.type.body, p.type.name, t.arg), [p]);
+      }
+
       case 'Fix': {
         const p = go(t.arg, ctx);
         if (!p.type) return node('T-Fix', null, [p]);
@@ -199,8 +246,8 @@ export function allErrors(d: Derivation, out: Derivation[] = []): Derivation[] {
   return out;
 }
 
-export function typeOf(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS): Type | null {
-  return derive(t, ctx, globals, bugs).type;
+export function typeOf(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS, opts: CheckOptions = {}): Type | null {
+  return derive(t, ctx, globals, bugs, opts).type;
 }
 
 export interface ItemResult {
@@ -212,16 +259,16 @@ export interface ItemResult {
 }
 
 /** Type-check every item of a program, in order. */
-export function checkProgram(prog: Program, bugs: Bugs = NO_BUGS): ItemResult[] {
+export function checkProgram(prog: Program, bugs: Bugs = NO_BUGS, opts: CheckOptions = {}): ItemResult[] {
   const globals = new Map<string, Type | null>();
   const out: ItemResult[] = [];
   for (const d of prog.defs) {
-    const derivation = derive(d.term, [], globals, bugs);
+    const derivation = derive(d.term, [], globals, bugs, opts);
     globals.set(d.name, derivation.type);
     out.push({ name: d.name, line: d.line, derivation, type: derivation.type });
   }
   if (prog.main) {
-    const derivation = derive(prog.main.term, [], globals, bugs);
+    const derivation = derive(prog.main.term, [], globals, bugs, opts);
     out.push({ name: null, line: prog.main.line, derivation, type: derivation.type });
   }
   return out;

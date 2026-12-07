@@ -6,7 +6,7 @@
 // that justify it, outermost first, e.g. [E-App1, E-AppAbs].
 
 import { type Bugs, NO_BUGS } from './bugs';
-import { type Path, type Renaming, type Term, type Type, allNames, children, numeralValue, replaceAt, size, subst, subtermAt } from './syntax';
+import { type Path, type Renaming, type Term, type Type, allNames, children, numeralValue, replaceAt, size, subst, substTyInTerm, subtermAt } from './syntax';
 
 /**
  * - `cbv`: call-by-value. Arguments are evaluated before the call; no evaluation under λ.
@@ -43,7 +43,7 @@ export interface Step {
 /** Values: λ-abstractions, booleans, numerals, unit, and pairs, injections and records of values. */
 export function isValue(t: Term): boolean {
   switch (t.tag) {
-    case 'Lam': case 'True': case 'False': case 'Zero': case 'Unit': return true;
+    case 'Lam': case 'TAbs': case 'True': case 'False': case 'Zero': case 'Unit': return true;
     case 'Succ': return numeralValue(t) !== null;
     case 'Pair': return isValue(t.fst) && isValue(t.snd);
     case 'Inl': case 'Inr': return isValue(t.arg);
@@ -178,6 +178,12 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       return { ...here('E-CallCC', t), control: 'capture' };
     case 'Abort':
       return { ...here('E-Abort', t.arg), control: 'abort' };
+    // chapter 9: System F. Λ is a value, like λ; a type application runs once its function is a Λ.
+    case 'TAbs':
+      return full ? under('E-TAbs', 0) : null;
+    case 'TApp':
+      if (t.fn.tag === 'TAbs') return here('E-TAppTAbs', substTyInTerm(t.fn.body, t.fn.param, t.arg));
+      return under('E-TApp', 0);
     case 'Fix': {
       const f = t.arg;
       if (f.tag === 'Lam') {
@@ -277,6 +283,9 @@ export function findStuck(t: Term, path: Path = [], bugs: Bugs = NO_BUGS): Path 
       break;
     case 'App':
       if (isValue(t.fn) && t.fn.tag !== 'Lam') return path;
+      break;
+    case 'TApp':
+      if (isValue(t.fn) && t.fn.tag !== 'TAbs') return path;
       break;
     case 'Fst': case 'Snd':
       if (isValue(t.arg) && t.arg.tag !== 'Pair') return path;

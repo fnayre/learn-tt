@@ -20,7 +20,9 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 5 | Normalization | ✅ |
 | 6 | Propositions as types | ✅ |
 | 7 | Classical logic and control | ✅ |
-| 8–26 | Type inference … separation logic | planned (see PLAN.md) |
+| 8 | Type inference (Hindley–Milner) | ✅ |
+| 9 | System F | ✅ |
+| 10–26 | Parametricity … separation logic | planned (see PLAN.md) |
 
 ## Development
 
@@ -41,7 +43,7 @@ Pushing to `main` deploys to GitHub Pages (`.github/workflows/deploy.yml`).
 ```
 src/lib/              the languages, framework-free TypeScript with tests
   syntax.ts           terms and types, free variables, capture-avoiding substitution, α-equivalence
-  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic / control / ml
+  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic / control / ml / systemf
   print.ts            pretty-printer with minimal parentheses
   eval.ts             small-step evaluation with named rules, four strategies, δ-steps
   church.ts           reading back Church numerals and booleans, de Bruijn indices
@@ -55,7 +57,7 @@ src/lib/              the languages, framework-free TypeScript with tests
   infer.ts            Hindley–Milner: equations, unification step by step, algorithm W, type schemes
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
-  lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify tabs
+  lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify / Erase tabs
   safety.ts           the soundness grid of chapter 1
   rules.ts            the rule game of chapter 3
   breakit.ts          the "break it" game of chapter 4

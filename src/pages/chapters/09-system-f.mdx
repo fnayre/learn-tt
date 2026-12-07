@@ -1,0 +1,225 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 09-system-f
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+import Proof from '../../components/Proof.astro';
+
+Chapter 8 ended with a program that Hindley–Milner rejects, although it can't go wrong:
+
+```
+(\id. (id 1, id true)) (\x. x)
+```
+
+To accept it, the parameter `id` needs the type $\forall X.\ X \to X$, and the function the type $(\forall X.\ X \to X) \to \mathsf{Nat} \times \mathsf{Bool}$, with a $\forall$ to the left of an arrow. Hindley–Milner only has $\forall$ on the outside of a type scheme. **System F** has it everywhere: $\forall X.\ T$ is a type like any other, which functions can take, return, and store in pairs.
+
+System F was found twice. Jean-Yves Girard defined it in 1972, to study the proofs of second-order arithmetic. John Reynolds defined it again in 1974, as the **polymorphic λ-calculus**, to say what a generic program is. In this chapter, polymorphism becomes explicit: functions over types, applied to types. In exchange, types must be written again: type inference for System F is undecidable.
+
+## Functions over types
+
+System F adds two constructs and one type to the STLC:
+
+- $\Lambda X.\ t$, a **type abstraction**: a function whose parameter $X$ is a type. Write it `/\X. t`.
+- $t\ [T]$, a **type application**: give the type $T$ to $t$. Write it `t [T]`.
+- $\forall X.\ T$, the type of type abstractions. Write it `forall X. T`.
+
+The identity function for every type is $\Lambda X.\ \lambda x{:}X.\ x$, of type $\forall X.\ X \to X$. To use it on 3, first give it the type: `id [Nat] 3`. The rules:
+
+$$
+\textsf{T-TAbs}\ \dfrac{\Gamma, X \vdash t : T}{\Gamma \vdash \Lambda X.\ t : \forall X.\ T}
+\qquad
+\textsf{T-TApp}\ \dfrac{\Gamma \vdash t : \forall X.\ T}{\Gamma \vdash t\ [U] : [X := U]\,T}
+\qquad
+\textsf{E-TAppTAbs}\quad (\Lambda X.\ t)\ [U] \longrightarrow [X := U]\,t
+$$
+
+The context now also lists type variables: $\Gamma, X$ says "$X$ is a type". Every type written in the program must only use the type variables in scope, and substitution must avoid capture, now for types too: $[X := Y](\forall Y.\ X \to Y)$ is $\forall Y_1.\ Y \to Y_1$, not $\forall Y.\ Y \to Y$. A $\Lambda$ is a value, like a λ: evaluation doesn't look inside it.
+
+<Lab level="systemf" tabs="run,types,tree" example="sf-id" examples="sf-id,sf-twice,sf-rank2,sf-wrong" />
+
+*A polymorphic argument* is the program of chapter 8, with types. The type of `both` says what Hindley–Milner couldn't: its argument must work at every type. `both (\x:Nat. x)` is rejected, since $\mathsf{Nat} \to \mathsf{Nat}$ is not $\forall X.\ X \to X$. A type with a $\forall$ to the left of an arrow is of **rank 2**: Hindley–Milner types are of rank 1. *Forgetting the type argument* shows the price of explicitness: `id 3` is a type error, and it's also stuck, since E-AppAbs needs a λ and `id` is a Λ.
+
+You've used System F if you've written generics. Java's `<T> T id(T x)` is $\Lambda T.\ \lambda x{:}T.\ x$, and TypeScript's `id<number>(3)` is `id [Nat] 3`. These languages infer most type arguments, from the types of the value arguments; when they can't, you write them.
+
+## Types don't compute
+
+Types decide which programs are accepted, but they don't change what a program computes. Remove every Λ, type application and annotation, and you get an untyped λ-term that computes the same thing: the **erasure** of the program.
+
+$$
+|\Lambda X.\ t| = |t| \qquad |t\ [T]| = |t| \qquad |\lambda x{:}T.\ t| = \lambda x.\ |t|
+$$
+
+The **Erase** tab runs both. The erased program takes fewer steps: the E-TAppTAbs steps, which only pass types around, are gone.
+
+<Lab level="systemf" tabs="erase,run,types" example="sf-twice" examples="sf-twice,sf-id,sf-rank2" />
+
+That's how OCaml, Haskell and Java run polymorphic code: one compiled version of `id`, which never sees its type argument. The other approach is **monomorphization**, used by C++ templates and Rust: one copy of `id` per type it's used at, specialized and optimized for that type. And .NET keeps the type arguments at run time, so a program can ask what `T` is. Erasure works because a System F program *can't* ask: nothing in the language looks at a type. That has deep consequences, the subject of chapter 10.
+
+## Church encodings, with types
+
+In chapter 2, the untyped λ-calculus encoded booleans, numbers and lists as functions. Chapter 5 typed the numerals in the STLC, but each use needed its own copy at its own type. In System F, one type covers them all. A boolean chooses between two things of any type:
+
+$$
+\mathsf{CBool} = \forall X.\ X \to X \to X
+\qquad
+\mathsf{CNat} = \forall X.\ (X \to X) \to X \to X
+$$
+
+and a number $n$ iterates a function $n$ times, on any type. The Lab lets you name a type with `type CBool = forall X. X -> X -> X`; the name is shown in the types it abbreviates.
+
+<Lab level="systemf" tabs="run,types,erase" example="sf-nat" examples="sf-bool,sf-nat,sf-pred,sf-list" />
+
+`toNat` turns a Church numeral into a native one, by iterating `succ` on `0`: it instantiates $X$ with $\mathsf{Nat}$. Then `exp two three` computes 8. The predecessor is the classic hard case: iterate on pairs, $(0, 0), (0, 1), (1, 2), \ldots, (n-1, n)$, and keep the first component.
+
+<Insight title="Every data type is a type of iterators (Böhm and Berarducci, 1985)">
+A data type built from constructors, like lists with $\mathsf{nil}$ and $\mathsf{cons} : \mathsf{Nat} \to \mathsf{List} \to \mathsf{List}$, is encoded as the type of its own fold: $\forall R.\ (\mathsf{Nat} \to R \to R) \to R \to R$. Each constructor becomes an argument, with the type being defined replaced by $R$. A value is a function that replaces the constructors by the given arguments: the list $[1, 2]$ is $\Lambda R.\ \lambda c.\ \lambda n.\ c\ 1\ (c\ 2\ n)$.
+</Insight>
+
+The encoding has limits. `List` is a list of numbers: a list of $A$s, for any $A$, would be a function from types to types, $\mathsf{List}\ A$, which System F doesn't have (chapter 12). And the predecessor takes $n$ steps instead of one: a Church numeral can only be taken apart by iterating over all of it.
+
+## Impredicativity
+
+Look at `and` in *Church booleans*: `a [CBool] b fls` instantiates the $X$ of $a : \forall X.\ X \to X \to X$ with $\mathsf{CBool}$, which is $\forall X.\ X \to X \to X$ itself. In System F, $\forall X$ ranges over *all* types, including the one being defined. This is called **impredicativity**: a definition that quantifies over a collection containing the thing defined. It makes self-application typable:
+
+<Lab level="systemf" tabs="run,types,tree" example="sf-self" examples="sf-self,sf-ack" />
+
+`self` applies `x` to itself, by instantiating it at its own type. And Ackermann's function, which grows faster than any primitive recursive function, iterates at type $\mathsf{CNat} \to \mathsf{CNat}$: `m [CNat -> CNat]`. Simply typed Church numerals compute much less: only the extended polynomials (Schwichtenberg, 1976).
+
+<Insight title="Predicative and impredicative polymorphism">
+In a **predicative** system, a $\forall$ ranges over types that don't contain $\forall$ themselves. Hindley–Milner is predicative: type schemes are instantiated with plain types only, never with schemes. System F is **impredicative**: $\forall X.\ T$ can be instantiated with any type, including $\forall X.\ T$. Impredicativity is what makes System F so expressive, and also what makes it hard to reason about: combined with $\mathsf{Type} : \mathsf{Type}$, it gives Girard's paradox (chapter 21).
+</Insight>
+
+## Every program terminates
+
+System F has no `fix`, and it doesn't need one for Ackermann's function. Is every program total?
+
+<Insight title="Strong normalization of System F (Girard, 1972)">
+Every well-typed term of System F terminates, whatever the order of reduction.
+</Insight>
+
+Chapter 5 proved this for the STLC, with Tait's method: a set $R_T$ of "reducible" terms for each type, defined by induction on $T$. For $\forall$, the natural definition would be: $t \in R_{\forall X.\ T}$ if $t\ [U] \in R_{[X := U]T}$ for every type $U$. But that isn't an induction on types any more. $U$ can be any type, including $\forall X.\ T$ itself, so $[X := U]T$ can be bigger than $\forall X.\ T$. That's impredicativity again, and the definition is circular.
+
+<Proof title="Girard's way out: reducibility candidates (a sketch)">
+Instead of defining $R_{\forall X.\ T}$ from the sets $R_{[X := U]T}$, which may not be defined yet, quantify over *every set of terms that could serve* as the interpretation of $X$. A **reducibility candidate** is a set of strongly normalizing terms that has the properties used in Tait's proof (closed under reduction, and under expansion of neutral terms). Then define $R_T[\rho]$ by induction on $T$, for every assignment $\rho$ of candidates to the free type variables of $T$:
+
+- $R_X[\rho] = \rho(X)$;
+- $R_{A \to B}[\rho]$ = the terms that send every term of $R_A[\rho]$ to a term of $R_B[\rho]$, as in chapter 5;
+- $R_{\forall X.\ T}[\rho]$ = the terms $t$ such that, for every type $U$ and *every candidate* $C$, $t\ [U] \in R_T[\rho, X \mapsto C]$.
+
+This is an induction on $T$: the definition for $\forall X.\ T$ only uses $T$. Each $R_T[\rho]$ is a candidate, and in particular $R_U[\rho]$ is one of the candidates $C$ considered for $X$. With that, the proof goes as in chapter 5: every term is in the set of its type, so it terminates.
+
+The quantification "every candidate" is over all sets of terms: the proof itself is impredicative. It can't be carried out in second-order arithmetic, and that's no accident: normalization of System F implies the consistency of second-order arithmetic, which, by Gödel's second incompleteness theorem, second-order arithmetic can't prove.
+</Proof>
+
+So the functions that System F can define are all total. They are exactly the functions that second-order arithmetic can prove total (Girard): much more than primitive recursion, more than Ackermann's function. But not all total functions: no total language can define an interpreter for itself, by the diagonal argument of chapter 1. A termination guarantee always leaves some computable functions out.
+
+## Second-order logic
+
+Under Curry–Howard, a type variable is a proposition, so $\forall X.\ T$ is a proposition about all propositions: "for every proposition $X$, $T$". T-TAbs and T-TApp are the introduction and elimination rules of **second-order propositional logic**:
+
+$$
+\forall\textsf{I}\ \dfrac{\Gamma \vdash P \quad X \text{ not free in } \Gamma}{\Gamma \vdash \forall X.\ P}
+\qquad
+\forall\textsf{E}\ \dfrac{\Gamma \vdash \forall X.\ P}{\Gamma \vdash [X := Q]\,P}
+$$
+
+To prove a statement about all propositions, prove it about an arbitrary one, $X$, that no hypothesis says anything about. Then use it for any proposition $Q$. In chapter 8, a polymorphic lemma was a schema, usable at every instance; now the quantifier is part of the proposition, and a proof can *assume* a statement about all propositions.
+
+Remarkably, $\forall$ and $\to$ are enough to define every other connective:
+
+$$
+\bot = \forall X.\ X
+\qquad
+A \land B = \forall C.\ (A \to B \to C) \to C
+\qquad
+A \lor B = \forall C.\ (A \to C) \to (B \to C) \to C
+$$
+
+$\bot$ says that every proposition is true. $A \land B$ says that every $C$ that follows from $A$ and $B$ together holds; $A \lor B$, that every $C$ that follows from $A$ and from $B$ holds. These are the Church encodings again: $A \land B$ is the type of Church pairs, and $A \lor B$ of Church sums. Tick "read it as a proof" in the Derivation tab:
+
+<Lab level="systemf" tabs="tree,types" example="sf-logic-and" examples="sf-logic-id,sf-logic-bot,sf-logic-and,sf-logic-or" />
+
+Is this logic consistent? A closed proof of $\bot = \forall X.\ X$ would, by normalization, have a normal form, a value of type $\forall X.\ X$: some $\Lambda X.\ t$ with $t : X$ and nothing in the context to build an $X$ from. There is no such $t$. So System F proves no contradiction, and Girard's normalization theorem is a consistency proof.
+
+## Type inference is undecidable
+
+System F's programs are full of types. Could they be inferred, as in chapter 8? Given an untyped λ-term, is there a way to add Λs, type applications and annotations to get a well-typed System F term?
+
+<Insight title="Wells' theorem (1994)">
+Typability in System F is undecidable: no algorithm decides, for every untyped λ-term, whether it has a System F type. Type checking with some annotations missing is undecidable too.
+</Insight>
+
+Even when a term has types, there's no best one. `\x. x x` has the type $(\forall X.\ X \to X) \to (\forall X.\ X \to X)$, as in *Self-application*, and also $(\forall X.\ X) \to (\forall X.\ X)$, and neither is an instance of the other (exercise 2). Principal types, the property that made Hindley–Milner work, are gone.
+
+That's why ML stops at rank 1. Haskell, OCaml and Scala allow higher-rank types, but only where the programmer writes them, and their checkers propagate the annotations to where they're needed (chapter 15). Hindley–Milner itself is a fragment of System F: the compiler can **elaborate** an ML program into System F by adding a Λ at each generalization and a type application at each instantiation. `let id = \x. x in (id 1, id true)` becomes `let id = /\X. \x:X. x in (id [Nat] 1, id [Bool] true)`. GHC does exactly that: its internal language, Core, is an extension of System F.
+
+<Exercise n="1" title="More booleans">
+Using the definitions of *Church booleans*, write `or` and `xor` of type $\mathsf{CBool} \to \mathsf{CBool} \to \mathsf{CBool}$, and test them with `toBool`.
+
+<Fragment slot="solution">
+`let or = \a:CBool. \b:CBool. a [CBool] tru b`: if `a` is true, the answer is `tru`, otherwise it's `b`. `let xor = \a:CBool. \b:CBool. a [CBool] (not b) b`. Both instantiate $X$ with $\mathsf{CBool}$ itself, impredicatively. A predicative version passes the type along: `\a:CBool. \b:CBool. /\X. \t:X. \f:X. a [X] t (b [X] t f)`.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="No principal type">
+Check that `\x:(forall X. X). x [(forall X. X) -> forall X. X] x` has type $(\forall X.\ X) \to (\forall X.\ X)$, so the erasure `\x. x x` has two System F types: this one and $(\forall X.\ X \to X) \to (\forall X.\ X \to X)$. Why is neither an instance of the other?
+
+<Fragment slot="solution">
+`x : ∀X. X` is instantiated at $(\forall X.\ X) \to (\forall X.\ X)$, and applied to `x` itself; the result has type $\forall X.\ X$. Neither type has free type variables to substitute, so each can only be an instance of the other if they were equal, and they aren't. Instances could be defined more generally (Mitchell's containment, which allows instantiating the $\forall$s inside a type), but even then, System F has no principal types.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Exponentiation without impredicativity">
+`exp` in *Church numerals* instantiates numerals at $\mathsf{CNat}$. Write `exp m n` (computing $m^n$) by instantiating `n` at $X \to X$ instead, where $X$ is the type variable of the result.
+
+<Fragment slot="solution">
+`let exp = \m:CNat. \n:CNat. /\X. n [X -> X] (m [X])`. `m [X]` has type $(X \to X) \to X \to X$: it turns a function into its $m$-th iterate. `n [X -> X]` iterates that $n$ times: the result turns $s$ into $s$ iterated $m^n$ times. Exponentiation of Church numerals is "apply $n$ to $m$", and only needs instantiation with a type without $\forall$.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Disjunction commutes">
+With $A \lor B = \forall C.\ (A \to C) \to (B \to C) \to C$, write a proof of $\forall A\, B.\ A \lor B \to B \lor A$ in the Lab, and read it as a proof.
+
+<Fragment slot="solution">
+```
+/\A B. \d:(forall C. (A -> C) -> (B -> C) -> C).
+  /\C. \l:B -> C. \r:A -> C. d [C] r l
+```
+To use the disjunction `d` at the goal $C$, give it what to do in each case: if $A$, use `r`; if $B$, use `l`. That's the case analysis of chapter 6, written with ∀E and →E only.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Elaborate">
+The program *Polymorphic definitions* of chapter 8 is `compose swap swap (id 1, id true)`, with `id`, `compose` and `swap` defined by `let`. Write it in System F, with every Λ and type application.
+
+<Fragment slot="solution">
+```
+let id = /\X. \x:X. x
+let compose = /\A B C. \f:A -> B. \g:C -> A. \x:C. f (g x)
+let swap = /\A B. \p:A * B. (snd p, fst p)
+compose [Bool * Nat] [Nat * Bool] [Nat * Bool] (swap [Bool] [Nat]) (swap [Nat] [Bool]) (id [Nat] 1, id [Bool] true)
+```
+Each of the three type arguments of `compose` is a solution of the unification of chapter 8, and each instantiation of a scheme becomes a type application.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Jean-Yves Girard, Yves Lafont and Paul Taylor, *Proofs and Types* (1989, free online), chapters 11, 14 and 15: System F, reducibility candidates, and representable functions.
+- John C. Reynolds, *Towards a Theory of Type Structure* (1974): the polymorphic λ-calculus.
+- Benjamin C. Pierce, *Types and Programming Languages*, chapter 23.
+- Morten Heine Sørensen and Paweł Urzyczyn, *Lectures on the Curry–Howard Isomorphism*, chapters 11 and 12: second-order logic and System F.
+- Corrado Böhm and Alessandro Berarducci, *Automatic Synthesis of Typed Λ-Programs on Term Algebras* (1985): encoding data types.
+- J. B. Wells, *Typability and Type Checking in System F Are Equivalent and Undecidable* (1999).
+- Alejandro Serrano, Jurriaan Hage, Simon Peyton Jones and Dimitrios Vytiniotis, *A Quick Look at Impredicativity* (ICFP 2020): impredicative types in GHC.
+</Deeper>
+
+<InTheCode>
+- `src/lib/syntax.ts`: the type $\forall X.\ T$, Λ and type application; `typeEq` up to renaming of bound type variables; `substTy` and `substTyInTerm`, capture-avoiding substitution of types; `erase`.
+- `src/lib/typecheck.ts`: T-TAbs and T-TApp; type variables in the context, and the check that every type variable is in scope.
+- `src/lib/eval.ts`: E-TApp and E-TAppTAbs.
+- `src/lib/parser.ts`: the `systemf` level, and `type` abbreviations.
+</InTheCode>

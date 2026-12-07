@@ -14,7 +14,9 @@ export type Type =
   | { tag: 'Arrow'; from: Type; to: Type }
   | { tag: 'Prod'; left: Type; right: Type }
   | { tag: 'Sum'; left: Type; right: Type }
-  | { tag: 'Record'; fields: { label: string; type: Type }[] };
+  | { tag: 'Record'; fields: { label: string; type: Type }[] }
+  /** chapter 9: the polymorphic type ∀X. T, which binds X in T */
+  | { tag: 'Forall'; name: string; body: Type };
 
 export type Term =
   | { tag: 'Var'; name: string }
@@ -44,7 +46,10 @@ export type Term =
   | { tag: 'Absurd'; arg: Term; ann: Type }
   // chapter 7: control. `abort` only appears during evaluation, inside the continuations made by callcc.
   | { tag: 'CallCC'; arg: Term }
-  | { tag: 'Abort'; arg: Term; ann: Type };
+  | { tag: 'Abort'; arg: Term; ann: Type }
+  // chapter 9: System F. ΛX. t abstracts over a type, t [T] applies to a type.
+  | { tag: 'TAbs'; param: string; body: Term }
+  | { tag: 'TApp'; fn: Term; arg: Type };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).
@@ -54,10 +59,12 @@ export type Term =
  * - `logic`: propositions as types (chapter 6): type variables, unit, pairs, sums, the empty
  *   type and `absurd`, `let`; no booleans, numbers or `fix`.
  * - `control`: everything in `data` and `logic`, plus `callcc` (chapter 7).
+ * - `systemf`: System F (chapter 9): the `data` level without records and fix, plus type
+ *   abstraction ΛX. t, type application t [T] and the types ∀X. T. Types are annotated.
  * - `ml`: the core of ML (chapter 8): `data` without records, where type annotations are
  *   optional and types are inferred; annotations may use type variables 'a, 'b, ….
  */
-export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml';
+export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf';
 
 // ---------- constructors ----------
 
@@ -97,16 +104,108 @@ export function churchNumeral(n: number): Term {
 
 // ---------- types ----------
 
+/** Equality of types, up to the names of the variables bound by ∀ (α-equivalence). */
 export function typeEq(a: Type, b: Type): boolean {
+  return typeEqIn(a, b, new Map(), new Map(), 0);
+}
+
+function typeEqIn(a: Type, b: Type, ea: Map<string, number>, eb: Map<string, number>, depth: number): boolean {
+  const typeEq = (x: Type, y: Type) => typeEqIn(x, y, ea, eb, depth);
   switch (a.tag) {
+    case 'Forall': {
+      if (b.tag !== 'Forall') return false;
+      return typeEqIn(a.body, b.body, new Map(ea).set(a.name, depth), new Map(eb).set(b.name, depth), depth + 1);
+    }
     case 'Arrow': return b.tag === 'Arrow' && typeEq(a.from, b.from) && typeEq(a.to, b.to);
     case 'Prod': case 'Sum': return b.tag === a.tag && typeEq(a.left, b.left) && typeEq(a.right, b.right);
     case 'Record': // records are equal when they have the same fields in the same order
       return b.tag === 'Record' && a.fields.length === b.fields.length &&
         a.fields.every((f, i) => f.label === b.fields[i].label && typeEq(f.type, b.fields[i].type));
-    case 'Var': return b.tag === 'Var' && a.name === b.name;
+    case 'Var': {
+      if (b.tag !== 'Var') return false;
+      const i = ea.get(a.name), j = eb.get(b.name);
+      return i === undefined && j === undefined ? a.name === b.name : i === j;
+    }
     default: return a.tag === b.tag;
   }
+}
+
+// ---------- type variables and type substitution (chapter 9) ----------
+
+/** The free type variables of a type. */
+export function ftvType(T: Type, out = new Set<string>(), bound: ReadonlySet<string> = new Set()): Set<string> {
+  switch (T.tag) {
+    case 'Var': if (!bound.has(T.name)) out.add(T.name); break;
+    case 'Arrow': ftvType(T.from, out, bound); ftvType(T.to, out, bound); break;
+    case 'Prod': case 'Sum': ftvType(T.left, out, bound); ftvType(T.right, out, bound); break;
+    case 'Record': for (const f of T.fields) ftvType(f.type, out, bound); break;
+    case 'Forall': ftvType(T.body, out, new Set([...bound, T.name])); break;
+  }
+  return out;
+}
+
+/** Every type variable name in T, free or bound. */
+function typeNamesIn(T: Type, out: Set<string>): Set<string> {
+  switch (T.tag) {
+    case 'Var': out.add(T.name); break;
+    case 'Arrow': typeNamesIn(T.from, out); typeNamesIn(T.to, out); break;
+    case 'Prod': case 'Sum': typeNamesIn(T.left, out); typeNamesIn(T.right, out); break;
+    case 'Record': for (const f of T.fields) typeNamesIn(f.type, out); break;
+    case 'Forall': out.add(T.name); typeNamesIn(T.body, out); break;
+  }
+  return out;
+}
+
+/** A name for a type variable, X → X₁, X₂, …, not in `avoid`. */
+export function freshTypeName(base: string, avoid: ReadonlySet<string>): string {
+  return fresh(base, avoid);
+}
+
+/** Capture-avoiding substitution [X := U] T. A ∀ that would capture a free variable of U is renamed. */
+export function substTy(T: Type, X: string, U: Type, fvU: ReadonlySet<string> = ftvType(U)): Type {
+  switch (T.tag) {
+    case 'Var': return T.name === X ? U : T;
+    case 'Arrow': return arrow(substTy(T.from, X, U, fvU), substTy(T.to, X, U, fvU));
+    case 'Prod': case 'Sum': return { tag: T.tag, left: substTy(T.left, X, U, fvU), right: substTy(T.right, X, U, fvU) };
+    case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: substTy(f.type, X, U, fvU) })) };
+    case 'Forall': {
+      if (T.name === X || !ftvType(T.body).has(X)) return T;
+      if (!fvU.has(T.name)) return { tag: 'Forall', name: T.name, body: substTy(T.body, X, U, fvU) };
+      const Y = freshTypeName(T.name, new Set([...fvU, ...typeNamesIn(T.body, new Set()), X]));
+      return { tag: 'Forall', name: Y, body: substTy(substTy(T.body, T.name, tvar(Y)), X, U, fvU) };
+    }
+    default: return T;
+  }
+}
+
+/** Every type variable name in the annotations of t, and those bound by Λ. */
+function typeNamesInTerm(t: Term, out: Set<string>): Set<string> {
+  if (t.tag === 'TAbs') out.add(t.param);
+  if (t.tag === 'TApp') typeNamesIn(t.arg, out);
+  if ((t.tag === 'Lam' || t.tag === 'Inl' || t.tag === 'Inr' || t.tag === 'Absurd' || t.tag === 'Abort') && t.ann) typeNamesIn(t.ann, out);
+  for (const c of children(t)) typeNamesInTerm(c, out);
+  return out;
+}
+
+/** Capture-avoiding substitution [X := U] in the types inside a term (E-TAppTAbs). A Λ that would capture is renamed. */
+export function substTyInTerm(t: Term, X: string, U: Type, fvU: ReadonlySet<string> = ftvType(U)): Term {
+  const ty = (T: Type) => substTy(T, X, U, fvU);
+  const go = (t: Term): Term => {
+    switch (t.tag) {
+      case 'Lam': return { ...t, ann: t.ann && ty(t.ann), body: go(t.body) };
+      case 'Inl': case 'Inr': return { ...t, ann: t.ann && ty(t.ann), arg: go(t.arg) };
+      case 'Absurd': case 'Abort': return { ...t, ann: ty(t.ann), arg: go(t.arg) };
+      case 'TApp': return { tag: 'TApp', fn: go(t.fn), arg: ty(t.arg) };
+      case 'TAbs': {
+        if (t.param === X) return t;
+        if (!fvU.has(t.param)) return { ...t, body: go(t.body) };
+        const Y = freshTypeName(t.param, new Set([...fvU, ...typeNamesInTerm(t.body, new Set()), X]));
+        return { tag: 'TAbs', param: Y, body: go(substTyInTerm(t.body, t.param, tvar(Y))) };
+      }
+      default: return withChildren(t, children(t).map(go));
+    }
+  };
+  return go(t);
 }
 
 // ---------- traversal ----------
@@ -118,6 +217,8 @@ export function children(t: Term): Term[] {
     case 'App': return [t.fn, t.arg];
     case 'If': return [t.cond, t.then, t.else];
     case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': case 'CallCC': case 'Abort': return [t.arg];
+    case 'TAbs': return [t.body];
+    case 'TApp': return [t.fn];
     case 'Pair': return [t.fst, t.snd];
     case 'Case': return [t.scrut, t.left, t.right];
     case 'Record': return t.fields.map((f) => f.term);
@@ -138,6 +239,8 @@ export function withChildren(t: Term, kids: Term[]): Term {
     case 'Case': return { ...t, scrut: kids[0], left: kids[1], right: kids[2] };
     case 'Record': return { tag: 'Record', fields: t.fields.map((f, i) => ({ label: f.label, term: kids[i] })) };
     case 'Let': return { ...t, value: kids[0], body: kids[1] };
+    case 'TAbs': return { ...t, body: kids[0] };
+    case 'TApp': return { ...t, fn: kids[0] };
     default: return t;
   }
 }
@@ -297,6 +400,8 @@ function sameNode(a: Term, b: Term): boolean {
       return x === null || y === null ? x === y : typeEq(x, y);
     }
     case 'Proj': return a.label === (b as typeof a).label;
+    case 'TApp': return typeEq(a.arg, (b as typeof a).arg);
+    case 'TAbs': return a.param === (b as typeof a).param;
     case 'Record': {
       const bb = b as typeof a;
       return a.fields.length === bb.fields.length && a.fields.every((f, i) => f.label === bb.fields[i].label);
@@ -310,4 +415,15 @@ export function numeralValue(t: Term): number | null {
   let n = 0;
   while (t.tag === 'Succ') { t = t.arg; n++; }
   return t.tag === 'Zero' ? n : null;
+}
+
+/** Type erasure (chapter 9): remove Λs, type applications and every annotation. */
+export function erase(t: Term): Term {
+  switch (t.tag) {
+    case 'TAbs': return erase(t.body);
+    case 'TApp': return erase(t.fn);
+    case 'Lam': return { tag: 'Lam', param: t.param, ann: null, body: erase(t.body) };
+    case 'Inl': case 'Inr': return { tag: t.tag, arg: erase(t.arg), ann: null };
+    default: return withChildren(t, children(t).map(erase));
+  }
 }
