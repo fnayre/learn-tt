@@ -24,18 +24,26 @@ export interface ViewNode {
 export const LOGIC_RULES: Record<string, string> = {
   'T-Var': 'hyp', 'T-Abs': '→I', 'T-App': '→E', 'T-Pair': '∧I', 'T-Proj1': '∧E₁', 'T-Proj2': '∧E₂',
   'T-Inl': '∨I₁', 'T-Inr': '∨I₂', 'T-Case': '∨E', 'T-Unit': '⊤I', 'T-Absurd': '⊥E', 'T-Let': 'lemma', 'T-CallCC': 'Peirce',
+  'T-TAbs': '∀I', 'T-TApp': '∀E',
 };
 
 export interface JudgmentOptions {
   showCtx?: boolean;
   /** Show the judgment as a proposition: hypotheses and conclusion in logic notation, without the term. */
   logic?: boolean;
+  /** Applied to every type before printing (e.g. to fold type abbreviations). */
+  fold?: (T: Type) => Type;
 }
 
 export function judgment(ctx: Ctx | string, term: Term, type: Type | null | string, opts: JudgmentOptions = {}): HTMLElement {
+  if (opts.fold) {
+    const f = opts.fold;
+    if (typeof ctx !== 'string') ctx = ctx.map(([x, T]) => [x, T.tag === 'Var' && T.name === '*' ? T : f(T)] as const);
+    if (type && typeof type !== 'string') type = f(type);
+  }
   if (typeof ctx === 'string' && opts.logic) ctx = [];
   if (opts.logic) {
-    const hyps = (ctx as Ctx).map(([x, T]) => `${x}: ${printProp(T)}`).join(', ');
+    const hyps = (ctx as Ctx).map(([x, T]) => T.tag === 'Var' && T.name === '*' ? x : `${x}: ${printProp(T)}`).join(', ');
     const prop = type === null ? '?' : typeof type === 'string' ? type : printProp(type);
     return h('span', { class: 'judgment' },
       ...(opts.showCtx !== false ? [h('span', { class: hyps ? 'j-ctx' : 'j-ctx muted' }, hyps || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' '] : []),

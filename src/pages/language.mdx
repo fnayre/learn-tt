@@ -14,6 +14,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | logic | 6 | λ, application, unit, pairs, sums, `let … in …` and `absurd`; types are propositions; no numbers, booleans, records or `fix` |
 | control | 7 | everything in data and logic, plus `callcc` |
 | ml | 8 | everything in data except records; annotations are optional, and types are inferred |
+| systemf | 9 | everything in data except records and `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations |
 
 ## Programs
 
@@ -114,6 +115,19 @@ The ml level is the data level without records, where types are inferred (chapte
 | `inl t`, `inr t` | an injection; `as T + U` is optional |
 
 Each definition, and each `let x = t in u`, gets a **type scheme** like `∀α. α → α`, and each use of the name gets a fresh instance of it (let-polymorphism). A λ-bound variable has a single type.
+
+### The systemf level
+
+The systemf level is System F (chapter 9): the data level without records and `fix`, where every λ is annotated, plus:
+
+| Syntax | Meaning |
+|--------|---------|
+| `/\X. t` or `ΛX. t` | a type abstraction: a function of a type `X`; `/\X Y. t` abstracts over two |
+| `t [T]` | a type application: give the type `T` to `t` |
+| `forall X. T` or `∀X. T` | the type of type abstractions; `forall X Y. T` for two |
+| `type N = T` | an item that names a closed type; `N` can then be used in the types below it |
+
+Type variables are capitalized names (`X`, `A`, `R`…), and every type variable in a type must be bound by a `forall` or by an enclosing `/\`.
 
 ## Evaluation strategies
 

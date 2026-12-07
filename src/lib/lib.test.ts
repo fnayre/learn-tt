@@ -12,6 +12,8 @@ import { contract, explore, inlineDefs, measure, measureLess, redexes, turingCho
 import { audit, auditTerm, randomProgram, rng as srng, search } from './soundness';
 import { type Term, type Type, Bool, Empty, Nat, alphaEq, app, arrow, freeVars, lam, size, subst, typeEq, v } from './syntax';
 import { checkProgram, derive, firstError, typeOf } from './typecheck';
+import { foldAliases } from './print';
+import { erase, substTy, substTyInTerm, tvar } from './syntax';
 import { canonicalScheme, ftv, generate, globalSchemes, greek, inferProgram, inferTerm, isInstance, printScheme, solve, solvedType } from './infer';
 
 const defsOf = (src: string, level: 'untyped' | 'stlc' = 'untyped') => {
@@ -710,5 +712,97 @@ describe('type inference (chapter 8)', () => {
     const items = inferProgram(parseProgram(exampleById('ml-explode')!.source, 'ml'));
     const count = (s: string) => s.split('α').length - 1;
     expect(items.map((it) => count(printType(it.type!)))).toEqual([3, 5, 17, 17]);
+  });
+});
+
+describe('System F (chapter 9)', () => {
+  const F = { closedTypes: true };
+  const typeIn = (src: string) => {
+    const p = parseProgram(src, 'systemf');
+    const items = checkProgram(p, undefined, F);
+    const last = items[items.length - 1];
+    return last.type ? printType(foldAliases(last.type, p.types ?? [])) : `error: ${firstError(last.derivation)?.error}`;
+  };
+  const value = (src: string) => {
+    const p = parseProgram(src, 'systemf');
+    return print(run(p.main!.term, 'cbv', new Map(p.defs.map((d) => [d.name, d.term])), { maxSteps: 20000 }).final);
+  };
+
+  it('parses Λ, type application, ∀ and type abbreviations, and prints them back', () => {
+    const t = parseTerm('/\\X Y. \\f:forall Z. Z -> X. f [Y]', 'systemf');
+    expect(print(t)).toBe('ΛX Y. λf:∀Z. Z → X. f [Y]');
+    expect(print(t, { ascii: true })).toBe('/\\X Y. \\f:forall Z. Z -> X. f [Y]');
+    expect(printType(parseType('(forall X. X) -> forall Y. Y * Y', 'systemf'))).toBe('(∀X. X) → ∀Y. Y × Y');
+    const p = parseProgram('type T = forall X. X -> X\nlet id = /\\X. \\x:X. x\nid [T] id', 'systemf');
+    expect(p.types?.map((a) => a.name)).toEqual(['T']);
+    expect(tryParse('type T = X -> X', 'systemf').ok).toBe(false);
+  });
+
+  it('types are equal up to the names of bound variables', () => {
+    expect(typeEq(parseType('forall X. X -> X', 'systemf'), parseType('forall Y. Y -> Y', 'systemf'))).toBe(true);
+    expect(typeEq(parseType('forall X Y. X -> Y', 'systemf'), parseType('forall Y X. X -> Y', 'systemf'))).toBe(false);
+  });
+
+  it('substitution of types avoids capture', () => {
+    const T = parseType('forall Y. X -> Y', 'systemf');
+    expect(printType(substTy(T, 'X', tvar('Y')))).toBe('∀Y₁. Y → Y₁');
+    const t = parseTerm('/\\Y. \\x:X. x', 'systemf', { open: true });
+    expect(print(substTyInTerm(t, 'X', tvar('Y')))).toBe('ΛY₁. λx:Y. x');
+  });
+
+  it('T-TAbs and T-TApp', () => {
+    expect(typeIn('/\\X. \\x:X. x')).toBe('∀X. X → X');
+    expect(typeIn('(/\\X. \\x:X. x) [Nat]')).toBe('Nat → Nat');
+    expect(typeIn('/\\X. \\x:X. /\\X. x')).toBe('∀X. X → ∀X₁. X');
+    expect(typeIn('\\x:X. x')).toContain('not in scope');
+    expect(typeIn('(\\x:Nat. x) [Nat]')).toContain('not polymorphic');
+    expect(typeIn('(/\\X. \\x:X. x) 3')).toContain('apply it to a type first');
+  });
+
+  it('every System F example has the expected type and value', () => {
+    const want: Record<string, [string, string]> = {
+      'sf-id': ['Nat × Bool', '(3, true)'],
+      'sf-rank2': ['Nat × Bool', '(1, true)'],
+      'sf-twice': ['Nat × Bool', '(2, true)'],
+      'sf-bool': ['Bool', 'true'],
+      'sf-nat': ['Nat', '8'],
+      'sf-pred': ['Nat', '2'],
+      'sf-list': ['Nat × Nat', '(3, 42)'],
+      'sf-self': ['∀X. X → X', 'ΛX. λx:X. x'],
+      'sf-ack': ['Nat', '7'],
+      'sf-logic-id': ['∀A. A → A', 'ΛA. λa:A. a'],
+      'sf-logic-bot': ['∀A. False → A', 'ΛA. λe:∀X. X. e [A]'],
+    };
+    for (const e of EXAMPLES.filter((e) => e.level === 'systemf')) {
+      if (e.id === 'sf-wrong') { expect(typeIn(e.source)).toContain('error'); continue; }
+      expect(typeIn(e.source), e.id).not.toContain('error');
+      if (want[e.id]) {
+        expect(typeIn(e.source), e.id).toBe(want[e.id][0]);
+        expect(value(e.source), e.id).toBe(want[e.id][1]);
+      }
+    }
+  });
+
+  it('type erasure: the erased program computes the erased result, without the E-TAppTAbs steps', () => {
+    for (const id of ['sf-id', 'sf-rank2', 'sf-twice', 'sf-bool', 'sf-nat', 'sf-pred', 'sf-list', 'sf-ack']) {
+      const p = parseProgram(exampleById(id)!.source, 'systemf');
+      const typed = run(p.main!.term, 'cbv', new Map(p.defs.map((d) => [d.name, d.term])), { maxSteps: 20000 });
+      const erased = run(erase(p.main!.term), 'cbv', new Map(p.defs.map((d) => [d.name, erase(d.term)])), { maxSteps: 20000 });
+      expect(print(erased.final), id).toBe(print(erase(typed.final)));
+      const tsteps = typed.steps.filter((s) => s.rules.at(-1) === 'E-TAppTAbs').length;
+      expect(erased.steps.length, id).toBe(typed.steps.length - tsteps);
+    }
+  });
+
+  it('preservation: every step of a run keeps the type', () => {
+    for (const id of ['sf-nat', 'sf-bool', 'sf-list', 'sf-self', 'sf-rank2', 'sf-pred']) {
+      const p = parseProgram(exampleById(id)!.source, 'systemf');
+      const items = checkProgram(p, undefined, F);
+      const globals = new Map(items.filter((it) => it.name).map((it) => [it.name!, it.type]));
+      const T = items[items.length - 1].type!;
+      for (const s of run(p.main!.term, 'cbv', new Map(p.defs.map((d) => [d.name, d.term])), { maxSteps: 20000 }).steps) {
+        expect(typeEq(typeOf(s.after, [], globals, undefined, F)!, T), `${id}: ${print(s.after)}`).toBe(true);
+      }
+    }
   });
 });

@@ -1,6 +1,6 @@
 // Pretty-printing with minimal parentheses.
 
-import { type Path, type Term, type Type, numeralValue } from './syntax';
+import { type Path, type Term, type Type, numeralValue, typeEq } from './syntax';
 
 // Type precedence: → (0) < + (1) < × (2) < atoms (3). All three associate to the right.
 export function printType(t: Type, ascii = false): string {
@@ -13,11 +13,33 @@ export function printType(t: Type, ascii = false): string {
       case 'Prod': s = go(t.left, 3) + times + go(t.right, 2); p = 2; break;
       case 'Record': return `{${t.fields.map((f) => `${f.label}: ${go(f.type, 0)}`).join(', ')}}`;
       case 'Var': return t.name;
+      case 'Forall': s = forall(t, ascii, (b) => go(b, 0)); p = 0; break;
       default: return t.tag;
     }
     return p < prec ? `(${s})` : s;
   };
   return go(t, 0);
+}
+
+/** ∀X Y. T: consecutive quantifiers are grouped. Like λ, ∀ extends as far right as possible. */
+function forall(t: Type & { tag: 'Forall' }, ascii: boolean, body: (b: Type) => string): string {
+  const names = [t.name];
+  let b = t.body;
+  while (b.tag === 'Forall') { names.push(b.name); b = b.body; }
+  return `${ascii ? 'forall ' : '∀'}${names.join(' ')}. ${body(b)}`;
+}
+
+/** Replace each part of T equal to an abbreviation (`type N = …`) by the abbreviation's name. */
+export function foldAliases(T: Type, aliases: readonly { name: string; type: Type }[]): Type {
+  if (!aliases.length) return T;
+  const hit = aliases.find((a) => typeEq(a.type, T));
+  if (hit) return { tag: 'Var', name: hit.name };
+  switch (T.tag) {
+    case 'Arrow': return { tag: 'Arrow', from: foldAliases(T.from, aliases), to: foldAliases(T.to, aliases) };
+    case 'Prod': case 'Sum': return { tag: T.tag, left: foldAliases(T.left, aliases), right: foldAliases(T.right, aliases) };
+    case 'Forall': return { tag: 'Forall', name: T.name, body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
+    default: return T;
+  }
 }
 
 /**
@@ -36,6 +58,7 @@ export function printProp(t: Type): string {
       case 'Unit': return '⊤';
       case 'Empty': return '⊥';
       case 'Var': return t.name;
+      case 'Forall': s = forall(t, false, (b) => go(b, 0)); p = 0; break;
       default: return printType(t);
     }
     return p < prec ? `(${s})` : s;
@@ -121,6 +144,18 @@ function render(t: Term, opts: PrintOptions): string {
         const s = `let ${t.name} = ${go(t.value, 0, [...path, 0])} in ${go(t.body, 0, [...path, 1])}`;
         return prec > 0 ? `(${s})` : s;
       }
+      case 'TAbs': {
+        // ΛX. ΛY. t is printed ΛX Y. t
+        const params = [t.param];
+        let body = t.body, bodyPath = [...path, 0];
+        while (body.tag === 'TAbs' && !isMark(bodyPath)) { params.push(body.param); body = body.body; bodyPath = [...bodyPath, 0]; }
+        const s = `${opts.ascii ? '/\\' : 'Λ'}${params.join(' ')}. ${go(body, 0, bodyPath)}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'TApp': {
+        const s = `${go(t.fn, 1, [...path, 0])} [${printType(t.arg, opts.ascii)}]`;
+        return prec > 1 ? `(${s})` : s;
+      }
       case 'Succ': case 'Pred': case 'IsZero': {
         const n = numeralValue(t);
         if (n !== null) return String(n);
@@ -146,7 +181,8 @@ export function printMarked(t: Term, path: Path, opts: PrintOptions = {}): { tex
 }
 
 export function printContext(ctx: readonly (readonly [string, Type])[]): string {
-  return ctx.map(([x, t]) => `${x}:${printType(t)}`).join(', ');
+  // a type variable bound by Λ (chapter 9) has the marker type * and is shown alone
+  return ctx.map(([x, t]) => t.tag === 'Var' && t.name === '*' ? x : `${x}:${printType(t)}`).join(', ');
 }
 
 /** Printed text with nested marked regions (see `printSegments`). */
