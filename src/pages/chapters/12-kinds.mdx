@@ -8,6 +8,7 @@ import Deeper from '../../components/Deeper.astro';
 import InTheCode from '../../components/InTheCode.astro';
 import Lab from '../../components/Lab.astro';
 import Proof from '../../components/Proof.astro';
+import LambdaCube from '../../components/LambdaCube.astro';
 
 In chapter 9, a list of numbers had the type $\forall R.\ (\mathsf{Nat} \to R \to R) \to R \to R$. A list of booleans needs the same type with $\mathsf{Bool}$ in place of $\mathsf{Nat}$, and a list of pairs another copy. System F can write one `cons` for every element type, $\Lambda A.\ \ldots$, but not one list *type*: it has functions from types to terms, and no functions from types to types. Its type abbreviations even have to be closed.
 
@@ -166,7 +167,16 @@ There is no closed term of type $\mathsf{Eq}\ \mathsf{Nat}\ \mathsf{Bool}$: by p
 
 ## The λ-cube, one corner
 
-Each chapter of this part has let one thing depend on another. In the STLC, terms depend on terms: $\lambda x.\ t$. System F lets terms depend on types: $\Lambda X.\ t$. Fω adds types that depend on types: $\lambda X.\ T$. The fourth combination, types that depend on terms, like the type of vectors of length $n$, is **dependent types**, the subject of Part V. Henk Barendregt arranged the eight ways to combine them as the corners of a cube, and chapter 17 climbs to its top corner, the Calculus of Constructions, which has all four.
+Each chapter of this part has let one thing depend on another. There are four ways for a term or a type to take a term or a type as a parameter:
+
+- **Terms that depend on terms**, $\lambda x.\ t$: ordinary functions. The STLC (chapter 3) has only these; every system below keeps them.
+- **Terms that depend on types**, $\Lambda X.\ t$: polymorphism. System F (chapter 9) adds them.
+- **Types that depend on types**, $\lambda X.\ T$: type operators. Fω adds them, in this chapter.
+- **Types that depend on terms**, like the type of vectors of length $n$: **dependent types**, the subject of Part V.
+
+The first is always there, and the other three can each be added or left out, independently. That's $2^3 = 8$ systems, and Henk Barendregt arranged them as the corners of a cube, the **λ-cube**. The STLC, $\lambda{\to}$, is the bottom corner, and each axis adds one kind of dependency. This part has climbed two edges, up to System F, $\lambda 2$, and back to Fω, $\lambda\omega$. Chapter 17 climbs to the top corner, the Calculus of Constructions, $\lambda C$, which has all four.
+
+<LambdaCube caption="The λ-cube. Each arrow adds one kind of dependency; the corners covered so far are in blue. The corner behind λ→ has type operators but no polymorphism; λP is LF, the first step into dependent types." />
 
 ## Exercises
 

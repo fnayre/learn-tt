@@ -1,0 +1,91 @@
+---
+// Barendregt's λ-cube (chapter 12), with the corners covered so far highlighted.
+interface Props { caption?: string }
+const { caption } = Astro.props;
+
+// Front face at (x, y); the back face is shifted by (dx, dy).
+const dx = 110, dy = -80;
+const at = (x: number, y: number, back = false) => (back ? [x + dx, y + dy] : [x, y]);
+const P = {
+  stlc: at(130, 320),  // λ→
+  lp: at(370, 320),  // λP
+  f: at(130, 150),  // λ2
+  lp2: at(370, 150),  // λP2
+  wu: at(130, 320, true),  // λω̲
+  lpwu: at(370, 320, true),  // λPω̲
+  fw: at(130, 150, true),  // λω
+  coc: at(370, 150, true),  // λC
+};
+type K = keyof typeof P;
+const edges: [K, K, 'seen' | 'hidden' | 'path'][] = [
+  ['stlc', 'lp', 'seen'], ['f', 'lp2', 'seen'], ['stlc', 'f', 'path'], ['lp', 'lp2', 'seen'],
+  ['fw', 'coc', 'seen'], ['lpwu', 'coc', 'seen'], ['wu', 'lpwu', 'hidden'], ['wu', 'fw', 'hidden'],
+  ['f', 'fw', 'path'], ['lp2', 'coc', 'seen'], ['lp', 'lpwu', 'seen'], ['stlc', 'wu', 'hidden'],
+];
+const covered: K[] = ['stlc', 'f', 'fw'];
+---
+<figure class="pg-figure lambda-cube">
+  <svg viewBox="0 0 600 420" role="img" aria-labelledby="lc-title lc-desc">
+    <title id="lc-title">The λ-cube</title>
+    <desc id="lc-desc">A cube whose eight corners are type systems. The bottom front left corner is λ→, the simply typed λ-calculus. Going up adds terms that depend on types, giving λ2, System F. Going back adds types that depend on types, giving λω, Fω, from λ2. Going right adds types that depend on terms, giving λP. The opposite corner, top back right, is λC, the Calculus of Constructions, which has all three.</desc>
+    <defs>
+      <marker id="lc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
+      </marker>
+    </defs>
+
+    {edges.map(([a, b, kind]) => (
+      <line x1={P[a][0]} y1={P[a][1]} x2={P[b][0]} y2={P[b][1]} class={`e ${kind}`} />
+    ))}
+    {(Object.keys(P) as K[]).map((k) => (
+      <circle cx={P[k][0]} cy={P[k][1]} r={covered.includes(k) ? 6 : 4.5} class={covered.includes(k) ? 'n on' : 'n'} />
+    ))}
+
+    <g class="lbl">
+      <text x={P.stlc[0] - 12} y={P.stlc[1] + 6} text-anchor="end" class="on">λ→</text>
+      <text x={P.stlc[0] - 12} y={P.stlc[1] + 24} text-anchor="end" class="sub">STLC · ch. 3</text>
+
+      <text x={P.f[0] - 12} y={P.f[1] + 6} text-anchor="end" class="on">λ2</text>
+      <text x={P.f[0] - 12} y={P.f[1] + 24} text-anchor="end" class="sub">System F · ch. 9</text>
+
+      <text x={P.fw[0]} y={P.fw[1] - 30} text-anchor="middle" class="on">λω</text>
+      <text x={P.fw[0]} y={P.fw[1] - 13} text-anchor="middle" class="sub">Fω · ch. 12</text>
+
+      <text x={P.wu[0] + 10} y={P.wu[1] - 10}>λ<tspan text-decoration="underline">ω</tspan></text>
+
+      <text x={P.lp[0]} y={P.lp[1] + 26} text-anchor="middle">λP</text>
+      <text x={P.lp[0]} y={P.lp[1] + 42} text-anchor="middle" class="sub">LF · Part V</text>
+
+      <text x={P.lp2[0] - 12} y={P.lp2[1] + 22} text-anchor="end">λP2</text>
+
+      <text x={P.lpwu[0] + 12} y={P.lpwu[1] + 6}>λP<tspan text-decoration="underline">ω</tspan></text>
+
+      <text x={P.coc[0]} y={P.coc[1] - 30} text-anchor="middle">λC</text>
+      <text x={P.coc[0]} y={P.coc[1] - 13} text-anchor="middle" class="sub">CoC · ch. 17</text>
+    </g>
+
+    <g class="axes" transform="translate(70 400)">
+      <line x1="0" y1="10" x2="0" y2="-14" marker-end="url(#lc-arrow)" />
+      <text x="10" y="4">terms on types</text>
+      <line x1="150" y1="10" x2="174" y2="-8" marker-end="url(#lc-arrow)" />
+      <text x="184" y="4">types on types</text>
+      <line x1="320" y1="0" x2="350" y2="0" marker-end="url(#lc-arrow)" />
+      <text x="360" y="4">types on terms</text>
+    </g>
+  </svg>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style is:global>
+  .lambda-cube svg { display: block; width: 100%; max-width: 600px; margin: 0 auto; color: var(--muted); }
+  .lambda-cube .e { stroke: var(--muted); stroke-width: 1.5; }
+  .lambda-cube .e.hidden { stroke-dasharray: 4 4; opacity: 0.6; }
+  .lambda-cube .e.path { stroke: var(--accent); stroke-width: 3; }
+  .lambda-cube .n { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+  .lambda-cube .n.on { fill: var(--accent); stroke: var(--accent); }
+  .lambda-cube .lbl text { font-family: var(--serif); font-size: 19px; fill: var(--text); }
+  .lambda-cube .lbl text.on { fill: var(--accent); font-weight: 600; }
+  .lambda-cube .lbl text.sub { font-family: var(--sans); font-size: 12px; fill: var(--muted); font-weight: 400; }
+  .lambda-cube .axes line { stroke: var(--muted); stroke-width: 1.5; }
+  .lambda-cube .axes text { font-family: var(--sans); font-size: 13px; fill: var(--muted); }
+</style>
