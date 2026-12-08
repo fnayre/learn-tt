@@ -1,0 +1,376 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 16-pi-sigma
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import DepLab from '../../components/DepLab.astro';
+import Proof from '../../components/Proof.astro';
+import LambdaCube from '../../components/LambdaCube.astro';
+
+Every type system so far has been blind to values. A function of type $\mathsf{List}\ \mathsf{Nat} \to \mathsf{Nat}$ accepts the empty list as readily as any other, so `head []` passes the type checker and fails at run time. Many other facts that programmers know are invisible to types:
+
+- `head` and `tail` need a list that is not empty.
+- A matrix product needs the columns of the first matrix to match the rows of the second.
+- The arguments of `printf("%d %s", …)` must be a number then a string: the format string decides how many arguments there are, and their types.
+- `xs[i]` needs `i` to be less than the length of `xs`.
+
+Each of these is a type that mentions a value: a list *of length 3*, a matrix *with 2 columns*, the arguments *that this format string asks for*. Chapter 12 drew the λ-cube, whose three axes are three ways for one thing to depend on another. Parts III and IV climbed two of them, terms that depend on types (polymorphism) and types that depend on types (type operators). This chapter takes the last one: **types that depend on terms**, or **dependent types**.
+
+The idea needs one big change, and the rest of the chapter follows from it: if a type can contain a number, the line between terms and types disappears, and type checking has to compute.
+
+## One language for terms and types
+
+In all the languages so far, terms and types were two separate syntaxes. A term like `succ 0` could never appear in a type. But the type of vectors of length 3, $\mathsf{Vec}\ 3$, contains the term $3$. And the type of vectors of length $n + 1$ contains $n + 1$, an addition. So types must be able to contain any term, and the simplest way to allow that is to have **a single syntax** for both.
+
+Then types are just the terms of a special type, called $\mathsf{Type}$. Everything gets a type, including types themselves:
+
+| Level | Examples | Their type |
+|-------|----------|------------|
+| values | `3`, `true`, `\x. succ x`, `(1, unit)` | `Nat`, `Bool`, `Nat → Nat`, `Nat × Unit` |
+| types | `Nat`, `Nat → Bool`, `Vec 3` | `Type` |
+| type families | `Vec`, `\b. if b then Nat else Bool` | `Nat → Type`, `Bool → Type` |
+| sorts | `Type`, `Nat → Type` | `Kind` |
+
+The third row is new. A **type family** is a function that takes a value and returns a type, and its type, such as $\mathsf{Nat} \to \mathsf{Type}$, plays the role kinds played in chapter 12. $\mathsf{Type}$ and $\mathsf{Kind}$ are called **sorts**. $\mathsf{Kind}$ is the top: it has no type, and programs can't write it.
+
+Here is a first type family, written as an ordinary function whose result happens to be a type. `Answer true` is a type, and the type checker finds out *which* type by running the function:
+
+<DepLab tabs="types,conv,run" example="pi-answer" examples="pi-answer,pi-answer-bad" />
+
+To check `let x : Answer true = 42`, the checker finds that `42` has type `Nat`, but the definition says `Answer true`. These are written differently, so it computes: it replaces `Answer` by its definition, applies it to `true`, and evaluates the `if`. The result is `Nat`, and the definition is accepted. The **Conversion** tab lists every place where the checker had to compute like this, and shows each computation step by step. In *The wrong answer*, `Answer false` computes to `Bool`, so `42` is rejected. The error message gives both the type as written and what it computes to.
+
+The result of the program is itself a type, and the **Run** tab computes it. A type is a value like any other.
+
+## Π types: the result type depends on the argument
+
+The type of a function says what it returns. With dependent types, what it returns can depend on the argument it is given. The function `answer` below returns a number when its argument is `true`, and a boolean when it is `false`. Its type is written
+
+$$
+(b : \mathsf{Bool}) \to \mathsf{Answer}\ b
+$$
+
+and reads "for every boolean $b$, a value of type $\mathsf{Answer}\ b$". The parameter has a name, $b$, so that the result type can mention it. This is a **Π type**, also written $\Pi b{:}\mathsf{Bool}.\ \mathsf{Answer}\ b$, because it is like a product of infinitely many types, one for each value of $b$: a function of this type picks one element in each of them.
+
+<DepLab tabs="types,tree,run" example="pi-dependent" />
+
+When the result type doesn't mention the parameter, as in $(x : \mathsf{Nat}) \to \mathsf{Bool}$, the name is useless, and we write the familiar $\mathsf{Nat} \to \mathsf{Bool}$. So the ordinary function type is a special case of Π. Here are the rules for Π types:
+
+$$
+\textsf{T-Pi}\ \dfrac{\Gamma \vdash A : \mathsf{Type} \qquad \Gamma, x : A \vdash B : s}{\Gamma \vdash (x : A) \to B : s}
+\qquad
+\textsf{T-Abs}\ \dfrac{\Gamma, x : A \vdash t : B}{\Gamma \vdash \lambda x{:}A.\ t : (x : A) \to B}
+\qquad
+\textsf{T-App}\ \dfrac{\Gamma \vdash t : (x : A) \to B \qquad \Gamma \vdash u : A}{\Gamma \vdash t\ u : [x := u]\,B}
+$$
+
+- **T-Pi** is new: before, types were checked by a separate judgment, or not at all. Now a type is a term, and it has a type like any other term. T-Pi says when $(x : A) \to B$ is a well-formed type: $A$ must be a type, and $B$ must be a type, or a sort, once we know that $x$ has type $A$. The $s$ is $\mathsf{Type}$ or $\mathsf{Kind}$: with $s = \mathsf{Kind}$, the Π is the type of a type family, like $\mathsf{Bool} \to \mathsf{Type}$.
+- **T-Abs** is the rule of chapter 3, except that the body's type $B$ may mention $x$.
+- **T-App** is where the dependency is used. The function promises a $B$ *for the $x$ it is given*, so the type of $t\ u$ is $B$ with $u$ in place of $x$. `answer true` has type $[b := \mathsf{true}]\,\mathsf{Answer}\ b = \mathsf{Answer}\ \mathsf{true}$. The Derivation tab shows this substitution next to T-App.
+
+The substitution in T-App is the heart of dependent types. In the STLC, the type of an application was the result type of the function, whatever the argument. Now the argument itself, a term, goes into the type. This is why a type checker for dependent types must handle terms inside types, and compare them.
+
+How is `answer` itself checked? Its body is `if b then 42 else false`, and it must have type `Answer b`, where `b` is unknown. Neither branch has that type: `42` is a `Nat`, and `Answer b` can't be computed without knowing `b`. But in the `then` branch, `b` *is* `true`. So the checker checks each branch against the type with the value of $b$ filled in:
+
+$$
+\textsf{T-IfDep}\ \dfrac{\Gamma \vdash b : \mathsf{Bool} \qquad \Gamma \vdash t : [b := \mathsf{true}]\,A \qquad \Gamma \vdash u : [b := \mathsf{false}]\,A}{\Gamma \vdash \mathsf{if}\ b\ \mathsf{then}\ t\ \mathsf{else}\ u : A}
+$$
+
+when $b$ is a variable. The `then` branch must be an `Answer true`, which computes to `Nat`, and the `else` branch an `Answer false`, a `Bool`. The type $A$, seen as a function of $b$, is called the **motive** of the `if`. The Derivation tab shows it, as $\lambda b.\ \mathsf{Answer}\ b$. Without it, `if` has its old rule T-If: both branches have the same type, whatever the condition.
+
+## Computing in types: the conversion rule
+
+The checker accepted `42 : Answer true` because `Answer true` computes to `Nat`. That step is a rule of its own, the **conversion rule**:
+
+$$
+\textsf{T-Conv}\ \dfrac{\Gamma \vdash t : A \qquad A \equiv B \qquad \Gamma \vdash B : s}{\Gamma \vdash t : B}
+$$
+
+$A \equiv B$, **definitional equality**, means that $A$ and $B$ compute to the same thing. The computation steps are the evaluation rules, but used anywhere in a term, inside λs too:
+
+- **β**: $(\lambda x.\ t)\ u$ becomes $[x := u]\,t$.
+- **δ**: a name defined by `let` becomes its definition.
+- the rules of `if`, `fst`, `snd` and `natrec` (next section), when the value they look at is known.
+
+This is chapter 12's type equivalence again. There, types were a small λ-calculus of their own, and two types were equivalent when they had the same normal form. Here the language of types *is* the language of terms, so the checker decides $A \equiv B$ the same way: it **normalizes** both, computing until no step applies, and compares the normal forms, up to the names of bound variables. The Conversion tab shows both computations.
+
+The checker doesn't try T-Conv everywhere, which would be hopeless. It uses it where chapter 15's checker used Sub⇐: when it knows the type a term should have, and the term's own type is written differently. It also computes when a rule needs to see the shape of a type: T-App needs a Π type, but the function `sum 3` below has type `Args 3`, which only becomes a Π after a few steps.
+
+<Insight title="Type checking runs programs">
+With dependent types, deciding whether two types are equal means running the programs inside them. This works because every program of this language terminates: like the STLC (chapter 5) and System F (chapter 9), it is **normalizing**, so normal forms exist and the checker always gets an answer. Add `fix` and the checker could loop forever on a type like $\mathsf{Vec}\ (\mathsf{loop}\ 0)$. That is why proof assistants like Agda, Coq and Lean refuse general recursion, and check that every recursive function terminates.
+</Insight>
+
+The equality is up to computation, and nothing more. $\mathsf{plus}\ n\ 0$ and $n$ are equal for every number $n$, but when $n$ is a variable, $\mathsf{plus}\ n\ 0$ doesn't compute, and the checker can't see that they're equal. We'll meet this limit again with proofs.
+
+## Recursion on numbers
+
+To compute with numbers, the language has a **recursor**: `natrec n of 0 => z | succ k, r => s`. It looks at the number `n`. If `n` is `0`, the result is `z`. If `n` is `succ k`, the result is `s`, where `k` is the predecessor and `r` is the result of the recursion on `k`:
+
+$$
+\textsf{E-NatRec0}\quad \mathsf{natrec}\ 0\ \mathsf{of}\ \ldots \longrightarrow z
+\qquad\qquad
+\textsf{E-NatRecS}\quad \mathsf{natrec}\ (\mathsf{succ}\ v)\ \mathsf{of}\ \ldots \longrightarrow [k := v,\ r := \mathsf{natrec}\ v\ \mathsf{of}\ \ldots]\ s
+$$
+
+Addition, for example, recurses on its first argument: $0 + n = n$, and $(k + 1) + n = (k + n) + 1$.
+
+```
+let plus (m n : Nat) : Nat =
+  natrec m of 0 => n | succ k, r => succ r
+```
+
+Here `r` is `plus k n`, and the result is its successor. The recursion is not a function calling itself: `natrec` only goes down to `k`, one step at a time, so it always terminates. That's how this language keeps the promise of the previous section. Its typing rule says that both cases return the same type $A$:
+
+$$
+\textsf{T-NatRec}\ \dfrac{\Gamma \vdash n : \mathsf{Nat} \qquad \Gamma \vdash z : A \qquad \Gamma, k : \mathsf{Nat}, r : A \vdash s : A}{\Gamma \vdash \mathsf{natrec}\ n\ \mathsf{of}\ 0 \Rightarrow z \mid \mathsf{succ}\ k, r \Rightarrow s : A}
+$$
+
+And $A$ can be $\mathsf{Type}$. Then `natrec` computes a type, and that's how to define vectors.
+
+## Vectors that know their length
+
+A vector of length $n$ is $n$ numbers in a row. With pairs, there is a simple way to say it: a vector of length 0 is `unit`, and a vector of length $k + 1$ is a pair of a number and a vector of length $k$. So `(1, 2, 3, unit)`, which is short for `(1, (2, (3, unit)))`, is a vector of length 3. The type follows the same recursion:
+
+$$
+\mathsf{Vec}\ 0 = \mathsf{Unit} \qquad \mathsf{Vec}\ (\mathsf{succ}\ k) = \mathsf{Nat} \times \mathsf{Vec}\ k
+$$
+
+In the program below, `Vec` is defined by `natrec`, with `V` standing for $\mathsf{Vec}\ k$. Its type, $\mathsf{Nat} \to \mathsf{Type}$, says it is a type family. Look at the types of `head` and `tail`:
+
+<DepLab tabs="types,conv,tree,run" example="pi-vec" examples="pi-vec,pi-head-bad" />
+
+$$
+\mathsf{head} : (n : \mathsf{Nat}) \to \mathsf{Vec}\ (\mathsf{succ}\ n) \to \mathsf{Nat}
+$$
+
+`head` takes a length $n$ and a vector of length $n + 1$. Any vector it gets has at least one element. Its body is `fst v`, and that type checks for a reason worth looking at. `v` has type $\mathsf{Vec}\ (\mathsf{succ}\ n)$, and `fst` needs a pair type. $n$ is unknown, but $\mathsf{succ}\ n$ is visibly a successor, so `natrec` can take one step: $\mathsf{Vec}\ (\mathsf{succ}\ n)$ computes to $\mathsf{Nat} \times \mathsf{Vec}\ n$. That is a pair type, and T-Fst applies. The derivation of `head` shows this conversion, as T-Conv above `v`, and the Conversion tab shows the step.
+
+Now pick *The head of an empty vector*. `head 0 nil` is rejected: `head 0` wants a $\mathsf{Vec}\ 1$, which computes to $\mathsf{Nat} \times \mathsf{Unit}$, and `nil` is a $\mathsf{Vec}\ 0$, which computes to $\mathsf{Unit}$. There is no `n` that would make it fit: $\mathsf{Vec}\ (\mathsf{succ}\ n)$ is always a pair, and $\mathsf{Vec}\ 0$ never is. The error is caught before the program runs, so `head` never needs to check for an empty vector at run time. The Run tab shows what would have happened without types: the program computes to `fst unit`, and gets stuck.
+
+You may find the explicit lengths clumsy: `head 1 (tail 2 v)` passes the length of every vector by hand. They are needed, because the type of `head` mentions `n`, so `head` must be given an `n`. But the checker could find it: the type of `v` says it is a `Vec 3`. Real languages make such arguments **implicit**: in Agda you write `head : {n : ℕ} → Vec ℕ (suc n) → ℕ`, and the elaborator of chapter 15 fills in `n` by unification. Chapter 21 will do the same.
+
+This `Vec` is computed by recursion on the length. Agda, Lean and Idris usually define vectors another way, as an **inductive family** with two constructors, `[]` of length 0 and `x ∷ xs` of length one more than `xs`. Chapter 19 builds those. Both work the same way here: the length is part of the type.
+
+## Recursion whose type changes: induction
+
+Try writing `replicate n x`, the vector of length $n$ filled with $x$. The obvious definition is `natrec n of 0 => unit | succ k, r => (x, r)`. But T-NatRec can't type it: both cases must have the same type $A$, and here the zero case is a $\mathsf{Vec}\ 0$ and the successor case a $\mathsf{Vec}\ (\mathsf{succ}\ k)$. The type of the result changes with the number.
+
+The solution is the same as for `if`: let the type of the result depend on the number. Instead of a fixed type $A$, use a type $P\ m$ for each number $m$, the **motive**:
+
+$$
+\textsf{T-NatInd}\ \dfrac{\Gamma, m : \mathsf{Nat} \vdash P : s \qquad \Gamma \vdash z : [m := 0]\,P \qquad \Gamma, k : \mathsf{Nat}, r : [m := k]\,P \vdash s : [m := \mathsf{succ}\ k]\,P}{\Gamma \vdash \mathsf{natrec}\ n\ \mathsf{of}\ 0 \Rightarrow z \mid \mathsf{succ}\ k, r \Rightarrow s : [m := n]\,P}
+$$
+
+Read it as a recipe for building a $P\ n$ for every $n$. Build a $P\ 0$ (that's `z`). Then show how to turn a $P\ k$, which is `r`, into a $P\ (k + 1)$. Starting from $P\ 0$ and repeating the second step $n$ times gives a $P\ n$. For `replicate`, the motive is $P = \mathsf{Vec}\ m$: `unit` is a $\mathsf{Vec}\ 0$, and from `r : Vec k`, the pair `(x, r)` is a $\mathsf{Nat} \times \mathsf{Vec}\ k$, which is what $\mathsf{Vec}\ (\mathsf{succ}\ k)$ computes to.
+
+Where does the motive come from? Here, from the signature. When the checker checks a `natrec` on a *variable* $n$ against a type that mentions $n$, it takes that type as the motive: $P$ is the expected type, with $m$ in place of $n$. The Derivation tab shows it next to T-NatInd.
+
+<DepLab tabs="types,tree,run" example="pi-replicate" examples="pi-replicate,pi-printf" />
+
+`append` is harder, and worth reading slowly. Its result has type $\mathsf{Vec}\ (\mathsf{plus}\ m\ n)$, so the type checker has to compute with `plus`. It recurses on $m$, the length of the first vector `xs`. In the successor case, `xs` is a $\mathsf{Vec}\ (\mathsf{succ}\ k)$, so a pair, and `r` appends the rest of `xs` to `ys`. The result must have type $\mathsf{Vec}\ (\mathsf{plus}\ (\mathsf{succ}\ k)\ n)$. `plus` recurses on its first argument, which is a successor, so this computes to $\mathsf{Vec}\ (\mathsf{succ}\ (\mathsf{plus}\ k\ n))$, then to $\mathsf{Nat} \times \mathsf{Vec}\ (\mathsf{plus}\ k\ n)$. And `(fst xs, r (snd xs))` has exactly that type.
+
+Why is `xs` the last parameter? Because the motive comes from the *expected type* of the `natrec`, and only from it. If `xs` were a parameter before the `natrec`, its type would be $\mathsf{Vec}\ m$ in both cases, and the checker would not know that $m$ is $\mathsf{succ}\ k$ in the second one: it changes the expected type, not the types of the variables already bound. With `xs` in the expected type, $\mathsf{Vec}\ m \to \mathsf{Vec}\ (\mathsf{plus}\ m\ n)$, the motive covers it. (Exercise 5 asks you to try it the other way.) Proof assistants do this for you: before an induction, Coq's `induction` tactic and Agda's pattern matching move the hypotheses that mention the variable into the goal.
+
+*A function with n arguments* computes the type of a function. `Args n` is the type of a function that takes $n$ more numbers: `Args 0` is `Nat`, and `Args (succ k)` is `Nat -> Args k`. `sum 3` has type `Args 3`, which computes to $\mathsf{Nat} \to \mathsf{Args}\ 2$, so `sum 3` takes a number, then another, then another. This is the trick behind a type-safe `printf`: the format string, a value, computes the type of the remaining arguments.
+
+<Insight title="Dependent recursion is induction">
+Read the motive $P$ as a property of numbers. T-NatInd says: if $P\ 0$ holds, and $P\ k$ implies $P\ (k+1)$ for every $k$, then $P\ n$ holds for every $n$. That is the principle of mathematical induction. The term `natrec` *is* the proof by induction, and computing it is running the proof: E-NatRecS unfolds the induction one step. Chapter 6 found that proofs of propositional logic are programs. Here, proofs by induction are recursive programs.
+</Insight>
+
+## Σ types: dependent pairs
+
+A pair whose second component's type depends on the first has a **Σ type**:
+
+$$
+(x : A) \times B
+$$
+
+It reads "an $x$ of type $A$, together with a value of type $B$ for that $x$". When $B$ doesn't mention $x$, it is the familiar pair type $A \times B$. (It is also written $\Sigma x{:}A.\ B$, because it is like a sum of infinitely many types, one for each $x$.) The classic example is a list of any length: a length $n$, and a vector of length $n$.
+
+$$
+\mathsf{List} = (n : \mathsf{Nat}) \times \mathsf{Vec}\ n
+$$
+
+<DepLab tabs="types,conv,run" example="pi-sigma" examples="pi-sigma,pi-sigma-bad" />
+
+$$
+\textsf{T-Pair}\ \dfrac{\Gamma \vdash t : A \qquad \Gamma \vdash u : [x := t]\,B}{\Gamma \vdash (t, u) : (x : A) \times B}
+\qquad
+\textsf{T-Fst}\ \dfrac{\Gamma \vdash p : (x : A) \times B}{\Gamma \vdash \mathsf{fst}\ p : A}
+\qquad
+\textsf{T-Snd}\ \dfrac{\Gamma \vdash p : (x : A) \times B}{\Gamma \vdash \mathsf{snd}\ p : [x := \mathsf{fst}\ p]\,B}
+$$
+
+- **T-Pair** checks the second component against $B$ with the first component filled in. In `(3, 1, 2, 3, unit) : List`, the first component is `3`, so the rest must be a $\mathsf{Vec}\ 3$. In *A list that lies about its length*, the first component says 2, but three numbers follow. The checker goes down the vector, one element per successor, and finds a pair where $\mathsf{Vec}\ 0$ requires `unit`.
+- **T-Snd** is the subtle one. Its type mentions the first component, and the only name the checker has for it is $\mathsf{fst}\ p$. In `sumList`, `snd l` has type $\mathsf{Vec}\ (\mathsf{fst}\ l)$, which is exactly what `total (fst l)` expects.
+
+A Σ type is how a value can carry a fact about itself: $(n : \mathsf{Nat}) \times \mathsf{Vec}\ n$ is a vector together with its length. The same idea gives a number together with a proof that it is even, or a list together with a proof that it is sorted, once we know how to write proofs as values. That's next.
+
+Chapter 11's existential types $\exists X.\ T$ were pairs too: a type, the witness, and a value. The differences are that the witness of a Σ is a value, and that a Σ doesn't hide it: `fst` gives it back. An existential package could only be opened, and its witness stayed abstract. That's why Σ is sometimes called a **strong** sum, and $\exists$ a **weak** one.
+
+## Predicate logic as types
+
+Chapter 6 read types as propositions: $A \times B$ is "$A$ and $B$", $A \to B$ is "$A$ implies $B$", and a program of a type is a proof of it. That covered propositional logic, with propositions like $A$ and $B$ that can't talk about anything. Mathematics needs **predicates**, which say things about objects: "$x$ is even", "$x$ loves $y$", "$m = n$". And it needs the two **quantifiers**: "for all $x$" and "there exists an $x$".
+
+Dependent types have all of it:
+
+- A **predicate** on people is a type family $P : \mathsf{Person} \to \mathsf{Type}$. For each person $x$, $P\ x$ is a proposition: a type, whose values are its proofs.
+- **For all** is Π. A proof of $\forall x{:}A.\ P\ x$ is a function that takes any $x$ and returns a proof of $P\ x$: a value of $(x : A) \to P\ x$.
+- **There exists** is Σ. A proof of $\exists x{:}A.\ P\ x$ is a pair: a witness $x$, and a proof that $P\ x$ holds for it: a value of $(x : A) \times P\ x$.
+
+These are exactly the BHK explanations of the quantifiers (chapter 6). A proof of "for all" is a method that works for any object. A proof of "there exists" names the object, so this is constructive logic: to prove that something exists, you must exhibit it. In the Lab, `forall x : A. B` and `exists x : A. B` are other ways to write $(x : A) \to B$ and $(x : A) \times B$. The Types tab shows them as Π and Σ.
+
+<DepLab tabs="types,tree" example="pi-logic" />
+
+To talk about people and who loves whom, without defining either, the program **postulates** them. `postulate Person : Type` declares a constant `Person` of type `Type`, with no definition. It's an assumption: in logic, a constant of the language. Then:
+
+- The first lemma says that if someone loves everyone, then everyone is loved by someone. Its proof `\p y. (fst p, snd p y)` takes the proof `p`, which is a pair of a person `fst p` and a function `snd p` that gives, for every `y`, a proof that `fst p` loves `y`. For any `y`, it returns the witness `fst p`, with the proof `snd p y`.
+- The second says that if nobody satisfies $P$, then everyone doesn't. Negation is $\to \mathsf{Empty}$, as in chapter 6. Given `x` and a proof `px` of `P x`, the pair `(x, px)` would prove that someone satisfies $P$, which `h` refutes.
+
+A language with Π, type families and postulates, and nothing else, is **LF**, the logical framework of Harper, Honsell and Plotkin (1993). It is used to describe logics and programming languages: their syntax, their rules and their proofs are postulated constants, and the checker checks proofs. The Twelf system is built on it.
+
+### Proofs about numbers
+
+Postulated predicates have no meaning of their own. Predicates can also be defined by computation. `Eq m n` below is `Unit` when $m$ and $n$ are the same number, and `Empty` when they aren't, by recursion on both:
+
+$$
+\mathsf{Eq}\ 0\ 0 = \mathsf{Unit} \qquad \mathsf{Eq}\ 0\ (\mathsf{succ}\ n) = \mathsf{Empty} \qquad \mathsf{Eq}\ (\mathsf{succ}\ m)\ 0 = \mathsf{Empty} \qquad \mathsf{Eq}\ (\mathsf{succ}\ m)\ (\mathsf{succ}\ n) = \mathsf{Eq}\ m\ n
+$$
+
+So a true equation has a proof, `unit`, and a false one has none, since `Empty` has no values.
+
+<DepLab tabs="types,conv,tree" example="pi-equality" examples="pi-equality,pi-equality-bad" />
+
+There are three kinds of proofs in this program.
+
+1. **Proofs by computation.** `twoTwo : Eq (plus 2 2) 4` is proved by `unit`: the checker computes the type to `Unit`. Nothing is left to prove. `three` proves that some number added to itself is 6, with the witness `3`. In *A false proposition*, `Eq (plus 2 2) 5` computes to `Empty`, and `unit` is rejected.
+2. **Proofs by induction.** `refl n : Eq n n` holds for every $n$, but with $n$ a variable, `Eq n n` doesn't compute. So `refl` is proved by induction on $n$, with T-NatInd: for 0, `Eq 0 0` computes to `Unit`. For $k + 1$, `Eq (succ k) (succ k)` computes to `Eq k k`, which is what the induction hypothesis `r` proves.
+3. **Proofs by computation, with a variable.** `zeroPlus n : Eq (plus 0 n) n` is just `refl n`, because `plus` recurses on its first argument, which is 0: `plus 0 n` computes to `n`, even with `n` unknown. But `plusZero n : Eq (plus n 0) n` can't be done the same way. `plus n 0` is stuck on the variable `n`, so `Eq (plus n 0) n` is not definitionally equal to `Eq n n`: `tooFast` is rejected. `plusZero` needs its own induction.
+
+The asymmetry between `plus 0 n` and `plus n 0` comes back in every proof assistant. Definitional equality is what the checker computes, and it depends on how functions were written. Facts that hold but don't compute must be proved, usually by induction.
+
+<Insight title="Curry–Howard, extended">
+| Logic | Types |
+|-------|-------|
+| a predicate $P$ on $A$ | a type family $P : A \to \mathsf{Type}$ |
+| $\forall x{:}A.\ P\ x$ | $(x : A) \to P\ x$, a Π type |
+| $\exists x{:}A.\ P\ x$ | $(x : A) \times P\ x$, a Σ type |
+| proof by induction | dependent recursion (T-NatInd) |
+| a proof by computation | a type that computes to `Unit` |
+| an axiom | a postulate |
+
+Chapter 9 had second-order logic, with $\forall$ over *propositions*. This is first-order, or **predicate logic**, with $\forall$ and $\exists$ over *objects*: numbers, people, vectors.
+</Insight>
+
+## The λP corner of the cube
+
+The language of this chapter can't write the polymorphic identity:
+
+<DepLab tabs="types,tree" example="pi-poly-bad" />
+
+`(A : Type) -> A -> A` is a Π whose variable ranges over *types*, which is System F's $\forall A.\ A \to A$. The rule T-Pi forbids it: its first premise asks that the domain of the Π have type $\mathsf{Type}$, and here the domain is $\mathsf{Type}$ itself, whose type is $\mathsf{Kind}$. This is the only thing that makes this language **λP** (or λΠ), and not something bigger.
+
+The four dependencies of chapter 12 are now four variants of the same rule. With sorts $s_1$ and $s_2$, each one $\mathsf{Type}$ or $\mathsf{Kind}$:
+
+$$
+\textsf{T-Pi}_{(s_1, s_2)}\ \dfrac{\Gamma \vdash A : s_1 \qquad \Gamma, x : A \vdash B : s_2}{\Gamma \vdash (x : A) \to B : s_2}
+$$
+
+| $(s_1, s_2)$ | the Π builds | its functions are | system |
+|---------|---------|---------|---------|
+| $(\mathsf{Type}, \mathsf{Type})$ | $\mathsf{Nat} \to \mathsf{Bool}$ | terms that depend on terms | λ→, chapter 3 |
+| $(\mathsf{Kind}, \mathsf{Type})$ | $(A : \mathsf{Type}) \to A \to A$ | terms that depend on types | λ2, chapter 9 |
+| $(\mathsf{Kind}, \mathsf{Kind})$ | $\mathsf{Type} \to \mathsf{Type}$ | types that depend on types | λω, chapter 12 |
+| $(\mathsf{Type}, \mathsf{Kind})$ | $\mathsf{Nat} \to \mathsf{Type}$ | types that depend on terms | λP, this chapter |
+
+Each corner of the cube allows the first row and some of the other three. This chapter allows the first and the last. Chapter 17 allows all four, which gives the **Calculus of Constructions**, the corner at the top, where `id` above is accepted.
+
+<LambdaCube dependent caption="The λ-cube. This chapter adds the λP corner: types that depend on terms. Chapter 17 climbs to λC, at the top, which has all four kinds of Π." />
+
+The language of the Lab is a little more than λP. Pure LF has no computation besides β, and no numbers or booleans: it only has what is postulated. Here `natrec` and `if` can compute types, as in `Vec` and `Answer`, which is called **large elimination**, and their results can depend on the value they look at, as in T-IfDep and T-NatInd. These come from **Martin-Löf type theory** (1972–1984), the foundation of Agda, and they make the language a real programming language, and a real logic.
+
+<Exercise n="1" title="Compute by hand">
+Compute `Vec 2`, `plus 1 1` and `Args 2` to their normal forms, one step at a time, with the rules δ, β, E-NatRec0 and E-NatRecS. Then check your answers: in *Recursion with a moving type*, replace the last line by `Vec 2`, and look at the Run tab.
+
+<Fragment slot="solution">
+`Vec 2` unfolds (δ) to `(λn. natrec n of 0 ⇒ Unit | succ k, V ⇒ Nat × V) 2`, and β gives `natrec 2 of …`. Since 2 is `succ 1`, E-NatRecS gives `Nat × (natrec 1 of …)`, with `V` replaced by the recursion on 1. Two more steps give `Nat × Nat × Unit`. `plus 1 1` takes δ and two β-steps to `natrec 1 of 0 ⇒ 1 | succ k, r ⇒ succ r`, then E-NatRecS gives `succ (natrec 0 of …)`, and E-NatRec0 gives `succ 1`, which is `2`. `Args 2` computes like `Vec 2`, to `Nat → Nat → Nat`.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Safe indexing">
+Write `second : (n : Nat) -> Vec (succ (succ n)) -> Nat`, which returns the second element of a vector. Then write `map : (Nat -> Nat) -> (n : Nat) -> Vec n -> Vec n`, which applies a function to every element. In `map`, what is the motive of the `natrec`?
+
+<Fragment slot="solution">
+```
+let second (n : Nat) (v : Vec (succ (succ n))) : Nat = fst (snd v)
+
+let map (f : Nat -> Nat) (n : Nat) : Vec n -> Vec n =
+  natrec n of 0 => \v. unit | succ k, r => \v. (f (fst v), r (snd v))
+```
+`second` type checks because `Vec (succ (succ n))` computes to `Nat × Nat × Vec n`, whatever `n` is. In `map`, the motive is $\lambda m.\ \mathsf{Vec}\ m \to \mathsf{Vec}\ m$, the expected type with $m$ for $n$: in the successor case, `v : Vec (succ k)` is a pair, and `r : Vec k → Vec k` maps its tail.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="A lemma about addition">
+Prove `plusSucc (m n : Nat) : Eq (plus m (succ n)) (succ (plus m n))` in *Proofs about numbers*. On which variable should the induction be? What does each case compute to?
+
+<Fragment slot="solution">
+```
+let plusSucc (m n : Nat) : Eq (plus m (succ n)) (succ (plus m n)) =
+  natrec m of 0 => refl n | succ k, r => r
+```
+`plus` recurses on its first argument, so the induction is on `m`, where computation can make progress. For 0, the type computes to `Eq (succ n) (succ n)`, then to `Eq n n`, which `refl n` proves. For `succ k`, both sides start with a `succ` coming out of `plus`, and `Eq (succ a) (succ b)` computes to `Eq a b`. What remains is `Eq (plus k (succ n)) (succ (plus k n))`, the induction hypothesis `r`. With this lemma and `plusZero`, you can prove that `plus` is commutative, by induction on one of the two numbers.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="The other way around">
+Prove that if everyone is loved by someone, then someone loves everyone: `(forall y : Person. exists x : Person. Loves x y) -> exists x : Person. forall y : Person. Loves x y`. Why can't you?
+
+<Fragment slot="solution">
+It isn't true, so there is no proof. To build the pair, you need a witness `x` first, before any `y` is given. The only way to get a person is from `f y` for some `y`, and there is no `y` yet: `\f. (fst (f y), …)` mentions a `y` that doesn't exist. A counterexample shows that no other attempt can work: with two people who each love only themselves, everyone is loved by someone, but nobody loves everyone. Compare with `lemma`, which went the other way: there, the witness `fst p` came from the hypothesis, before any `y`. The order of $\forall$ and $\exists$ is the order in which the program gets and makes its values.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Where the length goes">
+In *Recursion with a moving type*, change `append` to take its vectors in the usual order: `let append (m n : Nat) (xs : Vec m) (ys : Vec n) : Vec (plus m n) = natrec m of 0 => ys | succ k, r => (fst xs, r)`. What does the checker say, and why? (Then try to fix it while keeping `xs` before `ys`: you may add a `\xs. …`.)
+
+<Fragment slot="solution">
+It says that `xs is not a pair: its type is Vec m`. The motive comes from the expected type, $\mathsf{Vec}\ (\mathsf{plus}\ m\ n)$, which doesn't mention `xs`. In the successor case, the expected type knows that $m$ is $\mathsf{succ}\ k$, but `xs` was bound before the `natrec`, and still has type $\mathsf{Vec}\ m$, with an unknown $m$: it isn't visibly a pair. The fix is to put `xs` back into the expected type, with an ascription (chapter 15) that gives the `natrec` a type mentioning `xs`, then apply it to `xs`:
+```
+let append (m n : Nat) (xs : Vec m) (ys : Vec n) : Vec (plus m n) =
+  (natrec m of 0 => \xs. ys | succ k, r => \xs. (fst xs, r (snd xs))
+    : Vec m -> Vec (plus m n)) xs
+```
+The inner `xs` is a new variable, whose type the motive does change. This is what Coq's `revert` tactic does, and what Agda's pattern matching does automatically.
+</Fragment>
+</Exercise>
+
+<Exercise n="6" title="Why the restriction?">
+T-Pi only lets $x$ range over values. Suppose it also allowed `(P : Nat -> Type) -> …`, a Π over type families. Which of the four rows of the table would that be? Write the type of a general induction principle for numbers, in that extended language.
+
+<Fragment slot="solution">
+`Nat -> Type` has type `Kind`, so a Π over it is the row $(\mathsf{Kind}, \mathsf{Type})$, the same as polymorphism: λP2, or the Calculus of Constructions with the other rows. In that language, induction is a single function, instead of a built-in rule:
+```
+(P : Nat -> Type) -> P 0 -> ((k : Nat) -> P k -> P (succ k)) -> (n : Nat) -> P n
+```
+Its type is exactly T-NatInd, with the motive as an argument. Chapter 19 builds such eliminators for every inductive type.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- David Aspinall and Martin Hofmann, *Dependent Types*, chapter 2 of *Advanced Topics in Types and Programming Languages* (Pierce, ed., 2005): λLF, its rules and algorithms, and the λ-cube as pure type systems.
+- Robert Harper, Furio Honsell and Gordon Plotkin, *A Framework for Defining Logics* (JACM, 1993): LF.
+- Per Martin-Löf, *Intuitionistic Type Theory* (Bibliopolis, 1984), and Bengt Nordström, Kent Petersson and Jan Smith, *Programming in Martin-Löf's Type Theory* (1990), free online.
+- Ulf Norell, *Dependently Typed Programming in Agda* (AFP 2008), and Edwin Brady, *Type-Driven Development with Idris* (Manning, 2017): vectors, printf and friends in real languages.
+- Hongwei Xi and Frank Pfenning, *Dependent Types in Practical Programming* (POPL 1999): eliminating array bound checks with dependent types.
+- Lennart Augustsson, *Cayenne: a Language with Dependent Types* (ICFP 1998), where `printf` was first typed this way.
+- Henk Barendregt, *Lambda Calculi with Types* (1992): the λ-cube as a family of pure type systems.
+</Deeper>
+
+<InTheCode>
+- `src/lib/pi.ts`: one syntax for terms and types; the parser (`parsePi`) and printer; capture-avoiding substitution; computation (`whnf`, `normalize`, and `step` for the step-by-step traces); the checker `checkPi`, with `synth` and `check` as in chapter 15, which records every conversion it makes; and `fold`, which folds definitions back into computed types for display.
+- `src/scripts/deplab.ts`: the Lab of this chapter, with its Types, Derivation, Conversion and Run tabs.
+- `src/lib/pi.test.ts`: the tests, including every example of the chapter.
+</InTheCode>

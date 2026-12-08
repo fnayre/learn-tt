@@ -11,8 +11,21 @@ import type { Level } from '../lib/syntax';
 
 // The course's languages: `--` comments, λ written \ or λ, types Bool, Nat, Unit.
 // Keywords depend on the level: in the untyped level, `true`, `if`, `succ`… are ordinary names.
-const language = (level: Level) => StreamLanguage.define<null>({
+/** A language outside the Level family (chapter 16 on): its keywords, and which words are type names. */
+export interface LanguageSpec { keywords: ReadonlySet<string>; isType: (word: string) => boolean }
+
+const language = (level: Level, spec?: LanguageSpec) => StreamLanguage.define<null>({
   token(stream) {
+    if (spec) {
+      if (stream.eatSpace()) return null;
+      if (stream.match('--')) { stream.skipToEnd(); return 'comment'; }
+      const w = stream.match(/^[A-Za-z_][A-Za-z0-9_']*/) as RegExpMatchArray | null;
+      if (w) return spec.keywords.has(w[0]) && !spec.isType(w[0]) ? 'keyword' : spec.isType(w[0]) ? 'typeName' : 'variableName';
+      if (stream.match(/^[0-9]+/)) return 'number';
+      if (stream.match(/^(->|→|=>|⇒|[\\λ.:=*×|,∀∃])/)) return 'operator';
+      stream.next();
+      return null;
+    }
     if (stream.eatSpace()) return null;
     if (stream.match('--')) { stream.skipToEnd(); return 'comment'; }
     if (level === 'ml' && stream.match(/^'[a-z][A-Za-z0-9_]*/)) return 'typeName';
@@ -91,7 +104,7 @@ const theme = EditorView.theme({
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { background: 'var(--accent-soft) !important' },
 });
 
-export function createEditor(parent: HTMLElement, doc: string, onChange: (doc: string) => void, opts: { level?: Level } = {}) {
+export function createEditor(parent: HTMLElement, doc: string, onChange: (doc: string) => void, opts: { level?: Level; spec?: LanguageSpec } = {}) {
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -100,7 +113,7 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (doc: s
         minimalSetup,
         lineNumbers(),
         keymap.of([indentWithTab]),
-        language(opts.level ?? 'stlc'),
+        language(opts.level ?? 'stlc', opts.spec),
         syntaxHighlighting(highlight),
         decorField,
         theme,

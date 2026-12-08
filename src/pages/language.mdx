@@ -19,6 +19,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | sub | 13 | the stlc level with unit, records, `let … in …` and `fix`, plus `Top`, ascription `t as T`, references (`ref t`, `!t`, `t := u`), bounded quantification and `type` abbreviations |
 | rec | 14 | everything in data, plus recursive types `mu X. T`, `fold t as T`, `unfold t` and `type` abbreviations |
 | bidi | 15 | everything in data, where λs and injections may leave out their annotations, plus ascription `(t : T)`, signatures `let f : T = t`, `type` abbreviations and the unknown type `?` |
+| pi | 16 | a language of its own, where terms and types share one syntax: `Type`, Π and Σ types, `Nat`, `Bool`, `Unit`, `Empty`, `natrec`, `postulate` (see below) |
 
 ## Programs
 
@@ -196,6 +197,40 @@ The bidi level is the data level checked bidirectionally (chapter 15). A type ca
 | `type N = T` | names a closed type |
 
 For example, `let twice : (Nat -> Nat) -> Nat -> Nat = \f. \x. f (f x)`. A program that uses `?` runs with its casts, and stops with *blame* when one fails.
+
+### The pi level
+
+The pi level is λΠ (chapter 16). Terms and types are written in **one syntax**: a type is a term of type `Type`, and a type family, like `Vec : Nat -> Type`, is a function that returns a type.
+
+| Syntax | Meaning |
+|--------|---------|
+| `Type` | the type of types: `Nat : Type`, and `Nat -> Type : Kind` (`Kind` can't be written) |
+| `(x : A) -> B` | a Π type: a function that takes an `x : A` and returns a `B`, where `B` may mention `x` |
+| `(x y : A) -> B`, `(x : A) (y : B) -> C` | several parameters at once |
+| `A -> B` | the same, when `B` doesn't mention the parameter |
+| `(x : A) * B`, `A * B` | a Σ type: pairs `(a, b)` where `b : B` with `a` for `x`; `×` also works |
+| `forall x : A. B`, `exists x : A. B` | other ways to write `(x : A) -> B` and `(x : A) * B`; `∀` and `∃` also work |
+| `\x. t`, `\x:A. t`, `\(x : A) (y : B). t` | functions; a parameter needs no type when the function's type is known (a signature) |
+| `(t, u)`, `(t, u, v)`, `fst t`, `snd t` | pairs; `(t, u, v)` is `(t, (u, v))` |
+| `Nat`, `0`, `1`, …, `succ t` | natural numbers |
+| `natrec n of 0 => z \| succ k, r => s` | recursion on `n`: `z` if `n` is 0; `s` if `n` is `succ k`, with `r` the result for `k` |
+| `Bool`, `true`, `false`, `if b then t else u` | booleans |
+| `Unit`, `unit`, `Empty`, `absurd t` | the type with one value, and the type with none; from `t : Empty`, `absurd t` has any type |
+| `(t : T)` | ascription: check `t` against `T` |
+
+`natrec`, `if` and λ extend as far to the right as possible, but the zero case of a `natrec` stops at `|`. `*` binds tighter than `->`, and application tighter than both.
+
+A program is a list of items:
+
+| Item | Meaning |
+|------|---------|
+| `let f (x : A) (y : B) : C = t` | a definition with parameters: `f : (x : A) -> (y : B) -> C`, and `f = \x y. t` |
+| `let f : T = t` | a definition with a type |
+| `let f = t` | a definition whose type is synthesized (λs then need annotations) |
+| `postulate c : T` | a constant of type `T`, assumed without a definition |
+| a term | the result of the program (the last item) |
+
+`natrec` and `if` can return types. When the number or boolean they look at is a variable that occurs in the expected type, each case is checked against that type with the variable replaced by its value in that case (`0` or `succ k`, `true` or `false`): this is dependent elimination, and for numbers, induction. A Π may only range over values: `(A : Type) -> …` is rejected (that is chapter 17).
 
 ## Evaluation strategies
 

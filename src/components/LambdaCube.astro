@@ -1,7 +1,11 @@
 ---
 // Barendregt's λ-cube (chapter 12), with the corners covered so far highlighted.
-interface Props { caption?: string }
-const { caption } = Astro.props;
+interface Props {
+  caption?: string;
+  /** Chapter 16 on: also highlight λP, and the edge from λ→ to it. */
+  dependent?: boolean;
+}
+const { caption, dependent = false } = Astro.props;
 
 // Front face at (x, y); the back face is shifted by (dx, dy).
 const dx = 110, dy = -80;
@@ -18,11 +22,11 @@ const P = {
 };
 type K = keyof typeof P;
 const edges: [K, K, 'seen' | 'hidden' | 'path'][] = [
-  ['stlc', 'lp', 'seen'], ['f', 'lp2', 'seen'], ['stlc', 'f', 'path'], ['lp', 'lp2', 'seen'],
+  ['stlc', 'lp', dependent ? 'path' : 'seen'], ['f', 'lp2', 'seen'], ['stlc', 'f', 'path'], ['lp', 'lp2', 'seen'],
   ['fw', 'coc', 'seen'], ['lpwu', 'coc', 'seen'], ['wu', 'lpwu', 'hidden'], ['wu', 'fw', 'hidden'],
   ['f', 'fw', 'path'], ['lp2', 'coc', 'seen'], ['lp', 'lpwu', 'seen'], ['stlc', 'wu', 'hidden'],
 ];
-const covered: K[] = ['stlc', 'f', 'fw'];
+const covered: K[] = dependent ? ['stlc', 'f', 'fw', 'lp'] : ['stlc', 'f', 'fw'];
 ---
 <figure class="pg-figure lambda-cube">
   <svg viewBox="0 0 600 420" role="img" aria-labelledby="lc-title lc-desc">
@@ -53,8 +57,8 @@ const covered: K[] = ['stlc', 'f', 'fw'];
 
       <text x={P.wu[0] + 10} y={P.wu[1] - 10}>λ<tspan text-decoration="underline">ω</tspan></text>
 
-      <text x={P.lp[0]} y={P.lp[1] + 26} text-anchor="middle">λP</text>
-      <text x={P.lp[0]} y={P.lp[1] + 42} text-anchor="middle" class="sub">LF · Part V</text>
+      <text x={P.lp[0]} y={P.lp[1] + 26} text-anchor="middle" class={dependent ? 'on' : ''}>λP</text>
+      <text x={P.lp[0]} y={P.lp[1] + 42} text-anchor="middle" class="sub">{dependent ? 'λΠ, LF · ch. 16' : 'LF · Part V'}</text>
 
       <text x={P.lp2[0] - 12} y={P.lp2[1] + 22} text-anchor="end">λP2</text>
 

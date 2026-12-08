@@ -1,0 +1,304 @@
+// The Lab for the dependently typed languages (chapter 16 on): an editor, the types of the
+// program's items, their derivations, the places where the checker compared types by computing
+// them (the conversion rule), and the program's result computed step by step.
+
+import { DEP_EXAMPLES, depExampleById, type DepExample } from '../lib/examples';
+import {
+  type Conv, type DDeriv, type DProgram, type DStep, type DTerm, type PiResult, PI_KEYWORDS, checkPi, defsOf, firstError,
+  fold, itemError, normalize, printCtx, printD, printMarked, runMain, stuckAt, trace, tryParsePi,
+} from '../lib/pi';
+import { h } from './dom';
+import { type Annotation, createEditor } from './editor';
+import { type ViewNode, renderTree } from './tree';
+
+type Tab = 'types' | 'tree' | 'conv' | 'run';
+const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run' };
+const TYPE_WORDS = new Set(['Type', 'Nat', 'Bool', 'Unit', 'Empty']);
+const SPEC = { keywords: PI_KEYWORDS, isType: (w: string) => TYPE_WORDS.has(w) || /^[A-Z]/.test(w) };
+const SHOWN_STEPS = 400;
+
+/** A term, with the subterm at `mark` highlighted. */
+function markedTerm(t: DTerm, mark: string[] | null, cls = 'redex', tag: 'div' | 'code' = 'div'): HTMLElement {
+  if (!mark) return h(tag, { class: tag === 'div' ? 'term' : '' }, printD(t));
+  const m = printMarked(t, mark);
+  if (m.start < 0) return h(tag, { class: tag === 'div' ? 'term' : '' }, m.text);
+  return h(tag, { class: tag === 'div' ? 'term' : '' }, m.text.slice(0, m.start), h('span', { class: cls }, m.text.slice(m.start, m.end)), m.text.slice(m.end));
+}
+
+class DepLab extends HTMLElement {
+  private tabs: Tab[] = [];
+  private tab: Tab = 'types';
+  private examples: DepExample[] = [];
+  private editor!: ReturnType<typeof createEditor>;
+  private program: DProgram | null = null;
+  private res: PiResult | null = null;
+  private treeItem = -1;
+  private convPick = -1;
+  private timer: number | undefined;
+  private tabBar!: HTMLElement;
+  private controls!: HTMLElement;
+  private panel!: HTMLElement;
+
+  connectedCallback() {
+    if (this.editor) return;
+    this.tabs = (this.dataset.tabs?.split(',') as Tab[] | undefined) ?? ['types', 'tree', 'conv', 'run'];
+    this.tab = (this.dataset.tab as Tab) ?? this.tabs[0];
+    const ids = this.dataset.examples?.split(',') ?? (this.dataset.example ? [this.dataset.example] : undefined);
+    this.examples = ids ? ids.map((id) => depExampleById(id)!).filter(Boolean) : DEP_EXAMPLES;
+    const first = depExampleById(this.dataset.example ?? '') ?? this.examples[0];
+
+    const select = h('select', { 'aria-label': 'Example' });
+    for (const e of this.examples) select.append(h('option', { value: e.id }, e.title));
+    if (this.examples.length < 2) select.hidden = true;
+    select.value = first.id;
+    select.addEventListener('change', () => { this.editor.setDoc(depExampleById(select.value)!.source); this.treeItem = -1; this.analyze(); });
+
+    this.tabBar = h('div', { class: 'tabs', role: 'tablist' });
+    for (const t of this.tabs) {
+      const b = h('button', { role: 'tab', 'aria-selected': String(t === this.tab) }, TAB_NAMES[t]);
+      b.addEventListener('click', () => { this.tab = t; this.render(); });
+      this.tabBar.append(b);
+    }
+    if (this.tabs.length < 2) this.tabBar.hidden = true;
+    const editorBox = h('div', { class: 'editor' });
+    this.controls = h('div', { class: 'controls' });
+    this.panel = h('div', { class: 'panel' });
+    this.replaceChildren(h('div', { class: 'toolbar' }, select, this.tabBar), editorBox, this.controls, this.panel);
+    this.editor = createEditor(editorBox, first.source, () => {
+      clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => this.analyze(), 350);
+    }, { spec: SPEC });
+    this.analyze();
+  }
+
+  /** Print a type with the program's definitions folded back in. */
+  private show = (t: DTerm) => printD(this.res ? fold(t, this.res.patterns) : t);
+
+  private analyze() {
+    const parsed = tryParsePi(this.editor.getDoc());
+    this.convPick = -1;
+    if (!parsed.ok) {
+      this.program = null;
+      this.res = null;
+      this.editor.decorate(new Map([[parsed.error.line, { text: parsed.error.message, cls: 'bad' }]]), new Map([[parsed.error.line, 'cm-line-error']]));
+    } else {
+      this.program = parsed.program;
+      this.res = checkPi(parsed.program);
+      const ann = new Map<number, Annotation>(), lines = new Map<number, string>();
+      for (const it of this.res.items) {
+        if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.show(it.type)}`, cls: 'good' });
+        else {
+          ann.set(it.line, { text: itemError(it)?.error ?? 'type error', cls: 'bad' });
+          lines.set(it.line, 'cm-line-error');
+        }
+      }
+      this.editor.decorate(ann, lines);
+      if (this.treeItem >= this.res.items.length) this.treeItem = -1;
+    }
+    this.render();
+  }
+
+  private render() {
+    for (const [i, b] of [...this.tabBar.children].entries()) b.setAttribute('aria-selected', String(this.tabs[i] === this.tab));
+    this.controls.replaceChildren();
+    this.panel.replaceChildren();
+    if (!this.program || !this.res) {
+      this.panel.append(h('p', { class: 'status bad' }, 'Syntax error'), h('p', { class: 'hint' }, 'Fix the highlighted line to continue.'));
+      return;
+    }
+    switch (this.tab) {
+      case 'types': return this.renderTypes();
+      case 'tree': return this.renderTree();
+      case 'conv': return this.renderConv();
+      case 'run': return this.renderRun();
+    }
+  }
+
+  /** The normal form of a type, with the definitions folded back, when it differs from the type as written. */
+  private computed(T: DTerm): string | null {
+    try {
+      const n = this.show(normalize(T, defsOf(this.res!.ctx)));
+      return n === this.show(T) ? null : n;
+    } catch { return null; }
+  }
+
+  // ---------- Types ----------
+
+  private renderTypes() {
+    const res = this.res!;
+    const ok = res.items.every((it) => it.type);
+    this.panel.append(h('p', { class: `status ${ok ? 'good' : 'bad'}` }, ok ? 'Well typed' : 'Ill typed'));
+    const list = h('ul', { class: 'types-list' });
+    for (const [i, it] of res.items.entries()) {
+      const li = h('li', {}, h('span', { class: 'ln' }, `line ${it.line}`), ' ', h('strong', {}, it.name ?? 'the result'), ' ');
+      if (it.type) {
+        li.append(h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, this.show(it.type)));
+        const c = this.computed(it.type);
+        if (c) li.append(h('span', { class: 'muted' }, ', which computes to '), h('code', { class: 'j-type' }, c));
+        if (it.kind === 'postulate') li.append(h('span', { class: 'muted' }, ' (postulated)'));
+        else if (it.type.tag === 'Sort' || (it.type.tag === 'Pi' && finalSort(it.type))) li.append(h('span', { class: 'muted' }, it.type.tag === 'Sort' ? ' (a type)' : ' (a type family)'));
+      } else li.append(h('span', { class: 'bad' }, itemError(it)?.error ?? 'type error'));
+      if (this.tabs.includes('tree') && (it.derivation || it.formation)) {
+        const b = h('button', { class: 'linkish' }, 'derivation');
+        b.addEventListener('click', () => { this.treeItem = i; this.tab = 'tree'; this.render(); });
+        li.append(' ', b);
+      }
+      list.append(li);
+    }
+    this.panel.append(list);
+  }
+
+  // ---------- Derivation ----------
+
+  private judgment(d: DDeriv, type: DTerm | null): HTMLElement {
+    const ctx = printCtx(d.ctx, this.show);
+    return h('span', { class: 'judgment' },
+      h('span', { class: ctx ? 'j-ctx' : 'j-ctx muted' }, ctx || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' ',
+      h('span', { class: 'j-term' }, printD(d.term)), h('span', { class: 'j-colon' }, ' : '),
+      h('span', { class: type ? 'j-type' : 'j-type unknown' }, type ? this.show(type) : '?'));
+  }
+
+  private view(d: DDeriv, depth = 0): ViewNode {
+    const extra: ViewNode[] = [];
+    if (d.conv) {
+      const c = d.conv;
+      const nf = c.nfFound && c.ok ? printD(c.nfFound) : null;
+      extra.push({
+        conclusion: h('span', { class: 'judgment' }, h('span', { class: 'j-type' }, this.show(c.found)), h('span', { class: 'j-turn' }, c.ok ? ' ≡ ' : ' ≢ '),
+          h('span', { class: 'j-type' }, c.shape ? printD(c.expected) : this.show(c.expected))),
+        rule: '≡',
+        side: c.shape ? 'compute the outermost constructor' : nf ? `both compute to ${nf.length > 80 ? nf.slice(0, 77) + '…' : nf}` : c.ok ? 'same normal form' : 'different normal forms',
+        premises: [], state: c.ok ? 'ok' : 'error',
+      });
+    }
+    return {
+      conclusion: this.judgment(d, d.type ?? null),
+      // T-Conv's comparison is shown by its ≡ premise
+      rule: d.side && d.premises.length && !d.conv ? `${d.rule}  ${d.side}` : d.rule,
+      side: d.premises.length ? undefined : d.side,
+      premises: [...d.premises.map((p) => this.view(p, depth + 1)), ...extra],
+      state: d.error ? 'error' : d.type ? 'ok' : 'blocked',
+      message: d.error || undefined,
+      collapsed: depth >= 6 && !firstError(d),
+    };
+  }
+
+  private renderTree() {
+    const items = this.res!.items;
+    const idx = this.treeItem >= 0 ? this.treeItem : items.length - 1;
+    if (items.length > 1) {
+      const sel = h('select', { 'aria-label': 'Which item' });
+      for (const [i, it] of items.entries()) sel.append(h('option', { value: String(i) }, it.name ?? 'the result'));
+      sel.value = String(idx);
+      sel.addEventListener('change', () => { this.treeItem = Number(sel.value); this.render(); });
+      this.controls.append(h('label', {}, 'Derivation of ', sel));
+    }
+    const it = items[idx];
+    if (it.formation) {
+      const bad = !!firstError(it.formation);
+      const box = h('details', { class: 'why', ...(bad || !it.derivation ? { open: '' } : {}) },
+        h('summary', {}, it.kind === 'postulate' ? 'Its type is well formed' : 'Its declared type is well formed'),
+        h('div', { class: 'dt-scroll' }, renderTree(this.view(it.formation))));
+      this.panel.append(box);
+    }
+    if (it.derivation) this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(this.view(it.derivation))));
+    this.panel.append(h('p', { class: 'hint' }, 'Γ lists the variables bound by λ and by natrec; definitions and postulates are part of the context too, but are not shown. T-Conv marks each place where a term is used at a type written differently from its own: the premise ≡ says the two types compute to the same normal form. With T-App, the side [x := u] is the substitution in the result type. Click a judgment to fold it.'));
+  }
+
+  // ---------- Conversion ----------
+
+  private renderConv() {
+    const res = this.res!;
+    const convs = res.convs;
+    if (!convs.length) {
+      this.panel.append(h('p', { class: 'hint' }, 'The checker never had to compute: every type it compared was written the same way.'));
+      return;
+    }
+    this.panel.append(h('p', { class: 'hint' }, `The checker computed ${convs.length} time${convs.length === 1 ? '' : 's'}: wherever a type was written differently from the type needed, or wasn't visibly a function or pair type. Click one to see both sides computed, step by step.`));
+    const list = h('ol', { class: 'eqs origins' });
+    for (const [i, c] of convs.entries()) {
+      const item = res.items[c.item ?? 0];
+      const li = h('li', { class: i === this.convPick ? 'picked' : '' },
+        h('span', { class: c.ok ? 'good' : 'bad' }, c.ok ? '✓ ' : '✗ '),
+        h('code', {}, this.show(c.found)), c.ok ? ' ≡ ' : ' ≢ ', h('code', {}, c.shape ? printD(c.expected) : this.show(c.expected)),
+        h('span', { class: 'muted small' }, `  the type of ${clip(printD(c.term))}${item?.name ? `, in ${item.name}` : ''}`));
+      li.addEventListener('click', () => { this.convPick = i === this.convPick ? -1 : i; this.render(); });
+      list.append(li);
+      if (i === this.convPick) list.append(this.convDetail(c));
+    }
+    this.panel.append(list);
+  }
+
+  private convDetail(c: Conv): HTMLElement {
+    const box = h('li', { class: 'conv-detail' });
+    const defs = defsOf(c.ctx);
+    const ctx = printCtx(c.ctx, this.show);
+    if (ctx) box.append(h('p', { class: 'hint' }, `In the context ${ctx}, where the variables are unknown: computation stops at them.`));
+    const side = (label: string, T: DTerm, toWhnf: boolean) => {
+      const tr = trace(T, defs, 500);
+      // for the outermost constructor only, stop at the first step whose result has it
+      let steps = tr.steps;
+      if (toWhnf) {
+        const k = steps.findIndex((s) => s.after.tag === c.expected.tag);
+        if (k >= 0) steps = steps.slice(0, k + 1);
+      }
+      box.append(h('p', { class: 'termhead' }, label, ' ', h('code', {}, this.show(T)), steps.length ? ` (${steps.length} step${steps.length === 1 ? '' : 's'})` : ' (already a normal form)'));
+      if (steps.length) box.append(this.stepList(T, steps, toWhnf ? false : tr.done));
+    };
+    side(c.shape ? 'The type' : 'Found', c.found, !!c.shape);
+    if (!c.shape) side('Needed', c.expected, false);
+    if (!c.shape) {
+      box.append(h('p', { class: c.ok ? 'good' : 'bad' }, c.ok
+        ? 'Same normal form (up to the names of bound variables): the types are equal, and T-Conv applies.'
+        : 'Different normal forms: the types are not equal, so the term is rejected.'));
+    } else {
+      box.append(h('p', { class: 'hint' }, `The checker only needed to see that the type is ${c.shape}, so it computed until the outermost constructor appeared (its weak head normal form).`));
+    }
+    return box;
+  }
+
+  private stepList(start: DTerm, steps: DStep[], done: boolean): HTMLElement {
+    const list = h('ol', { class: 'trace tysteps', start: '0' });
+    const shown = steps.slice(0, SHOWN_STEPS);
+    list.append(h('li', {}, h('span', { class: 'arrow' }, ' '), markedTerm(start, steps[0]?.path ?? null, 'redex', 'code')));
+    for (const [k, s] of shown.entries()) {
+      list.append(h('li', {}, h('span', { class: 'arrow' }, '⟶'), markedTerm(s.after, steps[k + 1]?.path ?? null, 'redex', 'code'),
+        h('span', { class: 'rulechain' }, s.unfolded ? `δ ${s.unfolded}` : s.rule)));
+    }
+    if (steps.length > shown.length) list.append(h('li', { class: 'muted' }, `… ${steps.length - shown.length} more steps`));
+    if (!done && steps.length >= 500) list.append(h('li', { class: 'muted' }, '… (stopped)'));
+    return list;
+  }
+
+  // ---------- Run ----------
+
+  private renderRun() {
+    const r = runMain(this.program!, this.res!);
+    if (!r) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to run: end the program with an expression (a line that is not a definition).'));
+      return;
+    }
+    if (this.res!.items.some((it) => !it.type)) this.panel.append(h('p', { class: 'hint warn-note' }, '⚠ The type checker rejects this program. Computation ignores types, so you can run it anyway.'));
+    const main = this.program!.items.find((i) => i.kind === 'main')!.term!;
+    const stuck = r.done ? stuckAt(r.final) : null;
+    this.panel.append(markedTerm(r.final, stuck, 'stuck'));
+    const p = h('p', { class: `status ${r.done && !stuck ? 'good' : 'bad'}` });
+    if (!r.done) p.append('No result yet: the evaluator gave up after ', String(r.steps.length), ' steps.');
+    else if (stuck) p.append('Stuck: no rule applies, but this is not a value. The highlighted part is what the type checker rejected.');
+    else p.append(`Result, in ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}`);
+    const mainType = this.res!.items.find((i) => i.kind === 'main')?.type;
+    if (mainType && r.done && !stuck) p.append(h('span', { class: 'muted' }, ` (of type ${this.show(mainType)})`));
+    this.panel.append(p);
+    this.panel.append(h('details', { class: 'trace-box', ...(r.steps.length <= 40 ? { open: '' } : {}) },
+      h('summary', {}, `Trace (${r.steps.length} step${r.steps.length === 1 ? '' : 's'})`), this.stepList(main, r.steps, r.done)));
+    this.panel.append(h('p', { class: 'hint' }, 'Normal order: the leftmost, outermost redex first, inside λs too. δ unfolds a definition, β applies a λ, and E-NatRecS turns natrec (succ k) into the succ case, with r bound to the recursion on k.'));
+  }
+}
+
+const clip = (s: string) => s.length > 60 ? s.slice(0, 57) + '…' : s;
+function finalSort(T: DTerm): boolean {
+  while (T.tag === 'Pi') T = T.cod;
+  return T.tag === 'Sort';
+}
+
+customElements.define('tt-deplab', DepLab);

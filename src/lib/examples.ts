@@ -1168,6 +1168,190 @@ apply (\\n:Nat. succ (succ n)) 3
 `),
 ];
 
+/** Chapter 16 onwards: programs of the dependently typed levels, where terms and types share one syntax. */
+export interface DepExample { id: string; title: string; level: 'pi'; source: string }
+const dex = (id: string, title: string, source: string): DepExample => ({ id, title, level: 'pi', source: source.trim() + '\n' });
+
+const VEC = `-- Vec n: n numbers in a row. A type computed from a number, by recursion:
+-- Vec 0 is Unit, and Vec (succ k) is Nat * Vec k.
+let Vec (n : Nat) : Type =
+  natrec n of 0 => Unit | succ k, V => Nat * V`;
+const PLUS = `let plus (m n : Nat) : Nat =
+  natrec m of 0 => n | succ k, r => succ r`;
+
+export const DEP_EXAMPLES: DepExample[] = [
+  // ---------- chapter 16: λΠ ----------
+  dex('pi-answer', 'A type computed from a value', `
+-- A function from booleans to types: a type family.
+let Answer (b : Bool) : Type = if b then Nat else Bool
+
+-- Answer true computes to Nat, and Answer false to Bool.
+let x : Answer true = 42
+let y : Answer false = true
+
+-- The result: a type, computed.
+Answer (if y then false else true)
+`),
+  dex('pi-answer-bad', 'The wrong answer', `
+let Answer (b : Bool) : Type = if b then Nat else Bool
+
+-- Answer false computes to Bool, and 42 is not a Bool.
+let z : Answer false = 42
+`),
+  dex('pi-dependent', 'A dependent function', `
+let Answer (b : Bool) : Type = if b then Nat else Bool
+
+-- The type of the result depends on the value of the argument:
+-- answer true is a number, answer false is a boolean.
+let answer (b : Bool) : Answer b =
+  if b then 42 else false
+
+answer true
+`),
+  dex('pi-vec', 'Vectors that know their length', `
+${VEC}
+
+let nil : Vec 0 = unit
+let cons (n : Nat) (x : Nat) (v : Vec n) : Vec (succ n) = (x, v)
+let head (n : Nat) (v : Vec (succ n)) : Nat = fst v
+let tail (n : Nat) (v : Vec (succ n)) : Vec n = snd v
+
+let v : Vec 3 = (1, 2, 3, unit)
+head 1 (tail 2 v)
+`),
+  dex('pi-head-bad', 'The head of an empty vector', `
+${VEC}
+
+let nil : Vec 0 = unit
+let head (n : Nat) (v : Vec (succ n)) : Nat = fst v
+
+-- head needs a vector of length succ n, for some n.
+-- nil has length 0, which is not succ of anything.
+head 0 nil
+`),
+  dex('pi-replicate', 'Recursion with a moving type', `
+${VEC}
+${PLUS}
+
+-- The result type, Vec n, mentions n: each step of the
+-- recursion builds a vector one longer than the last.
+let replicate (n : Nat) (x : Nat) : Vec n =
+  natrec n of 0 => unit | succ k, r => (x, r)
+
+-- The vector to recurse on comes last, in the result type,
+-- so that the type of each step can mention its length.
+let append (m n : Nat) (ys : Vec n) : Vec m -> Vec (plus m n) =
+  natrec m of
+    0 => \\xs. ys
+  | succ k, r => \\xs. (fst xs, r (snd xs))
+
+append 2 3 (replicate 3 0) (8, 9, unit)
+`),
+  dex('pi-printf', 'A function with n arguments', `
+${PLUS}
+
+-- Args n: the type of a function that takes n more numbers.
+let Args (n : Nat) : Type =
+  natrec n of 0 => Nat | succ k, A => Nat -> A
+
+-- sum n takes n numbers and adds them up.
+let sumFrom (n : Nat) : Nat -> Args n =
+  natrec n of 0 => \\acc. acc | succ k, r => \\acc x. r (plus acc x)
+let sum (n : Nat) : Args n = sumFrom n 0
+
+sum 3 1 2 3
+`),
+  dex('pi-sigma', 'Dependent pairs', `
+${VEC}
+${PLUS}
+
+-- A list: a length, and a vector of that length.
+let List : Type = (n : Nat) * Vec n
+
+let total (n : Nat) : Vec n -> Nat =
+  natrec n of 0 => \\v. 0 | succ k, r => \\v. plus (fst v) (r (snd v))
+let sumList (l : List) : Nat = total (fst l) (snd l)
+
+let l : List = (3, 1, 2, 3, unit)
+sumList l
+`),
+  dex('pi-sigma-bad', 'A list that lies about its length', `
+${VEC}
+
+let List : Type = (n : Nat) * Vec n
+
+-- The first component says 2, so the second must be a Vec 2.
+let l : List = (2, 1, 2, 3, unit)
+`),
+  dex('pi-logic', 'Predicate logic', `
+-- Two assumptions: a type of people, and a relation between them.
+postulate Person : Type
+postulate Loves : Person -> Person -> Type
+
+-- If someone loves everyone, then everyone is loved by someone.
+let lemma : (exists x : Person. forall y : Person. Loves x y)
+         -> forall y : Person. exists x : Person. Loves x y
+  = \\p y. (fst p, snd p y)
+
+-- If nobody is P, then everyone is not P.
+postulate P : Person -> Type
+let noneNot : ((exists x : Person. P x) -> Empty) -> forall x : Person. P x -> Empty
+  = \\h x px. h (x, px)
+`),
+  dex('pi-equality', 'Proofs about numbers', `
+${PLUS}
+
+-- Eq m n is Unit when m and n are the same number, and Empty
+-- otherwise: a proposition with a proof exactly when it is true.
+let IsZero (n : Nat) : Type = natrec n of 0 => Unit | succ k, r => Empty
+let Eq (m : Nat) : Nat -> Type =
+  natrec m of
+    0 => \\n. IsZero n
+  | succ k, E => \\n. natrec n of 0 => Empty | succ j, r => E j
+
+-- Proofs by computation: the checker computes Eq (plus 2 2) 4 to Unit.
+let twoTwo : Eq (plus 2 2) 4 = unit
+let three : exists n : Nat. Eq (plus n n) 6 = (3, unit)
+
+-- For every n, by induction on n.
+let refl (n : Nat) : Eq n n =
+  natrec n of 0 => unit | succ k, r => r
+
+-- plus recurses on its first argument, so 0 + n computes to n ...
+let zeroPlus (n : Nat) : Eq (plus 0 n) n = refl n
+
+-- ... but n + 0 doesn't compute when n is a variable: induction.
+let plusZero (n : Nat) : Eq (plus n 0) n =
+  natrec n of 0 => unit | succ k, r => r
+`),
+  dex('pi-equality-bad', 'A false proposition', `
+${PLUS}
+
+let IsZero (n : Nat) : Type = natrec n of 0 => Unit | succ k, r => Empty
+let Eq (m : Nat) : Nat -> Type =
+  natrec m of
+    0 => \\n. IsZero n
+  | succ k, E => \\n. natrec n of 0 => Empty | succ j, r => E j
+
+let refl (n : Nat) : Eq n n =
+  natrec n of 0 => unit | succ k, r => r
+
+-- 2 + 2 = 5 computes to Empty, which has no proof.
+let wrong : Eq (plus 2 2) 5 = unit
+
+-- n + 0 = n is true, but Eq (plus n 0) n is not Eq n n:
+-- the checker can't compute plus n 0 without knowing n.
+let tooFast (n : Nat) : Eq (plus n 0) n = refl n
+`),
+  dex('pi-poly-bad', 'Not a type of values', `
+-- A Π over Type would be polymorphism: the identity for every type.
+-- λΠ doesn't allow it; chapter 17 will.
+let id (A : Type) (x : A) : A = x
+`),
+];
+
+export const depExampleById = (id: string) => DEP_EXAMPLES.find((e) => e.id === id);
+
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);
 
 /** Programs sorted by the safety grid of chapter 1. */

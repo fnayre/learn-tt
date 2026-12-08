@@ -28,7 +28,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 13 | Subtyping | ✅ |
 | 14 | Recursive types | ✅ |
 | 15 | Bidirectional type checking | ✅ |
-| 16–26 | Types that depend on values … beyond | planned (see PLAN.md) |
+| 16 | Types that depend on values | ✅ |
+| 17–26 | The Calculus of Constructions … beyond | planned (see PLAN.md) |
 
 ## Development
 
@@ -68,6 +69,7 @@ src/lib/              the languages, framework-free TypeScript with tests
   recursive.ts        μ-types: unfolding, contractiveness, equality of infinite trees by coinduction (chapter 14)
   bidi.ts             bidirectional checking with elaboration, and which annotations a program needs (chapter 15)
   consistency.ts      gradual typing: consistency and ground types (chapter 15)
+  pi.ts               λΠ (chapter 16): one syntax for terms and types, normalization, a checker with conversion
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
   lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify / Erase /
@@ -78,8 +80,9 @@ src/scripts/          browser widgets (custom elements)
   breakit.ts          the "break it" game of chapters 4 and 13
   reduce.ts           the "any order" reduction widget of chapter 5
   prover.ts           the natural deduction prover of chapter 6
+  deplab.ts           the Lab of the dependently typed languages (chapter 16 on): Types / Derivation / Conversion / Run
   tree.ts             derivation tree rendering
   editor.ts           CodeMirror setup
-src/components/       Astro wrappers: Lab, SafetyGrid, RuleGame, BreakIt, Reduce, Prover, Insight, Exercise, Proof, Deeper, InTheCode
+src/components/       Astro wrappers: Lab, DepLab, SafetyGrid, RuleGame, BreakIt, Reduce, Prover, Insight, Exercise, Proof, Deeper, InTheCode
 src/pages/chapters/   the chapters, in MDX
 ```

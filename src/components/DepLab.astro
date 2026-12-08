@@ -1,0 +1,23 @@
+---
+// The Lab for the dependently typed languages (chapter 16 on): types, derivations, conversions, and running.
+interface Props {
+  example?: string;
+  /** Comma-separated example ids for the menu; defaults to every example. */
+  examples?: string;
+  /** Comma-separated tabs among types, tree, conv, run. */
+  tabs?: string;
+  tab?: string;
+  caption?: string;
+}
+const { example, examples, tabs, tab, caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-deplab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab}>
+    <noscript>This widget needs JavaScript.</noscript>
+  </tt-deplab>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/deplab';
+</script>

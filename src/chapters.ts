@@ -25,7 +25,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 13, part: IV, slug: '13-subtyping', title: 'Subtyping', blurb: 'Subsumption, records, variance, and why TypeScript is unsound on purpose.', ready: true },
   { n: 14, part: IV, slug: '14-recursive', title: 'Recursive types', blurb: 'Lists and trees, μ-types, iso- versus equi-recursive types, and typing the Y combinator after all.', ready: true },
   { n: 15, part: IV, slug: '15-bidirectional', title: 'Bidirectional type checking', blurb: 'Checking and synthesis: how real type checkers are written, and where annotations are needed.', ready: true },
-  { n: 16, part: V, slug: '16-pi-sigma', title: 'Types that depend on values', blurb: 'Π and Σ types, vectors that know their length, and predicate logic as types.', ready: false },
+  { n: 16, part: V, slug: '16-pi-sigma', title: 'Types that depend on values', blurb: 'Π and Σ types, vectors that know their length, and predicate logic as types.', ready: true },
   { n: 17, part: V, slug: '17-coc', title: 'The Calculus of Constructions', blurb: 'The λ-cube’s three axes, and the calculus at its top corner.', ready: false },
   { n: 18, part: V, slug: '18-nbe', title: 'Implementing dependent types', blurb: 'Normalization by evaluation, definitional equality, and a dependent type checker.', ready: false },
   { n: 19, part: V, slug: '19-inductive', title: 'Inductive types', blurb: 'Inductive families and eliminators: recursion and induction are the same thing.', ready: false },

@@ -141,103 +141,110 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
 .rulechain { font-family: var(--sans); font-size: 0.82rem; font-variant: small-caps; color: var(--muted); }
 
 /* Shared widget chrome (Lab, SafetyGrid, RuleGame). */
-tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover {
+:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover {
   display: block; border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
   background: var(--surface); font-family: var(--sans); font-size: 0.9rem; line-height: 1.45;
 }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; padding: 0.55rem 0.7rem; background: var(--bg-soft); border-bottom: 1px solid var(--border); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) :is(select, input[type=text], button) {
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; padding: 0.55rem 0.7rem; background: var(--bg-soft); border-bottom: 1px solid var(--border); }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) :is(select, input[type=text], button) {
   font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.5rem;
 }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) input[type=text] { font-family: var(--mono); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button { cursor: pointer; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button:hover { border-color: var(--accent); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button:disabled { opacity: 0.5; cursor: default; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .tabs { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-left: auto; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: white; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .controls { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--border); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .controls:empty { display: none; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .hint { color: var(--muted); font-size: 0.82rem; margin: 0.4em 0; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .panel { padding: 0.6rem 0.9rem 0.8rem; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .status { margin: 0.3em 0; font-weight: 600; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .good { color: var(--ok); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .bad { color: var(--err); }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .small { font-size: 0.8rem; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) table { width: 100%; font-size: 0.84rem; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) td code { font-size: 0.82rem; border: none; background: none; padding: 0; }
-:is(tt-lab, tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) summary { cursor: pointer; color: var(--muted); }
-tt-lab .editor { border-bottom: 1px solid var(--border); }
-tt-lab .stepper { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; flex: 1; }
-tt-lab .stepper input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
-tt-lab .counter { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 7rem; text-align: right; }
-tt-lab .panel > .term { padding: 0.6rem 0.7rem; margin: 0.3rem 0; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); }
-tt-lab .next-step { margin: 0.4em 0; }
-tt-lab .rename { color: var(--insight); font-size: 0.85rem; }
-tt-lab .warn-note { color: var(--warn); }
-tt-lab .why { margin: 0.3em 0; }
-tt-lab .trace-box { margin-top: 0.6em; }
-tt-lab .trace { list-style: none; padding: 0; margin: 0.4em 0 0; max-height: 16rem; position: relative; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
-tt-lab .trace li { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.15rem 0.6rem; cursor: pointer; }
-tt-lab .trace li:hover { background: var(--bg-soft); }
-tt-lab .trace li.current { background: var(--accent-soft); }
-tt-lab .trace li code { flex: 1; border: none; background: none; padding: 0; font-size: 0.8rem; white-space: pre-wrap; word-break: break-word; }
-tt-lab .trace .arrow { color: var(--muted); font-family: var(--mono); min-width: 1rem; }
-tt-lab .trace .rulechain { white-space: nowrap; }
-tt-lab .strategies tbody tr { cursor: pointer; }
-tt-lab .strategies tbody tr:hover { background: var(--bg-soft); }
-tt-lab .strategies td.num { font-variant-numeric: tabular-nums; text-align: right; }
-tt-lab .types-list { list-style: none; padding: 0; margin: 0.3em 0; }
-tt-lab .types-list li { padding: 0.2rem 0; }
-tt-lab .types-list .ln { color: var(--muted); font-size: 0.8rem; display: inline-block; min-width: 3.6rem; }
-tt-lab .types-list code { border: none; background: none; }
-tt-lab .types-list li.picked { background: var(--accent-soft); border-radius: 6px; padding-left: 0.3rem; }
-tt-lab .trace .redex { background: var(--warn-soft); color: var(--warn); border-radius: 3px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent); }
-tt-lab .trace.tysteps li { cursor: default; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) input[type=text] { font-family: var(--mono); }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button { cursor: pointer; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button:hover { border-color: var(--accent); }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) button:disabled { opacity: 0.5; cursor: default; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .tabs { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-left: auto; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: white; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .controls { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--border); }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .controls:empty { display: none; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .hint { color: var(--muted); font-size: 0.82rem; margin: 0.4em 0; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .panel { padding: 0.6rem 0.9rem 0.8rem; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .status { margin: 0.3em 0; font-weight: 600; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .good { color: var(--ok); }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .bad { color: var(--err); }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) .small { font-size: 0.8rem; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) table { width: 100%; font-size: 0.84rem; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) td code { font-size: 0.82rem; border: none; background: none; padding: 0; }
+:is(:is(tt-lab, tt-deplab), tt-safety, tt-rules, tt-breakit, tt-reduce, tt-prover) summary { cursor: pointer; color: var(--muted); }
+:is(tt-lab, tt-deplab) .editor { border-bottom: 1px solid var(--border); }
+:is(tt-lab, tt-deplab) .stepper { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; flex: 1; }
+:is(tt-lab, tt-deplab) .stepper input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+:is(tt-lab, tt-deplab) .counter { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 7rem; text-align: right; }
+:is(tt-lab, tt-deplab) .panel > .term { padding: 0.6rem 0.7rem; margin: 0.3rem 0; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); }
+:is(tt-lab, tt-deplab) .next-step { margin: 0.4em 0; }
+:is(tt-lab, tt-deplab) .rename { color: var(--insight); font-size: 0.85rem; }
+:is(tt-lab, tt-deplab) .warn-note { color: var(--warn); }
+:is(tt-lab, tt-deplab) .why { margin: 0.3em 0; }
+:is(tt-lab, tt-deplab) .trace-box { margin-top: 0.6em; }
+:is(tt-lab, tt-deplab) .trace { list-style: none; padding: 0; margin: 0.4em 0 0; max-height: 16rem; position: relative; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+:is(tt-lab, tt-deplab) .trace li { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.15rem 0.6rem; cursor: pointer; }
+:is(tt-lab, tt-deplab) .trace li:hover { background: var(--bg-soft); }
+:is(tt-lab, tt-deplab) .trace li.current { background: var(--accent-soft); }
+:is(tt-lab, tt-deplab) .trace li code { flex: 1; border: none; background: none; padding: 0; font-size: 0.8rem; white-space: pre-wrap; word-break: break-word; }
+:is(tt-lab, tt-deplab) .trace .arrow { color: var(--muted); font-family: var(--mono); min-width: 1rem; }
+:is(tt-lab, tt-deplab) .trace .rulechain { white-space: nowrap; }
+:is(tt-lab, tt-deplab) .strategies tbody tr { cursor: pointer; }
+:is(tt-lab, tt-deplab) .strategies tbody tr:hover { background: var(--bg-soft); }
+:is(tt-lab, tt-deplab) .strategies td.num { font-variant-numeric: tabular-nums; text-align: right; }
+:is(tt-lab, tt-deplab) .types-list { list-style: none; padding: 0; margin: 0.3em 0; }
+:is(tt-lab, tt-deplab) .types-list li { padding: 0.2rem 0; }
+:is(tt-lab, tt-deplab) .types-list .ln { color: var(--muted); font-size: 0.8rem; display: inline-block; min-width: 3.6rem; }
+:is(tt-lab, tt-deplab) .types-list code { border: none; background: none; }
+:is(tt-lab, tt-deplab) .types-list li.picked { background: var(--accent-soft); border-radius: 6px; padding-left: 0.3rem; }
+:is(tt-lab, tt-deplab) .trace .redex { background: var(--warn-soft); color: var(--warn); border-radius: 3px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent); }
+:is(tt-lab, tt-deplab) .trace.tysteps li { cursor: default; }
 .linkish { border: none !important; background: none !important; color: var(--accent) !important; padding: 0 !important; text-decoration: underline; text-underline-offset: 2px; font-size: 0.82rem !important; }
 [hidden] { display: none !important; }
-tt-lab .table-scroll { overflow-x: auto; }
-tt-lab .safety-table td { padding: 0.12rem 0.4rem; vertical-align: baseline; }
-tt-lab .safety-table td:nth-child(3) code { white-space: pre-wrap; word-break: break-word; }
-tt-lab .safety-table td:last-child { white-space: nowrap; }
-tt-lab .safety-table th { text-align: left; color: var(--muted); font-weight: 600; font-size: 0.78rem; }
-tt-lab .outcome p { margin: 0.35em 0; }
+:is(tt-lab, tt-deplab) .table-scroll { overflow-x: auto; }
+:is(tt-lab, tt-deplab) .safety-table td { padding: 0.12rem 0.4rem; vertical-align: baseline; }
+:is(tt-lab, tt-deplab) .safety-table td:nth-child(3) code { white-space: pre-wrap; word-break: break-word; }
+:is(tt-lab, tt-deplab) .safety-table td:last-child { white-space: nowrap; }
+:is(tt-lab, tt-deplab) .safety-table th { text-align: left; color: var(--muted); font-weight: 600; font-size: 0.78rem; }
+:is(tt-lab, tt-deplab) .outcome p { margin: 0.35em 0; }
 
 /* Collapsible proofs in the text. */
 details.proof { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; padding: 0.4rem 0.9rem; margin: 1rem 0; background: var(--surface); }
 details.proof > summary { cursor: pointer; font-weight: 600; color: var(--accent); }
 details.proof[open] > summary { margin-bottom: 0.5rem; }
-tt-lab .safety-table td:nth-child(2) { white-space: nowrap; }
-@media (max-width: 600px) { tt-lab .safety-table :is(td, th):nth-child(2) { display: none; } }
+:is(tt-lab, tt-deplab) .safety-table td:nth-child(2) { white-space: nowrap; }
+@media (max-width: 600px) { :is(tt-lab, tt-deplab) .safety-table :is(td, th):nth-child(2) { display: none; } }
 
 /* The Unify tab (chapter 8). */
-tt-lab .eqs { list-style: none; padding: 0; margin: 0.3em 0; }
-tt-lab .eqs li { padding: 0.12rem 0.5rem; border-radius: 6px; }
-tt-lab .eqs code { border: none; background: none; padding: 0; }
-tt-lab .eqs.origins li { cursor: pointer; }
-tt-lab .eqs .eq-why { margin-left: 1.2em; }
-tt-lab .eqs.origins li:hover { background: var(--bg-soft); }
-tt-lab .eqs li.picked, tt-lab .eqs li.current { background: var(--accent-soft); }
-tt-lab .eqs.origins { counter-reset: eq; }
-tt-lab .eqs.origins li::before { counter-increment: eq; content: counter(eq) '. '; color: var(--muted); font-size: 0.8rem; }
-tt-lab .unify-state { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; border-top: 1px solid var(--border); margin-top: 0.5rem; padding-top: 0.3rem; }
-tt-lab .unify-state .termhead { margin: 0.3em 0 0; }
-tt-lab .rulechain.bad { color: var(--err); }
-@media (max-width: 600px) { tt-lab .unify-state { grid-template-columns: 1fr; } }
+:is(tt-lab, tt-deplab) .eqs { list-style: none; padding: 0; margin: 0.3em 0; }
+:is(tt-lab, tt-deplab) .eqs li { padding: 0.12rem 0.5rem; border-radius: 6px; }
+:is(tt-lab, tt-deplab) .eqs code { border: none; background: none; padding: 0; }
+:is(tt-lab, tt-deplab) .eqs.origins li { cursor: pointer; }
+:is(tt-lab, tt-deplab) .eqs .eq-why { margin-left: 1.2em; }
+:is(tt-lab, tt-deplab) .eqs.origins li:hover { background: var(--bg-soft); }
+:is(tt-lab, tt-deplab) .eqs li.picked, :is(tt-lab, tt-deplab) .eqs li.current { background: var(--accent-soft); }
+:is(tt-lab, tt-deplab) .eqs.origins { counter-reset: eq; }
+:is(tt-lab, tt-deplab) .eqs.origins li::before { counter-increment: eq; content: counter(eq) '. '; color: var(--muted); font-size: 0.8rem; }
+:is(tt-lab, tt-deplab) .unify-state { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; border-top: 1px solid var(--border); margin-top: 0.5rem; padding-top: 0.3rem; }
+:is(tt-lab, tt-deplab) .unify-state .termhead { margin: 0.3em 0 0; }
+:is(tt-lab, tt-deplab) .rulechain.bad { color: var(--err); }
+@media (max-width: 600px) { :is(tt-lab, tt-deplab) .unify-state { grid-template-columns: 1fr; } }
 
 /* The Free theorem and Inhabitants tabs (chapter 10). */
-tt-lab .theorem { border-bottom: 1px solid var(--border); padding-bottom: 0.4rem; margin-bottom: 0.4rem; }
-tt-lab .theorem:last-of-type { border-bottom: none; }
-tt-lab .theorem .termhead { margin: 0.4em 0 0.2em; }
-tt-lab pre.formula { white-space: pre-wrap; overflow-x: auto; padding: 0.6rem 0.7rem; margin: 0.3rem 0; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); line-height: 1.5; }
-tt-lab pre.encoded { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.6rem 0.7rem; margin: 0.3rem 0 0.8rem; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); line-height: 1.5; font-size: 0.86rem; }
-tt-lab .inhabitants { margin: 0.3em 0; padding-left: 2em; }
-tt-lab .inhabitants li { padding: 0.1rem 0.4rem; border-radius: 6px; }
-tt-lab .inhabitants li.picked { background: var(--accent-soft); }
-tt-lab .inhabitants code { border: none; background: none; padding: 0; }
+:is(tt-lab, tt-deplab) .theorem { border-bottom: 1px solid var(--border); padding-bottom: 0.4rem; margin-bottom: 0.4rem; }
+:is(tt-lab, tt-deplab) .theorem:last-of-type { border-bottom: none; }
+:is(tt-lab, tt-deplab) .theorem .termhead { margin: 0.4em 0 0.2em; }
+:is(tt-lab, tt-deplab) pre.formula { white-space: pre-wrap; overflow-x: auto; padding: 0.6rem 0.7rem; margin: 0.3rem 0; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); line-height: 1.5; }
+:is(tt-lab, tt-deplab) pre.encoded { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.6rem 0.7rem; margin: 0.3rem 0 0.8rem; border-radius: 8px; background: var(--bg-soft); border: 1px solid var(--border); line-height: 1.5; font-size: 0.86rem; }
+:is(tt-lab, tt-deplab) .inhabitants { margin: 0.3em 0; padding-left: 2em; }
+:is(tt-lab, tt-deplab) .inhabitants li { padding: 0.1rem 0.4rem; border-radius: 6px; }
+:is(tt-lab, tt-deplab) .inhabitants li.picked { background: var(--accent-soft); }
+:is(tt-lab, tt-deplab) .inhabitants code { border: none; background: none; padding: 0; }
 
 /* chapter 13: the Subtyping tab and the store */
-tt-lab .termhead { font-weight: 600; font-size: 0.84rem; margin: 0.8rem 0 0.3rem; }
-tt-lab .subq { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.3rem 0; }
-tt-lab .subq label { display: flex; align-items: center; gap: 0.3rem; flex: 1 1 14rem; }
-tt-lab .subq input { flex: 1; min-width: 0; font-family: var(--mono, monospace); font-size: 0.85rem; padding: 0.25rem 0.4rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; }
-tt-lab .store { margin: 0.3em 0; font-size: 0.88rem; }
+:is(tt-lab, tt-deplab) .termhead { font-weight: 600; font-size: 0.84rem; margin: 0.8rem 0 0.3rem; }
+:is(tt-lab, tt-deplab) .subq { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.3rem 0; }
+:is(tt-lab, tt-deplab) .subq label { display: flex; align-items: center; gap: 0.3rem; flex: 1 1 14rem; }
+:is(tt-lab, tt-deplab) .subq input { flex: 1; min-width: 0; font-family: var(--mono, monospace); font-size: 0.85rem; padding: 0.25rem 0.4rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; }
+:is(tt-lab, tt-deplab) .store { margin: 0.3em 0; font-size: 0.88rem; }
+
+/* chapter 16: the conversion details, under the conversion they explain */
+tt-deplab .eqs.origins li.conv-detail { cursor: default; background: none; margin: 0.1rem 0 0.8rem 1.4rem; padding: 0.2rem 0.6rem; border-left: 2px solid var(--border); border-radius: 0; }
+tt-deplab .eqs.origins li.conv-detail::before { content: none; counter-increment: none; }
+tt-deplab .eqs.origins li.conv-detail:hover { background: none; }
+tt-deplab .conv-detail .trace { max-height: 14rem; }
+tt-deplab .conv-detail li::before { content: none !important; counter-increment: none !important; }

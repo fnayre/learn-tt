@@ -80,7 +80,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 
 | # | Chapter | Language | Key ideas | Status |
 |---|---------|----------|-----------|--------|
-| 16 | Types that depend on values | λΠ | Π and Σ types, vectors with a length, predicate logic as types (∀ and ∃) | ⬜ |
+| 16 | Types that depend on values | λΠ | one syntax for terms and types, Π and Σ types, the conversion rule, type families computed by recursion, vectors with a length, dependent recursion as induction, predicate logic as types (∀ and ∃), proofs by computation and by induction, the cube's Π rules | ✅ |
 | 17 | The λ-cube and the Calculus of Constructions | CoC | the three axes of the cube, `Type : Type`?, CoC, impredicative encodings of data | ⬜ |
 | 18 | Implementing dependent types | CoC | normalization by evaluation, definitional equality, conversion checking, bidirectional checking with dependent types | ⬜ |
 | 19 | Inductive types | CoC + inductives | inductive families, eliminators, induction as recursion, structural recursion, positivity | ⬜ |
@@ -142,6 +142,11 @@ enables a set of constructs and a set of typing rules.
 - `bidi.ts`: bidirectional checking (chapter 15): `synth` and `check`, each derivation node with
   its mode and its elaborated term; which annotations a program needs; gradual typing with `?`,
   consistency (`consistency.ts`) and casts. `eval.ts` gains the cast rules and blame.
+- `pi.ts`: λΠ (chapter 16), a language of its own, where terms and types share one syntax:
+  parser, printer, capture-avoiding substitution, weak head and full normalization, a normal-order
+  stepper, and a bidirectional checker whose derivations record each use of the conversion rule.
+  Π over values only (the λP corner); `natrec` and `if` may return types and may be dependent when
+  they look at a variable. `fold` folds definitions back into computed types, for display.
 
 Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 `nbe.ts`, `linear.ts`, `seplogic.ts`…) rather than growing one checker.
@@ -153,6 +158,7 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 | Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10), **Encode ∃** (chapter 11: the program with ∃ encoded by ∀) and **Observe** (chapter 11: random clients try to tell packages apart), **Kinds** (chapter 12: the kind of each type definition, and its kinding derivation) and **Type steps** (chapter 12: types normalized one δ- or β-step at a time), **Subtyping** (chapter 13: every use of subsumption with its derivation, and any question S <: T, with the kernel or full F<: rule, plus joins and meets), **Equivalence** and **Erase fold** (chapter 14: the equivalences of equi-recursive types with their coinductive derivations, any question S ≡ T with both types unrolled, and the program without fold and unfold; a menu switches between iso- and equi-recursive types), **Annotations** and **Elaborate** (chapter 15: which annotations are needed, a program with as few as possible, and the fully annotated program the checker elaborates, with its casts) |
 | SafetyGrid | 1 | sorts programs into "goes wrong?" × "accepted?", showing soundness and false alarms |
 | RuleGame | 3 | build a typing derivation goal-first by picking rules |
+| DepLab | 16+ | the Lab of the dependently typed languages: **Types** (with what each type computes to), **Derivation**, **Conversion** (each place the checker compared types by computing, with both computations step by step) and **Run** |
 | ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |
 | BreakIt | 4, 13 | add an unsound rule and find a well-typed program that gets stuck, or let random search (with shrinking) find one |
 | Reduce | 5 | reduce any redex, anywhere; Turing's measure; explore every reduction order |
