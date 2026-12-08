@@ -10,7 +10,9 @@ import { type Bugs, NO_BUGS } from './bugs';
 import { type Run, run } from './eval';
 import type { Program } from './parser';
 import { type Ctx, checkProgram, firstError, typeOf } from './typecheck';
-import { type Term, type Type, Bool, Nat, Unit, arrow, children, prod, replaceAt, size, subtermAt, sum, typeEq, v } from './syntax';
+import { type Level, type Term, type Type, Bool, Nat, Unit, arrow, children, prod, replaceAt, size, subtermAt, sum, toSub, typeEq, v } from './syntax';
+import { annotateRefs, checkProgramSub, isSubtype, typeOfSub } from './subtype';
+import { printType } from './print';
 
 export type Verdict =
   | 'ill-typed'     // the checker rejects the program: safety promises nothing
@@ -29,11 +31,14 @@ export interface Audit {
   types: (Type | null)[];
   /** Index (in `types`) of the first term whose type differs from the starting one. */
   brokenAt: number | null;
+  /** Chapter 13: the first step after which the store no longer matches its typing (a cell holds a value of the wrong type). */
+  storeError?: { at: number; message: string };
 }
 
 export const AUDIT_LIMITS = { maxSteps: 2000, maxSize: 4000, maxWork: 400_000 };
 
-export function audit(prog: Program, bugs: Bugs = NO_BUGS, limits = AUDIT_LIMITS): Audit {
+export function audit(prog: Program, bugs: Bugs = NO_BUGS, limits = AUDIT_LIMITS, level: Level = 'data'): Audit {
+  if (level === 'sub') return auditSub(prog, bugs, limits);
   const checked = checkProgram(prog, bugs);
   const bad = checked.find((it) => !it.type);
   if (bad) return { verdict: 'ill-typed', type: null, error: firstError(bad.derivation)?.error ?? 'type error', types: [], brokenAt: null };
@@ -54,6 +59,57 @@ export function audit(prog: Program, bugs: Bugs = NO_BUGS, limits = AUDIT_LIMITS
     : r.outcome === 'value' ? 'safe' : 'unknown';
   return { verdict, type: T, run: r, types, brokenAt };
 }
+
+/**
+ * Chapter 13: with subtyping, preservation says that each term's type is a subtype of the
+ * starting type (a step can make the type more precise), and that the store stays well typed:
+ * each cell holds a value whose type is a subtype of the cell's.
+ */
+function auditSub(prog0: Program, bugs: Bugs, limits: typeof AUDIT_LIMITS): Audit {
+  const checked = checkProgramSub(prog0, { bugs });
+  const bad = checked.find((it) => !it.type);
+  if (bad) return { verdict: 'ill-typed', type: null, error: firstError(bad.derivation)?.error ?? 'type error', types: [], brokenAt: null };
+  if (!prog0.main) return { verdict: 'ill-typed', type: null, error: 'the program has no final expression', types: [], brokenAt: null };
+  const prog = annotateRefs(prog0, checked);
+  const T = checked[checked.length - 1].type!;
+  const globals = new Map(checked.filter((it) => it.name).map((it) => [it.name!, it.type]));
+  const defs = new Map(prog.defs.map((d) => [d.name, d.term]));
+  const r = run(prog.main!.term, 'cbv', defs, { ...limits, bugs });
+  const types: (Type | null)[] = [T];
+  let brokenAt: number | null = null, storeError: Audit['storeError'];
+  for (const [i, s] of r.steps.entries()) {
+    const U = typeOfSub(s.after, [], globals, { bugs });
+    types.push(U);
+    if (brokenAt === null && !(U && isSubtype(U, T, [], { bugs }))) brokenAt = i + 1;
+    if (!storeError && s.store) {
+      for (const [n, val] of s.store.entries()) {
+        const want = findCellType(s.after, n) ?? findCellTypeIn(s.store, n);
+        if (!want) continue;
+        const got = typeOfSub(val, [], globals, { bugs });
+        if (!got || !isSubtype(got, want, [], { bugs })) {
+          storeError = { at: i + 1, message: `the cell l${toSub(n)} has type ${printType(want)}, but now holds ${got ? `a value of type ${printType(got)}` : 'a value with no type'}` };
+          break;
+        }
+      }
+    }
+  }
+  if (storeError && (brokenAt === null || storeError.at < brokenAt)) brokenAt = storeError.at;
+  const verdict: Verdict = brokenAt !== null ? 'preservation'
+    : r.outcome === 'stuck' ? 'progress'
+    : r.outcome === 'value' ? 'safe' : 'unknown';
+  return { verdict, type: T, run: r, types, brokenAt, ...(storeError ? { storeError } : {}) };
+}
+
+/** The type of the location l_n, as recorded on the location itself (Σ(l)). */
+function findCellType(t: Term, n: number): Type | null {
+  if (t.tag === 'Loc' && t.n === n && t.ann) return t.ann;
+  for (const c of children(t)) { const T = findCellType(c, n); if (T) return T; }
+  return null;
+}
+const findCellTypeIn = (store: readonly Term[], n: number): Type | null => {
+  for (const v of store) { const T = findCellType(v, n); if (T) return T; }
+  return null;
+};
 
 export const auditTerm = (t: Term, bugs: Bugs = NO_BUGS, limits = AUDIT_LIMITS) =>
   audit({ defs: [], main: { term: t, line: 1 } }, bugs, limits);

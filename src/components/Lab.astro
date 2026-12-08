@@ -1,20 +1,22 @@
 ---
 // The Lab widget: an editor with tabs to run, compare strategies, type-check and see derivations.
 interface Props {
-  level: 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf' | 'fomega';
+  level: 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf' | 'fomega' | 'sub';
   example?: string;
   /** Comma-separated example ids for the menu; defaults to every example of the level. */
   examples?: string;
-  /** Comma-separated tabs among run, strategies, types, tree, debruijn, safety, proof, cps, unify, erase, theorem, inhabit, encode, observe, kinds, tysteps. */
+  /** Comma-separated tabs among run, strategies, types, tree, debruijn, safety, proof, cps, unify, erase, theorem, inhabit, encode, observe, kinds, tysteps, subtype. */
   tabs?: string;
   tab?: string;
   strategy?: string;
+  /** Chapter 13: the question the Subtyping tab starts with, "S | T". */
+  query?: string;
   caption?: string;
 }
-const { level, example, examples, tabs, tab, strategy, caption } = Astro.props;
+const { level, example, examples, tabs, tab, strategy, query, caption } = Astro.props;
 ---
 <figure class="pg-figure wide">
-  <tt-lab data-level={level} data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-strategy={strategy}>
+  <tt-lab data-level={level} data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-strategy={strategy} data-query={query}>
     <noscript>This widget needs JavaScript.</noscript>
   </tt-lab>
   {caption && <figcaption>{caption}</figcaption>}

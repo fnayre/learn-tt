@@ -16,6 +16,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | ml | 8 | everything in data except records; annotations are optional, and types are inferred |
 | systemf | 9 | everything in data except `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations; `eq` (chapter 10); records and existential types (chapter 11) |
 | fomega | 12 | everything in systemf, plus type operators `\X. T`, their application `F T`, kinds on type variables (`X :: * -> *`), and `type` definitions with parameters |
+| sub | 13 | the stlc level with unit, records, `let … in …` and `fix`, plus `Top`, ascription `t as T`, references (`ref t`, `!t`, `t := u`), bounded quantification and `type` abbreviations |
 
 ## Programs
 
@@ -147,6 +148,24 @@ The fomega level is System Fω (chapter 12): the systemf level, where types can 
 | `type N A B = T` | a type definition with parameters, the same as `type N = \A B. T`; parameters can have kinds, `type N (F :: * -> *) = T` |
 
 A type definition doesn't have to be a type of kind `*`, and its name stays in the program: the type checker unfolds it when it needs to. Two types are the same when they have the same normal form, after unfolding definitions and applying type operators.
+
+### The sub level
+
+The sub level adds subtyping (chapter 13) to the simply typed λ-calculus with unit, records, `let … in …` and `fix`. A term of type `S` can be used where a `T` is expected whenever `S <: T`.
+
+| Syntax | Meaning |
+|--------|---------|
+| `Top` | the type of every value: every type is a subtype of `Top` |
+| `t as T` | ascription: `t`, seen at type `T`; `T` must be a supertype of the type of `t`. It does nothing at run time |
+| `ref t` | allocates a new cell holding the value of `t`, and returns its location; the type of the cell is `Ref T` |
+| `!t` | reads the cell at the location `t` |
+| `t := u` | writes the value of `u` in the cell at `t`, and returns `unit` |
+| `/\X <: T. t` | bounded type abstraction: `X` can be any subtype of `T`; `/\X. t` is `/\X <: Top. t` |
+| `t [T]` | type application: `T` must be a subtype of the bound |
+| `forall X <: T. U` | the type of bounded type abstractions; `forall X Y. U` for two unbounded variables |
+| `type N = T` | names a closed type, as at the systemf level |
+
+A location is written `l₀`, `l₁`, …; it only appears while a program runs, and the Run tab shows the store, the contents of every cell. A top-level definition is unfolded where it is used, so `let c = ref 0` at the top level makes a new cell at each use of `c`: share a cell with `let c = ref 0 in …`.
 
 ## Evaluation strategies
 

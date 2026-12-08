@@ -5,6 +5,7 @@ import type { KDerivation } from '../lib/kinds';
 import type { Step } from '../lib/eval';
 import { type Term, type Type, subtermAt } from '../lib/syntax';
 import type { Ctx, Derivation } from '../lib/typecheck';
+import type { SubDerivation } from '../lib/subtype';
 import { h } from './dom';
 
 export interface ViewNode {
@@ -118,6 +119,31 @@ export function kindingView(d: KDerivation, collapsed = false, showCtx = true): 
 }
 const hasKindError = (d: KDerivation): boolean => !!d.error || d.premises.some(hasKindError);
 
+/** A subtyping judgment Γ ⊢ S <: T (chapter 13). */
+export function subJudgment(d: SubDerivation, showCtx = true, fold?: (T: Type) => Type): HTMLElement {
+  const f = fold ?? ((T: Type) => T);
+  const parts: (Node | string)[] = [];
+  if (showCtx) {
+    const text = printContext(d.ctx.filter(([, T]) => T.tag === 'Kind'));
+    parts.push(h('span', { class: text ? 'j-ctx' : 'j-ctx muted' }, text || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' ');
+  }
+  parts.push(h('span', { class: 'j-type' }, printType(f(d.sub))), h('span', { class: 'j-turn' }, ' <: '), h('span', { class: 'j-type' }, printType(f(d.sup))));
+  return h('span', { class: 'judgment' }, ...parts);
+}
+
+/** A subtyping derivation as a view tree. */
+export function subView(d: SubDerivation, collapsed = false, showCtx = true, fold?: (T: Type) => Type, foldBelow?: number, depth = 0): ViewNode {
+  return {
+    conclusion: subJudgment(d, showCtx, fold),
+    rule: d.rule,
+    side: d.side,
+    premises: d.premises.map((p) => subView(p, false, showCtx, fold, foldBelow, depth + 1)),
+    state: d.ok === true ? 'ok' : d.error ? 'error' : 'blocked',
+    message: d.error,
+    collapsed: (collapsed && d.ok === true) || (foldBelow !== undefined && depth >= foldBelow && d.premises.length > 0),
+  };
+}
+
 /** A typing derivation as a view tree. `foldBelow`: collapse nodes deeper than this. */
 export function derivationView(d: Derivation, opts: JudgmentOptions & { foldBelow?: number } = {}, depth = 0): ViewNode {
   // Fω: the kinding premises (folded), and the type equivalences the rule relied on, as the checker saw them
@@ -127,6 +153,8 @@ export function derivationView(d: Derivation, opts: JudgmentOptions & { foldBelo
       conclusion: h('span', { class: 'judgment' }, h('span', { class: 'j-type' }, printType(S)), h('span', { class: 'j-turn' }, ' ≡ '), h('span', { class: 'j-type' }, printType(T))),
       rule: '≡', side: 'same normal form', premises: [], state: 'ok',
     })),
+    // chapter 13: the subtyping premises (folded unless they fail)
+    ...(d.subs ?? []).map((s) => subView(s, true, opts.showCtx !== false, opts.fold)),
   ];
   return {
     conclusion: judgment(d.ctxText ?? d.ctx, d.term, d.type, opts),
@@ -140,7 +168,7 @@ export function derivationView(d: Derivation, opts: JudgmentOptions & { foldBelo
 }
 
 function hasError(d: Derivation): boolean {
-  return !!d.error || d.premises.some(hasError) || (d.kinding ?? []).some(hasKindError);
+  return !!d.error || d.premises.some(hasError) || (d.kinding ?? []).some(hasKindError) || (d.subs ?? []).some((s) => s.ok !== true);
 }
 
 /** The derivation of one evaluation step: a congruence rule per level, the computation rule on top. */

@@ -61,6 +61,7 @@ export function substTypeInTerm(t: Term, name: string, U: Type): Term {
       case 'TApp': return { tag: 'TApp', fn: go(t.fn), arg: ty(t.arg) };
       case 'Pack': return { tag: 'Pack', witness: ty(t.witness), arg: go(t.arg), ann: ty(t.ann) };
       case 'Unpack': return { ...t, value: go(t.value), body: t.tyName === name ? t.body : go(t.body) };
+      default: return t; // chapter 13's constructs don't appear in the control level
     }
   };
   return go(t);

@@ -1,0 +1,318 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 13-subtyping
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+import BreakIt from '../../components/BreakIt.astro';
+
+Here is a function that reads the $x$ coordinate of a point: $\lambda p{:}\{x : \mathsf{Nat}\}.\ p.x$. The simply typed λ-calculus of chapter 4 rejects it when it's applied to $\{x = 3,\ y = 4\}$: the argument has type $\{x : \mathsf{Nat},\ y : \mathsf{Nat}\}$, the parameter has type $\{x : \mathsf{Nat}\}$, and T-App wants the two to be equal. Yet nothing can go wrong. The function only asks for an $x$, and the argument has one. The extra field is never touched.
+
+Object-oriented languages rely on this every day: a method that takes a `Shape` accepts a `Circle`, because a circle can do everything a shape can. A type system with **subtyping** captures it with a relation $S <: T$, "$S$ is a subtype of $T$", which means that a value of type $S$ can be used wherever a value of type $T$ is expected. Barbara Liskov put it as a principle: if $S$ is a subtype of $T$, then any property you can prove about every $T$ should also hold of every $S$.
+
+This chapter adds subtyping to the simply typed λ-calculus with records. It covers subtyping for records, then for functions, which goes in a surprising direction. Then it shows how a checker decides it, and what happens with mutable references. That's where Java and TypeScript knowingly accept programs that go wrong. Finally, it adds subtyping to polymorphism.
+
+## Subsumption
+
+Subtyping enters the type system through a single rule, **subsumption**:
+
+$$
+\textsf{T-Sub}\ \dfrac{\Gamma \vdash t : S \qquad S <: T}{\Gamma \vdash t : T}
+$$
+
+If $t$ has type $S$, and $S$ is a subtype of $T$, then $t$ also has type $T$. No other typing rule changes: T-App still asks for an argument of exactly the parameter's type, and T-Sub supplies it. Terms now have many types: $\{x = 3,\ y = 4\}$ has type $\{x : \mathsf{Nat},\ y : \mathsf{Nat}\}$, and also $\{x : \mathsf{Nat}\}$, $\{y : \mathsf{Nat}\}$, $\{\}$, and $\mathsf{Top}$.
+
+The subtyping relation is defined by its own rules. Every type is a subtype of itself, the relation is transitive, and there is a **top type**, $\mathsf{Top}$, of which every type is a subtype:
+
+$$
+\textsf{S-Refl}\ \dfrac{}{S <: S}
+\qquad
+\textsf{S-Trans}\ \dfrac{S <: U \qquad U <: T}{S <: T}
+\qquad
+\textsf{S-Top}\ \dfrac{}{S <: \mathsf{Top}}
+$$
+
+$\mathsf{Top}$ is the type of "any value at all", like `Object` in Java, `unknown` in TypeScript or `any` in Go. A value of type $\mathsf{Top}$ can be stored and passed around, but nothing else can be done with it, since nothing is known about it.
+
+The Lab's sub level is the chapter 4 language without pairs and sums, plus $\mathsf{Top}$, references and bounded quantification, which come later in this chapter. Its type checker accepts the program of the introduction:
+
+<Lab level="sub" tabs="types,tree,run" example="sb-points" examples="sb-points,sb-depth,sb-top" />
+
+In the Derivation tab, the argument's judgment is followed by a T-Sub step from $\{x : \mathsf{Nat},\ y : \mathsf{Nat},\ \mathit{on} : \mathsf{Bool}\}$ to $\{x : \mathsf{Nat}\}$. Its subtyping premise is folded under ⋯.
+
+## Records
+
+Three rules relate record types. A record with more fields is a subtype of one with fewer (**width**). A record whose fields have subtypes of another's is its subtype (**depth**). The order of the fields doesn't matter (**permutation**):
+
+$$
+\textsf{S-RcdWidth}\ \dfrac{}{\{l_1{:}T_1 \ldots l_{n+k}{:}T_{n+k}\} <: \{l_1{:}T_1 \ldots l_n{:}T_n\}}
+\qquad
+\textsf{S-RcdDepth}\ \dfrac{\text{for each } i,\ S_i <: T_i}{\{l_1{:}S_1 \ldots l_n{:}S_n\} <: \{l_1{:}T_1 \ldots l_n{:}T_n\}}
+$$
+
+$$
+\textsf{S-RcdPerm}\ \dfrac{\{k_1{:}S_1 \ldots k_n{:}S_n\} \text{ is a permutation of } \{l_1{:}T_1 \ldots l_n{:}T_n\}}{\{k_1{:}S_1 \ldots k_n{:}S_n\} <: \{l_1{:}T_1 \ldots l_n{:}T_n\}}
+$$
+
+Width subtyping goes in a direction that can seem backwards at first: the type with *more* fields is the *smaller* one. Read a type as a set of values, and it is the right way around. $\{x : \mathsf{Nat},\ y : \mathsf{Nat}\}$ describes fewer values than $\{x : \mathsf{Nat}\}$, since it asks more of them. A subtype is a more demanding type, and the more a type demands, the fewer values satisfy it.
+
+Width is safe because the only thing you can do with a record is project a field, and the type $\{x : \mathsf{Nat}\}$ only lets you project $x$. Depth is safe because the value you get back is used at the field's type, which it has by subsumption. (*Fields with more fields*, in the menu above, uses depth and permutation.) Depth only works because records here are *immutable*: the section on references shows what goes wrong when a field can be written.
+
+## Functions
+
+When is a function type a subtype of another? Suppose a program needs a function of type $\mathsf{Point} \to \mathsf{Nat}$, where $\mathsf{Point} = \{x : \mathsf{Nat},\ y : \mathsf{Nat}\}$. It will call the function on points, and use the result as a number. A function of type $\{x : \mathsf{Nat}\} \to \mathsf{Nat}$ does the job. It is only ever given points, and it needs less than a point. So a function that accepts *more* arguments can replace one that accepts fewer. On the result side, it's the other way around: a function that returns a subtype of $\mathsf{Nat}$ would do. The rule:
+
+$$
+\textsf{S-Arrow}\ \dfrac{T_1 <: S_1 \qquad S_2 <: T_2}{S_1 \to S_2 <: T_1 \to T_2}
+$$
+
+The order is reversed on the left of the arrow ($T_1 <: S_1$) and kept on the right ($S_2 <: T_2$). The arrow is **contravariant** in its argument and **covariant** in its result. A function's type is a promise about what it accepts and what it returns. A subtype has to keep that promise, so it may accept more and return less.
+
+<Lab level="sub" tabs="types,tree,subtype" example="sb-arrow" examples="sb-arrow,sb-arrow-bad" />
+
+*Asking for too much* shows the other direction failing. `measure` promises to call its argument with records that have an $x$, and nothing more. `gety` would read a $y$ that might not be there, so $\{x : \mathsf{Nat},\ y : \mathsf{Nat}\} \to \mathsf{Nat}$ is not a subtype of $\{x : \mathsf{Nat}\} \to \mathsf{Nat}$.
+
+<Insight title="Variance">
+Each place in a type is covariant or contravariant: moving to a subtype there makes the whole type a subtype or a supertype. The left of an arrow flips the direction; everything else keeps it. So a position under two arrow arguments is covariant again: in $(A \to \mathsf{Nat}) \to \mathsf{Nat}$, $A$ is covariant. A type that is neither covariant nor contravariant in $A$ is **invariant** in it: changing $A$ in either direction leaves no subtyping relation at all.
+</Insight>
+
+## Deciding subtyping
+
+The rules above define subtyping, but they don't say how to check it. Two rules are in the way. T-Sub applies to *any* term, at any point of a derivation, so a checker can't tell from the term when to use it. S-Trans needs a middle type $U$ that appears nowhere in its conclusion, so a checker would have to guess it. Neither is **syntax-directed**, the property of chapter 3's rules that made checking a matter of following the term.
+
+The fix is to change the rules without changing which judgments hold. For subtyping:
+
+- Merge the three record rules into one, which does width, depth and permutation at once: every field of the right side must exist on the left, with a subtype.
+- Drop S-Trans. It can be *proved* from the other rules: every derivation that uses it can be rewritten without it, by induction on its size. Keep S-Refl only for two identical types, which a checker can recognize at a glance; in every other case, it can be proved too.
+
+$$
+\textsf{S-Rcd}\ \dfrac{\{l_i\} \subseteq \{k_j\} \qquad k_j = l_i \text{ implies } S_j <: T_i}{\{k_j{:}S_j\} <: \{l_i{:}T_i\}}
+$$
+
+What's left is syntax-directed. To check $S <: T$, look at the shapes of $S$ and $T$: at most one rule applies, and its premises are about smaller types. For typing, T-Sub is used only where it's needed, in the rules that compare types: an application checks that the argument's type is a *subtype* of the parameter's, rather than equal to it. With these changes the checker computes, for each term, its **minimal type**, the smallest of the types the declarative rules allow. The term has every supertype of it as well.
+
+The checker of this level works that way. Its Derivation tab still shows T-Sub nodes, at each place it compared two types, so that the tree reads as a derivation in the declarative rules. The **Subtyping** tab lists each of these comparisons with its derivation. You can also ask your own question $S <: T$, and see the derivation, or the rule that fails.
+
+<Lab level="sub" tabs="subtype,types" example="sb-arrow" query="{x: Nat} -> {x: Nat, y: Nat} | {x: Nat, y: Nat, z: Nat} -> {y: Nat}" />
+
+Try `Top -> Top` and `Nat -> Top`, then `{a: {b: Nat, c: Bool}}` and `{a: {c: Bool}}`, then `Nat` and `Top -> Nat`.
+
+## Joins
+
+Subtyping makes `if` interesting. With $\mathsf{if}\ c\ \mathsf{then}\ \{x = 1,\ y = 2\}\ \mathsf{else}\ \{x = 3,\ \mathit{on} = \mathsf{true}\}$, the branches have different types, but both are subtypes of $\{x : \mathsf{Nat}\}$, and of $\{\}$, and of $\mathsf{Top}$. By T-Sub, each of those is a type of the `if`. The checker picks the smallest, so that the program can use as much as possible: the **join** $S \vee T$, the least type that both are subtypes of. For records, it keeps the fields they share, with the join of their types. For functions, it is
+
+$$
+(S_1 \to S_2) \vee (T_1 \to T_2) = (S_1 \wedge T_1) \to (S_2 \vee T_2)
+$$
+
+where $S_1 \wedge T_1$ is the **meet**, the greatest type that is a subtype of both. It has to accept what *either* function accepts. Contravariance again: the join on the right needs a meet on the left. The meet of two record types has every field of either, so the meet of $\{x : \mathsf{Nat}\}$ and $\{y : \mathsf{Nat}\}$ is $\{x : \mathsf{Nat},\ y : \mathsf{Nat}\}$.
+
+<Lab level="sub" tabs="types,tree,run" example="sb-join" />
+
+Joins always exist here, because $\mathsf{Top}$ is above everything: the join of $\mathsf{Bool}$ and $\mathsf{Nat}$ is $\mathsf{Top}$. Meets don't: no type is a subtype of both $\mathsf{Bool}$ and $\mathsf{Nat}$. (A type $\mathsf{Bot}$, a subtype of every type, would fill that gap. It has no values, like $\mathsf{Empty}$ in chapter 6, and it is the type of an expression that never returns, such as `throw` or an infinite loop. TypeScript calls it `never`.) When the meet of the arguments doesn't exist, the join of two function types is $\mathsf{Top}$.
+
+## References
+
+So far, values never change. Real programs have mutable state, so let's add **references**, cells that can be read and written, as in ML:
+
+- `ref t` evaluates $t$ and puts its value in a new cell. Its value is the cell's **location**, written $l_0$, $l_1$, …. Its type is $\mathsf{Ref}\ T$.
+- `!t` reads the cell at location $t$.
+- `t := u` writes the value of $u$ into the cell at location $t$, and returns `unit`.
+
+Evaluation now carries a **store** $\mu$, which maps locations to values. A step is $t \mid \mu \longrightarrow t' \mid \mu'$:
+
+$$
+\textsf{E-RefV}\ \ \mathsf{ref}\ v \mid \mu \longrightarrow l \mid (\mu, l \mapsto v)\quad (l \notin \mu)
+\qquad
+\textsf{E-DerefLoc}\ \ !l \mid \mu \longrightarrow \mu(l) \mid \mu
+\qquad
+\textsf{E-Assign}\ \ l := v \mid \mu \longrightarrow \mathsf{unit} \mid [l \mapsto v]\,\mu
+$$
+
+The Run tab shows the store after each step:
+
+<Lab level="sub" tabs="run,types" example="sb-counter" examples="sb-counter,sb-alias" />
+
+`counter` returns two functions that share a cell, `c`, which no one else can reach: the start of an object with private state. *Two names, one cell* shows **aliasing**: `r` and `s` are the same location, so a write through `s` is seen through `r`.
+
+(Write `let c = ref 0 in …`, not a top-level `let c = ref 0`. A top-level definition is unfolded where it is used, so each use of `c` would make a new cell.)
+
+To type-check the terms of a run, the checker needs the type of each location. That's a **store typing** $\Sigma$, which records the type of each cell when it is allocated: $l$ has type $\mathsf{Ref}\ \Sigma(l)$. Preservation now says two things. The term keeps its type, and the store stays well typed: each cell holds a value whose type is a subtype of the cell's.
+
+### Why references are invariant
+
+When is $\mathsf{Ref}\ S$ a subtype of $\mathsf{Ref}\ T$? A reference is used in two ways. *Reading* gives a value of type $S$ where a $T$ is expected, which is fine if $S <: T$. *Writing* stores a $T$ where an $S$ is expected, which is fine if $T <: S$. Both must be safe, so both must hold:
+
+$$
+\textsf{S-Ref}\ \dfrac{S <: T \qquad T <: S}{\mathsf{Ref}\ S <: \mathsf{Ref}\ T}
+$$
+
+$\mathsf{Ref}$ is invariant. You don't have to take this rule on faith: it follows from the rule for functions. A cell is a pair of operations, a getter of type $\mathsf{Unit} \to T$ and a setter of type $T \to \mathsf{Unit}$. $T$ is covariant in the first and contravariant in the second, so it is invariant in the pair:
+
+<Lab level="sub" tabs="types,subtype" example="sb-getset-bad" />
+
+That suggests two more types, which Pierce calls $\mathsf{Source}\ T$, a reference that can only be read, and $\mathsf{Sink}\ T$, one that can only be written. The first is covariant, like the getter, and the second contravariant, like the setter. $\mathsf{Ref}\ T$ is a subtype of both. Kotlin's `out T` and `in T`, and C#'s, are this idea applied to generic interfaces: a `List<out T>` only hands out $T$s, so it is covariant.
+
+## Breaking it, on purpose
+
+Here is chapter 4's game again, with wrong subtyping rules. Each one changes a single rule. Find a program that the modified rules accept, and whose run gets stuck or breaks preservation: a step leads to a term whose type is not a subtype of the program's, or to a cell holding a value of the wrong type. Two of the rules are wrong but harmless.
+
+<BreakIt level="sub" />
+
+Two of the broken rules aren't inventions: real languages use them on purpose.
+
+**Covariant arrays.** In Java, `String[]` is a subtype of `Object[]`. That's S-Ref with only its first premise, and it is unsound:
+
+```java
+String[] strings = new String[1];
+Object[] objects = strings;      // allowed: arrays are covariant
+objects[0] = 42;                 // type-checks: 42 is an Object
+String s = strings[0];           // and now a String variable would hold an Integer
+```
+
+Java chose covariant arrays in 1995, before it had generics, so that one `sort(Object[])` could sort arrays of anything. To stay safe, it checks every write into an array *at run time*, and the third line throws `ArrayStoreException`. The cost is a check on every array store, and a type error that the compiler can't see. Java's generics, added in 2004, are invariant: a `List<String>` is not a `List<Object>`. Variance is asked for where it's used, with wildcards: `List<? extends Object>` can only be read, like $\mathsf{Source}$, and `List<? super String>` can only be written to, like $\mathsf{Sink}$.
+
+**TypeScript.** TypeScript's arrays are covariant too, and it doesn't check writes at run time:
+
+```typescript
+class Animal { name = "?" }
+class Dog extends Animal { bark() { return "woof" } }
+
+const dogs: Dog[] = [new Dog()];
+const animals: Animal[] = dogs;  // allowed: arrays are covariant
+animals.push(new Animal());      // allowed: it's an Animal
+dogs[1].bark();                  // type-checks, then crashes: bark is not a function
+```
+
+Its methods' parameters are **bivariant**. A method that takes a `Dog` can implement one that takes an `Animal`, as in the second broken rule. (Since TypeScript 2.6, the `strictFunctionTypes` option checks parameters contravariantly, but only for function types, not for methods.) This is deliberate. TypeScript's stated design goals list as a *non-goal* "a sound or provably correct type system", in favor of "a balance between correctness and productivity". Its designers judged that programmers expect a `Dog[]` to be usable as an `Animal[]`, and that existing JavaScript code, such as libraries of event handlers, relies on bivariant methods. They chose to accept some programs that go wrong over rejecting many programs that don't.
+
+<Insight title="Soundness is a design choice">
+A type system is a trade-off between the programs it rejects and the guarantees it gives. Java keeps type safety for arrays by moving the check to run time. TypeScript gives it up in a few well-understood places, to type the JavaScript that people actually write. Rust, ML and Haskell give neither up, and pay with types that are sometimes more awkward to write. Safety, the theorem of chapter 4, is what you lose when a rule says yes too often.
+</Insight>
+
+## Bounded quantification
+
+Subtyping and polymorphism each solve part of a problem. Take a function that returns its argument:
+
+$$
+\mathit{id} = \lambda p{:}\{x : \mathsf{Nat}\}.\ p
+$$
+
+Applied to $\{x = 1,\ y = \mathsf{true}\}$, it returns the same record, but with type $\{x : \mathsf{Nat}\}$: subsumption has forgotten $y$. The System F version, $\Lambda X.\ \lambda p{:}X.\ p$, keeps the type, but a function of that form can't read $p.x$, since $X$ could be any type.
+
+**Bounded quantification** combines the two. $\Lambda X <: T.\ t$ is a function of any type $X$ that is a *subtype* of $T$. Inside, $X$ is known to be below $T$, so a $p : X$ can be used as a $T$. Outside, it can only be applied to subtypes of $T$:
+
+$$
+\textsf{T-TAbs}\ \dfrac{\Gamma,\ X <: T \vdash t : U}{\Gamma \vdash \Lambda X <: T.\ t : \forall X <: T.\ U}
+\qquad
+\textsf{T-TApp}\ \dfrac{\Gamma \vdash t : \forall X <: T.\ U \qquad \Gamma \vdash S <: T}{\Gamma \vdash t\ [S] : [X := S]\,U}
+\qquad
+\textsf{S-TVar}\ \dfrac{X <: T \in \Gamma}{\Gamma \vdash X <: T}
+$$
+
+$\forall X.\ T$ is short for $\forall X <: \mathsf{Top}.\ T$. The calculus is called **$F_{<:}$** ("F-sub"), System F with subtyping. Luca Cardelli and Peter Wegner introduced bounded quantification in 1985. It is what `<T extends Shape>` means in Java and TypeScript.
+
+<Lab level="sub" tabs="types,tree,run" example="sb-bounded" />
+
+In `bump`, `p.x` type-checks because the checker **promotes** $p$'s type $X$ to its bound $\{x : \mathsf{Nat}\}$, by S-TVar and T-Sub. The result still has the precise type: `(bump [{x: Nat, y: Bool}] pt).old.y` is a `Bool`.
+
+### When subtyping can't be decided
+
+How should two bounded types be compared? The **kernel** rule, Cardelli and Wegner's, asks for identical bounds:
+
+$$
+\textsf{S-All}\ \dfrac{\Gamma,\ X <: U \vdash S_2 <: T_2}{\Gamma \vdash \forall X <: U.\ S_2 <: \forall X <: U.\ T_2}
+\qquad
+\textsf{S-All (full)}\ \dfrac{\Gamma \vdash T_1 <: S_1 \qquad \Gamma,\ X <: T_1 \vdash S_2 <: T_2}{\Gamma \vdash \forall X <: S_1.\ S_2 <: \forall X <: T_1.\ T_2}
+$$
+
+The **full** rule is more general. A function that works for every $X$ below $S_1$ also works for every $X$ below a smaller $T_1$, so bounds are compared contravariantly, like arguments. It seems the natural choice. But in 1992 Benjamin Pierce proved that with it, subtyping is **undecidable**: no algorithm answers every question $S <: T$. The algorithm that follows the rules is the obvious one, and it doesn't always stop. Look at the full rule's second premise: the body is checked under the bound $T_1$, a type that comes from the *right* side of the question. As a derivation grows, types move from one side to the other, and some questions never bottom out.
+
+Here is such a question, an example due to Giorgio Ghelli. With the kernel rule, the answer is quickly no. Tick the box to use the full rule, and the derivation keeps growing until the checker gives up:
+
+<Lab level="sub" tabs="subtype" example="sb-ghelli" query="forall X0 <: T. X0 | forall X0 <: T. forall X1 <: X0. forall Z <: X1. Z" />
+
+That's why most systems with bounded quantification use the kernel rule, or restrict the full rule. Even so, subtyping in real languages is often undecidable for other reasons: Java's, through wildcards, and Scala's, whose type checker can loop on some programs.
+
+## Exercises
+
+<Exercise n="1" title="Which ones hold?">
+For each pair, is the first a subtype of the second? Check your answers in the Subtyping tab.
+
+1. `{x: Nat, y: Bool} -> Top` and `{x: Nat} -> {}`
+2. `({x: Nat} -> Nat) -> Nat` and `({x: Nat, y: Nat} -> Nat) -> Nat`
+3. `Ref {x: Nat}` and `Top`
+4. `Top -> Nat` and `Nat -> Top`
+
+<Fragment slot="solution">
+1. No. The arguments are contravariant: we'd need `{x: Nat} <: {x: Nat, y: Bool}`, which fails, since `y` is missing. (The results are also wrong: `Top` is not a subtype of `{}`.)
+2. No. The argument, itself a function type, is in a contravariant position, so we need `{x: Nat, y: Nat} -> Nat <: {x: Nat} -> Nat`, which needs `{x: Nat} <: {x: Nat, y: Nat}`, which fails. Under two arrow arguments, the type `{x: Nat}` is in a covariant position: the first type would be a subtype if its record had *more* fields, not fewer.
+3. Yes: everything is a subtype of `Top`. Invariance only stops `Ref S <: Ref T` for different `S` and `T`.
+4. Yes. A function that accepts anything and returns a number can replace one that accepts numbers and returns anything.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Depth subtyping and mutable fields">
+Suppose records had mutable fields, written `r.x <- v`. Show that depth subtyping would then be unsound, with a program in the style of Java's arrays. How do Java and TypeScript avoid this problem, or not, for the fields of objects?
+
+<Fragment slot="solution">
+With `p : {pos: {x: Nat, y: Nat}}`, depth subtyping gives `p : {pos: {x: Nat}}`. Through that type, `p.pos <- {x = 0}` is allowed, and then reading `p.pos.y` with the original type gets stuck. A mutable field is a reference, so it must be invariant, like $\mathsf{Ref}$. Java fields are invariant: a subclass can't change the type of a field it inherits, only add new ones (which is width subtyping, and safe). TypeScript allows depth subtyping on mutable properties, and is unsound there too: `const a: {pos: {x: number}} = p` is accepted even when `p.pos` has more fields, and assigning `a.pos = {x: 0}` breaks `p`.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Joins of functions">
+Compute the join of `{x: Nat} -> {a: Nat, b: Bool}` and `{y: Bool} -> {a: Nat, c: Unit}`, and the join of `{x: Nat} -> Nat` and `{x: Bool} -> Nat`. Explain the second one.
+
+<Fragment slot="solution">
+The first is `{x: Nat, y: Bool} -> {a: Nat}`: the meet of the arguments has both fields, and the join of the results keeps the field they share. The second is `Top`. The meet of `{x: Nat}` and `{x: Bool}` would need a field `x` that is both a `Nat` and a `Bool`, and no type is a subtype of both. No argument type is safe to give both functions, so the only common supertype is `Top`. With a type `Bot`, the meet would be `{x: Bot}`, and the join `{x: Bot} -> Nat`: a function that can never be called, since no value has type `Bot`.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Source and Sink">
+Write the subtyping rules for $\mathsf{Source}\ T$ (read-only references) and $\mathsf{Sink}\ T$ (write-only references), and the rules that relate them to $\mathsf{Ref}\ T$. Which typing rules change: what types do `!t` and `t := u` need?
+
+<Fragment slot="solution">
+$$
+\dfrac{S <: T}{\mathsf{Source}\ S <: \mathsf{Source}\ T}
+\qquad
+\dfrac{T <: S}{\mathsf{Sink}\ S <: \mathsf{Sink}\ T}
+\qquad
+\dfrac{}{\mathsf{Ref}\ T <: \mathsf{Source}\ T}
+\qquad
+\dfrac{}{\mathsf{Ref}\ T <: \mathsf{Sink}\ T}
+$$
+
+`!t` needs $t : \mathsf{Source}\ T$ and has type $T$. `t := u` needs $t : \mathsf{Sink}\ T$ and $u : T$. A $\mathsf{Ref}\ T$ is both, by subsumption. A function that only reads a cell of points can take a $\mathsf{Source}\ \{x : \mathsf{Nat}\}$, and then accepts a $\mathsf{Ref}\ \mathsf{Point}$.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Bounded or not?">
+`ΛX <: {x: Nat}. λp:X. p.x` has type `∀X <: {x: Nat}. X → Nat`. Show that the bound buys nothing here: write a function without a type parameter that does the same job, for every argument. When does a bound matter?
+
+<Fragment slot="solution">
+`λp:{x: Nat}. p.x`, of type `{x: Nat} → Nat`, accepts every subtype of `{x: Nat}` by subsumption, and returns the same number. A bound only matters when $X$ appears in the result type, or more than once, as in `∀X <: {x: Nat}. X → X`: then the caller gets back the precise type it passed in. When $X$ appears exactly once, in a contravariant position, subsumption does the same job.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Benjamin C. Pierce, *Types and Programming Languages*: chapters 13, *References*; 15, *Subtyping*; 16, *Metatheory of Subtyping*, for the algorithmic rules, joins and meets; 26 and 28, *Bounded Quantification* and its metatheory. The rule names used here are the book's.
+- Luca Cardelli, *A Semantics of Multiple Inheritance* (1984; journal version 1988): record subtyping and the rule for functions.
+- Luca Cardelli and Peter Wegner, *On Understanding Types, Data Abstraction, and Polymorphism* (1985): bounded quantification, and the kernel rule.
+- Barbara Liskov and Jeannette Wing, *A Behavioral Notion of Subtyping* (1994): the substitution principle.
+- Benjamin C. Pierce, *Bounded Quantification is Undecidable* (1992; journal version 1994). Giorgio Ghelli, *Divergence of $F_{<:}$ Type Checking* (1995).
+- Peter Canning, William Cook, Walter Hill, Walter Olthoff and John Mitchell, *F-Bounded Polymorphism for Object-Oriented Programming* (1989): bounds that mention the variable, as in `<T extends Comparable<T>>`.
+- William Cook, Walter Hill and Peter Canning, *Inheritance Is Not Subtyping* (1990).
+- Gavin Bierman, Martín Abadi and Mads Torgersen, *Understanding TypeScript* (2014): a core of TypeScript, and where its unsoundness comes from.
+- Nada Amin and Ross Tate, *Java and Scala's Type Systems are Unsound: The Existential Crisis of Null Pointers* (2016).
+- Radu Grigore, *Java Generics are Turing Complete* (2017): subtyping with wildcards is undecidable too.
+</Deeper>
+
+<InTheCode>
+- `src/lib/syntax.ts`: the types `Top` and `Ref`, bounds on ∀ and Λ, and the terms `Ascribe`, `Ref`, `Deref`, `Assign` and `Loc`.
+- `src/lib/subtype.ts`: `subtype`, the algorithmic subtyping rules as a derivation, with the kernel or the full rule for ∀; `join` and `meet`; `deriveSub`, the type checker, which inserts T-Sub where it uses subtyping; `annotateRefs`, which gives each new cell its type (the store typing).
+- `src/lib/eval.ts`: the store, and the rules E-RefV, E-DerefLoc and E-Assign.
+- `src/lib/bugs.ts`: the wrong subtyping rules of the game; `src/lib/soundness.ts` checks preservation up to subtyping, and that the store stays well typed.
+</InTheCode>

@@ -2,15 +2,17 @@
 // program that goes wrong, or let the computer search for one.
 
 import katex from 'katex';
-import { BUGS, type Bug, NO_BUGS } from '../lib/bugs';
+import { BUGS, type Bug, NO_BUGS, SUB_BUGS } from '../lib/bugs';
 import { tryParse } from '../lib/parser';
-import { print, printMarked, printType } from '../lib/print';
+import { print, printMarked, printStore, printType } from '../lib/print';
 import { type Audit, audit, search } from '../lib/soundness';
-import type { Term } from '../lib/syntax';
+import type { Level, Term } from '../lib/syntax';
 import { h } from './dom';
 import { createEditor } from './editor';
 
 const START = '-- Write a program that the modified checker accepts,\n-- but that gets stuck or changes type when it runs.\nsucc (pred 2)\n';
+const START_SUB = '-- Write a program that the modified rules accept,\n-- but that gets stuck, or breaks the types of its terms or its store, when it runs.\nlet getx = \\p:{x: Nat}. p.x\ngetx {x = 1, y = 2}\n';
+const KIND_LABEL: Record<Bug['kind'], string> = { typing: 'A wrong typing rule', evaluation: 'A wrong evaluation rule', subtyping: 'A wrong subtyping rule' };
 const SEARCH_CHUNKS = 12, CHUNK = 250;
 
 function termWithMark(t: Term, path: number[] | undefined, cls: string): HTMLElement {
@@ -21,6 +23,9 @@ function termWithMark(t: Term, path: number[] | undefined, cls: string): HTMLEle
 }
 
 class BreakIt extends HTMLElement {
+  /** `data` (chapter 4) or `sub` (chapter 13): the language, and which rules can be broken. */
+  private level: Level = 'data';
+  private bugs: Bug[] = BUGS;
   private bug: Bug = BUGS[0];
   private solved = new Set<string>();
   /** Bugs whose answer was shown: finding the counterexample then doesn't count. */
@@ -36,13 +41,18 @@ class BreakIt extends HTMLElement {
 
   connectedCallback() {
     if (this.editor) return;
+    this.level = this.dataset.level === 'sub' ? 'sub' : 'data';
+    this.bugs = this.level === 'sub' ? SUB_BUGS : BUGS;
+    this.bug = this.bugs[0];
     this.select = h('select', { 'aria-label': 'Which rule to break' });
-    for (const kind of ['typing', 'evaluation'] as const) {
-      const g = h('optgroup', { label: kind === 'typing' ? 'A wrong typing rule' : 'A wrong evaluation rule' });
-      for (const b of BUGS.filter((b) => b.kind === kind)) g.append(h('option', { value: b.id }, `${b.rule}: ${b.description}`));
+    for (const kind of ['subtyping', 'typing', 'evaluation'] as const) {
+      const bs = this.bugs.filter((b) => b.kind === kind);
+      if (!bs.length) continue;
+      const g = h('optgroup', { label: KIND_LABEL[kind] });
+      for (const b of bs) g.append(h('option', { value: b.id }, `${b.rule}: ${b.description}`));
       this.select.append(g);
     }
-    this.select.addEventListener('change', () => { this.bug = BUGS.find((b) => b.id === this.select.value)!; this.searching++; this.refresh(); });
+    this.select.addEventListener('change', () => { this.bug = this.bugs.find((b) => b.id === this.select.value)!; this.searching++; this.refresh(); });
     this.score = h('span', { class: 'score' });
     this.card = h('div', { class: 'rulecard' });
     const editorBox = h('div', { class: 'editor' });
@@ -55,16 +65,17 @@ class BreakIt extends HTMLElement {
     safeBtn.addEventListener('click', () => this.claimSafe());
     const answerBtn = h('button', {}, 'Show the answer');
     answerBtn.addEventListener('click', () => this.reveal());
-    const actions = h('div', { class: 'actions' }, searchBtn, safeBtn, answerBtn);
+    // random search only knows how to generate programs of the chapter 4 language
+    const actions = h('div', { class: 'actions' }, ...(this.level === 'data' ? [searchBtn] : []), safeBtn, answerBtn);
 
     this.replaceChildren(
       h('div', { class: 'toolbar' }, h('label', {}, 'Break ', this.select), this.score),
       this.card, editorBox,
       h('div', { class: 'panel' }, this.verdict, actions, this.extra));
-    this.editor = createEditor(editorBox, START, () => {
+    this.editor = createEditor(editorBox, this.level === 'sub' ? START_SUB : START, () => {
       clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.check(), 350);
-    }, { level: 'data' });
+    }, { level: this.level });
     this.refresh();
   }
 
@@ -81,25 +92,25 @@ class BreakIt extends HTMLElement {
   }
 
   private updateScore() {
-    const unsafe = BUGS.filter((b) => !b.safe).length;
-    const broken = BUGS.filter((b) => !b.safe && this.solved.has(b.id)).length;
+    const unsafe = this.bugs.filter((b) => !b.safe).length;
+    const broken = this.bugs.filter((b) => !b.safe && this.solved.has(b.id)).length;
     this.score.textContent = `broken: ${broken} / ${unsafe}`;
     for (const o of this.select.querySelectorAll('option')) {
-      const b = BUGS.find((b) => b.id === o.value)!;
+      const b = this.bugs.find((b) => b.id === o.value)!;
       o.textContent = `${this.solved.has(b.id) ? '✓ ' : ''}${b.rule}: ${b.description}`;
     }
   }
 
   private check() {
-    const res = tryParse(this.editor.getDoc(), 'data');
+    const res = tryParse(this.editor.getDoc(), this.level);
     this.verdict.replaceChildren();
     if (!res.ok) {
       this.verdict.append(h('p', { class: 'bad' }, `Syntax error on line ${res.error.line}: ${res.error.message}`));
       return;
     }
     const bugs = new Set([this.bug.id]);
-    const a = audit(res.program, bugs);
-    const real = audit(res.program, NO_BUGS);
+    const a = audit(res.program, bugs, undefined, this.level);
+    const real = audit(res.program, NO_BUGS, undefined, this.level);
     this.verdict.append(...this.describe(a, real));
     if ((a.verdict === 'preservation' || a.verdict === 'progress') && !this.solved.has(this.bug.id) && !this.revealed.has(this.bug.id)) {
       this.solved.add(this.bug.id);
@@ -127,10 +138,20 @@ class BreakIt extends HTMLElement {
       case 'preservation': {
         const k = a.brokenAt!, s = a.run!.steps[k - 1];
         const U = a.types[k];
+        if (a.storeError?.at === k) {
+          // chapter 13: the term is fine, but the store no longer matches its typing
+          out.push(h('p', { class: 'win' }, '💥 Preservation is broken: the store is ill typed.'),
+            h('p', {}, 'The program is accepted with type ', h('code', {}, printType(a.type!)), `, but step ${k} (${s.rules[s.rules.length - 1]})`),
+            termWithMark(s.before, s.path, 'redex'),
+            h('p', {}, `leaves a store where ${a.storeError.message}: `, h('code', {}, printStore(s.store ?? []))));
+          if (a.run!.outcome === 'stuck') out.push(h('p', {}, 'Later, the run gets stuck at ', h('code', {}, print(a.run!.final)), '.'));
+          out.push(realNote());
+          break;
+        }
         out.push(h('p', { class: 'win' }, '💥 Preservation is broken.'),
           h('p', {}, 'The program is accepted with type ', h('code', {}, printType(a.type!)), `, but step ${k} (${s.rules[s.rules.length - 1]}) turns`),
           termWithMark(s.before, s.path, 'redex'),
-          h('p', {}, 'into a term ', U ? h('span', {}, 'of type ', h('code', {}, printType(U))) : h('span', {}, 'that has no type at all'), ':'),
+          h('p', {}, 'into a term ', U ? h('span', {}, 'of type ', h('code', {}, printType(U)), this.level === 'sub' ? ', which is not a subtype of it' : '') : h('span', {}, 'that has no type at all'), ':'),
           termWithMark(s.after, undefined, ''));
         if (a.run!.outcome === 'stuck') out.push(h('p', {}, 'From there, the run gets stuck at ', h('code', {}, print(a.run!.final)), '.'));
         out.push(realNote());
@@ -178,7 +199,7 @@ class BreakIt extends HTMLElement {
     const b = this.bug;
     this.extra.replaceChildren(b.safe
       ? h('div', { class: 'reveal' }, h('p', { class: 'win' }, 'Right: this one is harmless.'), h('p', {}, b.explanation))
-      : h('div', { class: 'reveal' }, h('p', { class: 'bad' }, 'Not quite: some well-typed program goes wrong with this rule. Keep looking, or press “Search for me”.')));
+      : h('div', { class: 'reveal' }, h('p', { class: 'bad' }, `Not quite: some well-typed program goes wrong with this rule. Keep looking${this.level === 'data' ? ', or press “Search for me”' : ''}.`)));
     if (b.safe && !this.solved.has(b.id)) { this.solved.add(b.id); this.updateScore(); }
   }
 

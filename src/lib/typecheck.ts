@@ -10,6 +10,7 @@ import { type Bugs, NO_BUGS } from './bugs';
 import { type Kind, type Term, type Type, Bool, Nat, STAR, Unit, arrow, freshTypeName, ftvType, kindEq, prod, substTy, substTyInTerm, tvar, typeEq } from './syntax';
 import { type KCtx, type KDerivation, type TypeDefs, TypeLoop, betaNormal, equiv, firstKindError, ftvNormal, kinding, operatorHint, whnf } from './kinds';
 import { printKind } from './print';
+import type { SubDerivation } from './subtype';
 
 export type Ctx = readonly (readonly [string, Type])[];
 
@@ -50,6 +51,8 @@ export interface Derivation {
   kinding?: KDerivation[];
   /** Fω: the type equivalences S ≡ T the rule used, between types that are not written the same. */
   conv?: [Type, Type][];
+  /** Chapter 13: the subtyping premises S <: T of the rule (T-Sub, and the bound check of T-TApp). */
+  subs?: SubDerivation[];
   /** How to show the context, when it holds more than types (chapter 8: type schemes). */
   ctxText?: string;
 }
@@ -325,6 +328,8 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         if (!typeEq(p.type.from, p.type.to) && !bugs.has('fix-any')) return fail('T-Fix', `fix needs a function from a type to itself, T → T, but its argument has type ${show(p.type)}`, [p]);
         return node('T-Fix', p.type.to, [p]);
       }
+      default:
+        return fail('—', 'this construct belongs to the language of chapter 13 (subtyping)');
     }
   };
   return go(t, ctx);

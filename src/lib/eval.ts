@@ -38,12 +38,17 @@ export interface Step {
   renamings: Renaming[];
   /** For δ-steps: the definition unfolded. */
   unfolded?: string;
+  /** Chapter 13: the store after this step, when the program uses references. */
+  store?: Store;
 }
+
+/** Chapter 13: the store μ, the contents of the cells l₀, l₁, …, all values. */
+export type Store = readonly Term[];
 
 /** Values: λ-abstractions, booleans, numerals, unit, and pairs, injections and records of values. */
 export function isValue(t: Term): boolean {
   switch (t.tag) {
-    case 'Lam': case 'TAbs': case 'True': case 'False': case 'Zero': case 'Unit': case 'PolyEq': return true;
+    case 'Lam': case 'TAbs': case 'True': case 'False': case 'Zero': case 'Unit': case 'PolyEq': case 'Loc': return true;
     case 'TApp': return t.fn.tag === 'PolyEq';
     case 'App': return isEqFn(t.fn) && isValue(t.arg);
     case 'Succ': return numeralValue(t) !== null;
@@ -62,7 +67,11 @@ function sameValue(a: Term, b: Term): boolean {
   return alphaEq(erase(a), erase(b));
 }
 
-interface Found { rules: string[]; path: Path; reduct: Term; renamings: Renaming[]; unfolded?: string; control?: 'capture' | 'abort' }
+interface Found {
+  rules: string[]; path: Path; reduct: Term; renamings: Renaming[]; unfolded?: string; control?: 'capture' | 'abort';
+  /** Chapter 13: a step that changes the store: a new cell holding a value, or a new value in cell n. */
+  effect?: { alloc: Term } | { write: number; value: Term };
+}
 
 /** A path from the root, as a linked list from the current node up (cheap to extend). */
 type PathList = { i: number; up: PathList } | null;
@@ -76,10 +85,10 @@ function beta(fn: Term & { tag: 'Lam' }, arg: Term): { reduct: Term; renamings: 
   return { reduct: subst(fn.body, fn.param, arg, renamings), renamings };
 }
 
-function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bound, bugs: Bugs): Found | null {
+function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bound, bugs: Bugs, store: Store): Found | null {
   const here = (rule: string, reduct: Term, renamings: Renaming[] = []): Found => ({ rules: [rule], path: toPath(path), reduct, renamings });
   const under = (rule: string, i: number): Found | null => {
-    const r = find(children(t)[i], strategy, defs, { i, up: path }, bound, bugs);
+    const r = find(children(t)[i], strategy, defs, { i, up: path }, bound, bugs, store);
     if (r) r.rules.unshift(rule);
     return r;
   };
@@ -97,7 +106,7 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       bound.set(t.param, bound.get(t.param)! - 1);
       return r;
     }
-    case 'True': case 'False': case 'Zero': case 'Unit': case 'PolyEq':
+    case 'True': case 'False': case 'Zero': case 'Unit': case 'PolyEq': case 'Loc':
       return null;
     case 'App': {
       const { fn, arg } = t;
@@ -213,6 +222,20 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       }
       return under('E-Unpack', 0) ?? (full ? under('E-Unpack2', 1) : null);
     }
+    // chapter 13: ascription disappears at run time; references read and write the store
+    case 'Ascribe':
+      return isValue(t.arg) ? here('E-Ascribe', t.arg) : under('E-Ascribe1', 0);
+    case 'Ref':
+      if (!isValue(t.arg)) return under('E-Ref', 0);
+      return { ...here('E-RefV', { tag: 'Loc', n: store.length, ...(t.ann ? { ann: t.ann } : {}) }), effect: { alloc: t.arg } };
+    case 'Deref':
+      if (t.arg.tag === 'Loc') return t.arg.n < store.length ? here('E-DerefLoc', store[t.arg.n]) : null;
+      return under('E-Deref', 0);
+    case 'Assign':
+      if (!isValue(t.target)) return under('E-Assign1', 0);
+      if (!isValue(t.value)) return under('E-Assign2', 1);
+      if (t.target.tag !== 'Loc' || t.target.n >= store.length) return null;
+      return { ...here('E-Assign', { tag: 'Unit' }), effect: { write: t.target.n, value: t.value } };
     case 'Fix': {
       const f = t.arg;
       if (f.tag === 'Lam') {
@@ -225,9 +248,14 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
 }
 
 /** One step of evaluation, or null if no rule applies (a value, a normal form, or a stuck term). */
-export function step(t: Term, strategy: Strategy, defs: Defs = new Map(), bugs: Bugs = NO_BUGS): Step | null {
-  const f = find(t, strategy, defs, null, new Map(), bugs);
+export function step(t: Term, strategy: Strategy, defs: Defs = new Map(), bugs: Bugs = NO_BUGS, store?: Store): Step | null {
+  const f = find(t, strategy, defs, null, new Map(), bugs, store ?? []);
   if (!f) return null;
+  if (f.effect) {
+    const mu = [...(store ?? [])];
+    if ('alloc' in f.effect) mu.push(f.effect.alloc); else mu[f.effect.write] = f.effect.value;
+    return { rules: f.rules, path: f.path, before: t, after: replaceAt(t, f.path, f.reduct), renamings: [], store: mu };
+  }
   if (f.control === 'abort') {
     // E[abort t] → t: the rest of the computation is thrown away
     return { rules: f.rules, path: f.path, before: t, after: f.reduct, renamings: [] };
@@ -242,7 +270,7 @@ export function step(t: Term, strategy: Strategy, defs: Defs = new Map(), bugs: 
     const k: Term = { tag: 'Lam', param: x, ann: kt ? kt.from : null, body: { tag: 'Abort', arg: replaceAt(t, f.path, { tag: 'Var', name: x }), ann: kt ? kt.to : { tag: 'Empty' } } };
     return { rules: f.rules, path: f.path, before: t, after: replaceAt(t, f.path, { tag: 'App', fn: v, arg: k }), renamings: [] };
   }
-  return { rules: f.rules, path: f.path, before: t, after: replaceAt(t, f.path, f.reduct), renamings: f.renamings, unfolded: f.unfolded };
+  return { rules: f.rules, path: f.path, before: t, after: replaceAt(t, f.path, f.reduct), renamings: f.renamings, unfolded: f.unfolded, ...(store?.length ? { store } : {}) };
 }
 
 /**
@@ -260,6 +288,8 @@ export interface Run {
   outcome: Outcome;
   /** Where the term is stuck, when outcome is `stuck`. */
   stuckAt?: Path;
+  /** Chapter 13: the final store, when the program used references. */
+  store?: Store;
 }
 
 export interface RunOptions {
@@ -275,25 +305,27 @@ export interface RunOptions {
 export function run(t: Term, strategy: Strategy, defs: Defs = new Map(), opts: RunOptions = {}): Run {
   const maxSteps = opts.maxSteps ?? 5000, maxSize = opts.maxSize ?? 5000, maxWork = opts.maxWork ?? 2_000_000;
   const steps: Step[] = [];
-  let cur = t, work = 0;
+  let cur = t, work = 0, store: Store = [];
+  const mu = () => store.length ? { store } : {};
   for (;;) {
-    if (steps.length >= maxSteps) return { steps, final: cur, outcome: 'diverged' };
-    const n = size(cur);
-    if (n > maxSize) return { steps, final: cur, outcome: 'too-big' };
+    if (steps.length >= maxSteps) return { steps, final: cur, outcome: 'diverged', ...mu() };
+    const n = size(cur) + store.reduce((k, v) => k + size(v), 0);
+    if (n > maxSize) return { steps, final: cur, outcome: 'too-big', ...mu() };
     work += n;
-    if (work > maxWork) return { steps, final: cur, outcome: 'diverged' };
-    const s = step(cur, strategy, defs, opts.bugs);
+    if (work > maxWork) return { steps, final: cur, outcome: 'diverged', ...mu() };
+    const s = step(cur, strategy, defs, opts.bugs, store);
     if (!s) break;
     steps.push(s);
     cur = s.after;
+    if (s.store) store = s.store;
   }
   if (isFull(strategy)) {
     const stuckAt = findStuck(cur, [], opts.bugs);
-    return stuckAt ? { steps, final: cur, outcome: 'stuck', stuckAt } : { steps, final: cur, outcome: 'normal' };
+    return stuckAt ? { steps, final: cur, outcome: 'stuck', stuckAt, ...mu() } : { steps, final: cur, outcome: 'normal', ...mu() };
   }
   // Weak strategies don't look under λ: a value is an answer, whatever its body contains.
-  if (isValue(cur)) return { steps, final: cur, outcome: 'value' };
-  return { steps, final: cur, outcome: 'stuck', stuckAt: findStuck(cur, [], opts.bugs) ?? [] };
+  if (isValue(cur)) return { steps, final: cur, outcome: 'value', ...mu() };
+  return { steps, final: cur, outcome: 'stuck', stuckAt: findStuck(cur, [], opts.bugs) ?? [], ...mu() };
 }
 
 /**
@@ -330,6 +362,12 @@ export function findStuck(t: Term, path: Path = [], bugs: Bugs = NO_BUGS): Path 
       break;
     case 'Unpack':
       if (isValue(t.value) && t.value.tag !== 'Pack') return path;
+      break;
+    case 'Deref':
+      if (isValue(t.arg) && t.arg.tag !== 'Loc') return path;
+      break;
+    case 'Assign':
+      if (isValue(t.target) && isValue(t.value) && t.target.tag !== 'Loc') return path;
       break;
   }
   const kids = children(t);

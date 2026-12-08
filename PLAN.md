@@ -72,7 +72,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 
 | # | Chapter | Language | Key ideas | Status |
 |---|---------|----------|-----------|--------|
-| 13 | Subtyping | STLC + records + <: | subsumption, width/depth subtyping, variance, arrays and mutability, why TypeScript is deliberately unsound, bounded quantification | ⬜ |
+| 13 | Subtyping | STLC + records + <: | subsumption, width/depth subtyping, variance, arrays and mutability, why TypeScript is deliberately unsound, bounded quantification | ✅ |
 | 14 | Recursive types | STLC + μ | lists and trees, iso- vs equi-recursive types, typing the Y combinator again, coinduction in one page | ⬜ |
 | 15 | Bidirectional type checking | STLC + annotations | checking vs synthesis, where annotations are needed, how real checkers are written; teaser: gradual typing | ⬜ |
 
@@ -133,6 +133,9 @@ enables a set of constructs and a set of typing rules.
 - `kinds.ts`: Fω (chapter 12): kinding derivations, type normalization (δ and
   β), type equivalence, normalization one step at a time, and folding types
   back into the program's definitions for display.
+- `subtype.ts`: subtyping (chapter 13): algorithmic subtyping derivations (records,
+  functions, invariant references, kernel or full F<:), joins and meets, and a checker that
+  shows each use of subsumption as a T-Sub node. `eval.ts` gains a store for references.
 
 Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 `nbe.ts`, `linear.ts`, `seplogic.ts`…) rather than growing one checker.
@@ -141,11 +144,11 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 
 | Widget | Chapters | What it does |
 |--------|----------|--------------|
-| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10), **Encode ∃** (chapter 11: the program with ∃ encoded by ∀) and **Observe** (chapter 11: random clients try to tell packages apart), **Kinds** (chapter 12: the kind of each type definition, and its kinding derivation) and **Type steps** (chapter 12: types normalized one δ- or β-step at a time) |
+| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10), **Encode ∃** (chapter 11: the program with ∃ encoded by ∀) and **Observe** (chapter 11: random clients try to tell packages apart), **Kinds** (chapter 12: the kind of each type definition, and its kinding derivation) and **Type steps** (chapter 12: types normalized one δ- or β-step at a time), **Subtyping** (chapter 13: every use of subsumption with its derivation, and any question S <: T, with the kernel or full F<: rule, plus joins and meets) |
 | SafetyGrid | 1 | sorts programs into "goes wrong?" × "accepted?", showing soundness and false alarms |
 | RuleGame | 3 | build a typing derivation goal-first by picking rules |
 | ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |
-| BreakIt | 4 | add an unsound rule and find a well-typed program that gets stuck, or let random search (with shrinking) find one |
+| BreakIt | 4, 13 | add an unsound rule and find a well-typed program that gets stuck, or let random search (with shrinking) find one |
 | Reduce | 5 | reduce any redex, anywhere; Turing's measure; explore every reduction order |
 | Lab Unify tab / NbE stepper | 8, 18 | the equations of a term and unification one rule at a time; normalization by evaluation |
 | Goals | 19–21 | holes and goal display for the proof assistant |

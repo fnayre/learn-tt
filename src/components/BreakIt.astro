@@ -1,10 +1,10 @@
 ---
-// Turn on a wrong rule, then find a well-typed program that goes wrong (chapter 4).
-interface Props { caption?: string }
-const { caption } = Astro.props;
+// Turn on a wrong rule, then find a well-typed program that goes wrong (chapter 4; chapter 13 with level="sub").
+interface Props { caption?: string; level?: 'data' | 'sub' }
+const { caption, level } = Astro.props;
 ---
 <figure class="pg-figure wide">
-  <tt-breakit><noscript>This widget needs JavaScript.</noscript></tt-breakit>
+  <tt-breakit data-level={level}><noscript>This widget needs JavaScript.</noscript></tt-breakit>
   {caption && <figcaption>{caption}</figcaption>}
 </figure>
 

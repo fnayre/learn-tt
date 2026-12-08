@@ -233,3 +233,10 @@ tt-lab .inhabitants { margin: 0.3em 0; padding-left: 2em; }
 tt-lab .inhabitants li { padding: 0.1rem 0.4rem; border-radius: 6px; }
 tt-lab .inhabitants li.picked { background: var(--accent-soft); }
 tt-lab .inhabitants code { border: none; background: none; padding: 0; }
+
+/* chapter 13: the Subtyping tab and the store */
+tt-lab .termhead { font-weight: 600; font-size: 0.84rem; margin: 0.8rem 0 0.3rem; }
+tt-lab .subq { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.3rem 0; }
+tt-lab .subq label { display: flex; align-items: center; gap: 0.3rem; flex: 1 1 14rem; }
+tt-lab .subq input { flex: 1; min-width: 0; font-family: var(--mono, monospace); font-size: 0.85rem; padding: 0.25rem 0.4rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; }
+tt-lab .store { margin: 0.3em 0; font-size: 0.88rem; }

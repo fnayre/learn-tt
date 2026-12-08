@@ -837,6 +837,115 @@ let sym = /\\A B. \\e:Eq A B. e [\\X. Eq X A] (refl [A])
 
 cast [Nat] [Nat] (sym [Nat] [Nat] (refl [Nat])) 5
 `),
+
+  // ---------- chapter 13: subtyping ----------
+  // (an example whose id contains "-bad" is meant to be rejected by the type checker)
+  ex('sub', 'sb-points', 'Points with more fields', `
+-- getx only needs an x. With subsumption, it accepts
+-- any record that has one, whatever else it has.
+let getx = \\p:{x: Nat}. p.x
+let point = {x = 1, y = 2}
+let pixel = {x = 3, y = 4, on = true}
+getx pixel
+`),
+  ex('sub', 'sb-depth', 'Fields with more fields', `
+-- Depth: a field can have a subtype of the field's type.
+-- Permutation: the order of the fields doesn't matter.
+let start = \\seg:{from: {x: Nat}}. seg.from.x
+start {to = {x = 9, y = 9}, from = {x = 1, y = 2}}
+`),
+  ex('sub', 'sb-arrow', 'Functions as arguments', `
+type Point = {x: Nat, y: Nat}
+-- measure needs a function that can take points.
+let measure = \\f:Point -> Nat. f {x = 3, y = 4}
+-- getx takes anything with an x: it asks for less, so it will do.
+let getx = \\p:{x: Nat}. p.x
+measure getx
+`),
+  ex('sub', 'sb-arrow-bad', 'Asking for too much', `
+-- measure promises to pass records with an x, and nothing else.
+let measure = \\f:{x: Nat} -> Nat. f {x = 3}
+-- gety needs a y: it can't be used where any {x: Nat} may come.
+let gety = \\p:{x: Nat, y: Nat}. p.y
+measure gety
+`),
+  ex('sub', 'sb-join', 'Two branches, one type', `
+-- The if has the join of its branches' types: the fields both have.
+let p = if iszero 0 then {x = 1, y = 2} else {x = 3, on = true}
+
+-- For functions, the join takes the meet of the arguments:
+-- the result must accept what both branches accept.
+let f = if iszero 1 then (\\a:{x: Nat}. a.x) else (\\b:{y: Nat}. b.y)
+f {x = p.x, y = 5}
+`),
+  ex('sub', 'sb-top', 'Top', `
+-- Every type is a subtype of Top. A list of anything:
+-- but a value of type Top can't be used for anything.
+let things = {first = 0, second = true, third = \\x:Nat. x}
+let forget = \\t:{first: Top, second: Top}. t
+forget things
+`),
+  ex('sub', 'sb-counter', 'A counter in a cell', `
+-- ref allocates a cell, ! reads it, := writes it.
+-- Use the Run tab and watch the store μ.
+let counter = \\u:Unit.
+  let c = ref 0 in
+  {inc = \\u:Unit. c := succ !c, get = \\u:Unit. !c}
+
+let o = counter unit in
+  let a = o.inc unit in
+  let b = o.inc unit in
+  o.get unit
+`),
+  ex('sub', 'sb-alias', 'Two names, one cell', `
+-- r and s are aliases: two names for the same location.
+-- Writing through one changes what the other reads.
+let r = ref {x = 1, y = 2} in
+  let s = r in
+  let u = s := {x = 5, y = 6} in
+  (!r).x
+`),
+  ex('sub', 'sb-ref-bad', 'A cell of points is not a cell of {x: Nat}', `
+-- References are invariant: Ref S <: Ref T only when S and T are
+-- subtypes of each other. Otherwise, writing through s could store
+-- a record without y in a cell that r promises has one.
+let r = ref {x = 1, y = 2} in
+  let s = r as Ref {x: Nat} in
+  s
+`),
+  ex('sub', 'sb-getset-bad', 'A cell as a getter and a setter', `
+type Pt = {x: Nat, y: Nat}
+-- A cell is a getter and a setter. The type of what it holds
+-- appears on the right of an arrow (get) and on the left (set).
+let cell = \\r:Ref Pt. {get = \\u:Unit. !r, set = \\p:Pt. r := p}
+
+-- Reading only: the getter's result can be seen at a supertype.
+let reader = \\r:Ref Pt. cell r as {get: Unit -> {x: Nat}}
+-- Writing only: the setter's argument can be seen at a subtype.
+let writer = \\r:Ref Pt. cell r as {set: {x: Nat, y: Nat, z: Bool} -> Unit}
+-- Both: neither works. Pt is invariant in this type.
+let both = \\r:Ref Pt. cell r as {get: Unit -> {x: Nat}, set: {x: Nat} -> Unit}
+`),
+  ex('sub', 'sb-bounded', 'Keeping the extra fields', `
+-- Subsumption forgets: id's result is only a {x: Nat}.
+let id = \\p:{x: Nat}. p
+-- A bound keeps them: X is any subtype of {x: Nat}, and the result is an X.
+let idb = /\\X <: {x: Nat}. \\p:X. p
+-- The body can still use p.x, since X <: {x: Nat}.
+let bump = /\\X <: {x: Nat}. \\p:X. {old = p, x = succ p.x}
+
+let pt = {x = 1, y = true}
+{a = (idb [{x: Nat, y: Bool}] pt).y, b = (bump [{x: Nat, y: Bool}] pt).old.y}
+`),
+  ex('sub', 'sb-ghelli', 'A question with no answer', `
+-- ¬S is written forall Z <: S. Z, and T = ∀X0. ¬(∀X1 <: X0. ¬X1):
+type T = forall X0. forall W <: (forall X1 <: X0. forall Z <: X1. Z). W
+
+-- In the Subtyping tab, ask whether
+--   forall X0 <: T. X0  <:  forall X0 <: T. forall X1 <: X0. forall Z <: X1. Z
+-- with the kernel rule, then with the full rule.
+let nothing = unit
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

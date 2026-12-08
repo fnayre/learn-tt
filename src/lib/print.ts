@@ -1,6 +1,6 @@
 // Pretty-printing with minimal parentheses.
 
-import { type Kind, type Path, type Term, type Type, numeralValue, typeEq } from './syntax';
+import { type Kind, type Path, type Term, type Type, numeralValue, toSub, typeEq } from './syntax';
 
 /** A kind: * and K₁ ⇒ K₂ (chapter 12), with ⇒ associating to the right. */
 export function printKind(k: Kind, ascii = false): string {
@@ -17,6 +17,7 @@ export function typeChildren(T: Type): Type[] {
     case 'Record': return T.fields.map((f) => f.type);
     case 'Forall': case 'Exists': case 'TyLam': return [T.body];
     case 'TyApp': return [T.fn, T.arg];
+    case 'Ref': return [T.arg];
     default: return [];
   }
 }
@@ -48,6 +49,7 @@ function renderType(t: Type, ascii: boolean, mark?: number[]): string {
       case 'Sum': s = go(t.left, 2, [...path, 0]) + ' + ' + go(t.right, 1, [...path, 1]); p = 1; break;
       case 'Prod': s = go(t.left, 3, [...path, 0]) + times + go(t.right, 2, [...path, 1]); p = 2; break;
       case 'TyApp': s = go(t.fn, 3, [...path, 0]) + ' ' + go(t.arg, 4, [...path, 1]); p = 3; break;
+      case 'Ref': s = 'Ref ' + go(t.arg, 4, [...path, 0]); p = 3; break;
       case 'Record': return `{${t.fields.map((f, i) => `${f.label}: ${go(f.type, 0, [...path, i])}`).join(', ')}}`;
       case 'Var': case 'Alias': return t.name;
       case 'Kind': return printKind(t.kind, ascii);
@@ -55,9 +57,10 @@ function renderType(t: Type, ascii: boolean, mark?: number[]): string {
         // ∀X Y. T: consecutive binders are grouped (unless one of them is marked). Like λ, they extend as far right as possible.
         const binders = [t];
         let b = t.body, bpath = [...path, 0];
-        while (b.tag === t.tag && !(mark && mark.length === bpath.length && mark.every((x, i) => x === bpath[i]))) { binders.push(b); b = b.body; bpath = [...bpath, 0]; }
+        while (b.tag === t.tag && !(t.tag === 'Forall' && (t.bound || (b as typeof t).bound)) && !(mark && mark.length === bpath.length && mark.every((x, i) => x === bpath[i]))) { binders.push(b); b = b.body; bpath = [...bpath, 0]; }
         const q = t.tag === 'Forall' ? (ascii ? 'forall ' : '∀') : t.tag === 'Exists' ? (ascii ? 'exists ' : '∃') : (ascii ? '\\' : 'λ');
-        s = `${q}${binderList(binders, ascii)}. ${go(b, 0, bpath)}`; p = 0; break;
+        const bound = t.tag === 'Forall' && t.bound ? ` <: ${go(t.bound, 0, [...path, -1])}` : '';
+        s = `${q}${binderList(binders, ascii)}${bound}. ${go(b, 0, bpath)}`; p = 0; break;
       }
       default: return t.tag;
     }
@@ -80,8 +83,9 @@ export function foldAliases(T: Type, aliases: readonly { name: string; type: Typ
   switch (T.tag) {
     case 'Arrow': return { tag: 'Arrow', from: foldAliases(T.from, aliases), to: foldAliases(T.to, aliases) };
     case 'Prod': case 'Sum': return { tag: T.tag, left: foldAliases(T.left, aliases), right: foldAliases(T.right, aliases) };
-    case 'Forall': case 'Exists': case 'TyLam': return { ...T, body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
+    case 'Forall': case 'Exists': case 'TyLam': return { ...T, ...(T.tag === 'Forall' && T.bound ? { bound: foldAliases(T.bound, aliases) } : {}), body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
     case 'TyApp': return { tag: 'TyApp', fn: foldAliases(T.fn, aliases), arg: foldAliases(T.arg, aliases) };
+    case 'Ref': return { tag: 'Ref', arg: foldAliases(T.arg, aliases) };
     case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: foldAliases(f.type, aliases) })) };
     default: return T;
   }
@@ -177,7 +181,11 @@ function render(t: Term, opts: PrintOptions): string {
       case 'Unit': return 'unit';
       case 'Pair': return `(${go(t.fst, 0, [...path, 0])}, ${go(t.snd, 0, [...path, 1])})`;
       case 'Record': return `{${t.fields.map((f, i) => `${f.label} = ${go(f.term, 0, [...path, i])}`).join(', ')}}`;
-      case 'Proj': return `${go(t.arg, 2, [...path, 0])}.${t.label}`;
+      case 'Proj': {
+        // (!r).x: without parentheses, !r.x would read the field x of r
+        const a = go(t.arg, 2, [...path, 0]);
+        return t.arg.tag === 'Deref' ? `(${a}).${t.label}` : `${a}.${t.label}`;
+      }
       case 'Fst': case 'Snd': case 'Fix': case 'CallCC': case 'Abort': {
         const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])}`;
         return prec > 1 ? `(${s})` : s;
@@ -199,8 +207,9 @@ function render(t: Term, opts: PrintOptions): string {
         // ΛX. ΛY. t is printed ΛX Y. t
         const params: { name: string; kind?: Kind }[] = [{ name: t.param, kind: t.kind }];
         let body = t.body, bodyPath = [...path, 0];
-        while (body.tag === 'TAbs' && !isMark(bodyPath)) { params.push({ name: body.param, kind: body.kind }); body = body.body; bodyPath = [...bodyPath, 0]; }
-        const s = `${opts.ascii ? '/\\' : 'Λ'}${binderList(params, !!opts.ascii)}. ${go(body, 0, bodyPath)}`;
+        while (body.tag === 'TAbs' && !t.bound && !body.bound && !isMark(bodyPath)) { params.push({ name: body.param, kind: body.kind }); body = body.body; bodyPath = [...bodyPath, 0]; }
+        const bound = t.bound ? ` <: ${printType(t.bound, opts.ascii)}` : '';
+        const s = `${opts.ascii ? '/\\' : 'Λ'}${binderList(params, !!opts.ascii)}${bound}. ${go(body, 0, bodyPath)}`;
         return prec > 0 ? `(${s})` : s;
       }
       case 'Pack': {
@@ -215,6 +224,21 @@ function render(t: Term, opts: PrintOptions): string {
         const s = `${go(t.fn, 1, [...path, 0])} [${printType(t.arg, opts.ascii)}]`;
         return prec > 1 ? `(${s})` : s;
       }
+      // chapter 13: ascription and references. := and as extend to the right, like λ.
+      case 'Ascribe': {
+        const s = `${go(t.arg, 1, [...path, 0])} as ${printType(t.ann, opts.ascii)}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'Assign': {
+        const s = `${go(t.target, 1, [...path, 0])} := ${go(t.value, 0, [...path, 1])}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'Ref': {
+        const s = `ref ${go(t.arg, 2, [...path, 0])}`;
+        return prec > 1 ? `(${s})` : s;
+      }
+      case 'Deref': return `!${go(t.arg, 2, [...path, 0])}`;
+      case 'Loc': return `l${toSub(t.n)}`;
       case 'Succ': case 'Pred': case 'IsZero': {
         const n = numeralValue(t);
         if (n !== null) return String(n);
@@ -239,9 +263,15 @@ export function printMarked(t: Term, path: Path, opts: PrintOptions = {}): { tex
   return { text: s.replace(OPEN, '').replace(CLOSE, ''), start, end: end - 1 };
 }
 
+/** Chapter 13: a store μ, as l₀ ↦ v₀, l₁ ↦ v₁, … */
+export function printStore(store: readonly Term[]): string {
+  return store.map((v, i) => `l${toSub(i)} ↦ ${print(v)}`).join(', ');
+}
+
 export function printContext(ctx: readonly (readonly [string, Type])[]): string {
   // a type variable bound by Λ (chapter 9) is shown alone, or with its kind if it is not * (chapter 12)
-  return ctx.map(([x, t]) => t.tag === 'Kind' ? (t.kind.tag === 'Star' ? x : `${x} :: ${printKind(t.kind)}`) : `${x}:${printType(t)}`).join(', ');
+  // chapter 13: a bounded type variable is shown with its bound, X <: T
+  return ctx.map(([x, t]) => t.tag === 'Kind' ? (t.bound ? `${x} <: ${printType(t.bound)}` : t.kind.tag === 'Star' ? x : `${x} :: ${printKind(t.kind)}`) : `${x}:${printType(t)}`).join(', ');
 }
 
 /** Printed text with nested marked regions (see `printSegments`). */

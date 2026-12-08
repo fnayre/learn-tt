@@ -14,7 +14,14 @@ export type BugId =
   | 'no-pred-zero'
   | 'fst-returns-snd'
   | 'if-swapped'
-  | 'app-by-name';
+  | 'app-by-name'
+  // chapter 13: subtyping
+  | 'ref-covariant'
+  | 'arrow-bivariant'
+  | 'rcd-missing'
+  | 'tapp-unbounded'
+  | 'arrow-invariant'
+  | 'if-top';
 
 export type Bugs = ReadonlySet<BugId>;
 export const NO_BUGS: Bugs = new Set();
@@ -23,7 +30,7 @@ export interface Bug {
   id: BugId;
   /** Which rule changes. */
   rule: string;
-  kind: 'typing' | 'evaluation';
+  kind: 'typing' | 'evaluation' | 'subtyping';
   /** The modified rule, in KaTeX. */
   tex: string;
   /** In words. */
@@ -135,4 +142,70 @@ export const BUGS: Bug[] = [
   },
 ];
 
-export const bugById = (id: string) => BUGS.find((b) => b.id === id);
+/** Chapter 13: wrong subtyping rules, for the "break it" game at the sub level. */
+export const SUB_BUGS: Bug[] = [
+  {
+    id: 'ref-covariant',
+    rule: 'S-Ref',
+    kind: 'subtyping',
+    tex: String.raw`\dfrac{S <: T}{\mathsf{Ref}\ S <: \mathsf{Ref}\ T}`,
+    description: 'References are covariant, like Java’s arrays and TypeScript’s: a cell of points can be used as a cell of anything less precise.',
+    safe: false,
+    counterexample: 'let r = ref {x = 1, y = 2} in\n  let s = r as Ref {x: Nat} in\n  let u = s := {x = 5} in\n  (!r).y',
+    breaks: 'preservation',
+    explanation: 's and r are the same cell. Preservation fails as soon as the location takes the place of s: the term then writes a {x: Nat} into a cell of type {x: Nat, y: Nat}, and has no type. Run on anyway, and the write stores a record without y in a cell whose type promises one: the store no longer matches its typing, and reading the cell through r gets stuck. Java checks every write into an array at run time, and throws ArrayStoreException; TypeScript doesn’t check.',
+  },
+  {
+    id: 'arrow-bivariant',
+    rule: 'S-Arrow',
+    kind: 'subtyping',
+    tex: String.raw`\dfrac{T_1 <: S_1 \ \textsf{or}\ {\color{red}S_1 <: T_1} \qquad S_2 <: T_2}{S_1 \to S_2 <: T_1 \to T_2}`,
+    description: 'Function parameters are bivariant: either direction will do, as for TypeScript’s methods.',
+    safe: false,
+    counterexample: 'let f = (\\p:{x: Nat, y: Nat}. p.y) as {x: Nat} -> Nat in\n  f {x = 0}',
+    breaks: 'preservation',
+    explanation: 'A function that needs points, with x and y, now passes for one that accepts anything with an x. Preservation fails once the ascription is gone: the function is applied to a record that is not a point, and p.y gets stuck.',
+  },
+  {
+    id: 'rcd-missing',
+    rule: 'S-Rcd',
+    kind: 'subtyping',
+    tex: String.raw`\dfrac{\text{for each } l_i \text{ of the right side that the left side has, } S_i <: T_i}{\{k_j : S_j\} <: \{l_i : T_i\}}`,
+    description: 'Width subtyping works in both directions: a record may be used where more fields are expected.',
+    safe: false,
+    counterexample: '({x = 0} as {x: Nat, y: Nat}).y',
+    breaks: 'preservation',
+    explanation: 'The type promises a field that the value doesn’t have. Preservation fails when the ascription is removed: {x = 0}.y has no type, and it is stuck. Width subtyping is safe in one direction only: forgetting fields, never inventing them.',
+  },
+  {
+    id: 'tapp-unbounded',
+    rule: 'T-TApp',
+    kind: 'typing',
+    tex: String.raw`\dfrac{\Gamma \vdash t : \forall X <: B.\ T}{\Gamma \vdash t\ [U] : [X := U]\,T}`,
+    description: 'A polymorphic function can be applied to any type, even one that is not below its bound.',
+    safe: false,
+    counterexample: '(/\\X <: {x: Nat}. \\r:X. succ r.x) [Bool] true',
+    breaks: 'preservation',
+    explanation: 'The body was checked assuming X <: {x: Nat}, so it may project .x from a value of type X. Instantiating X with Bool breaks that assumption: preservation fails at E-TAppTAbs, and true.x is stuck.',
+  },
+  {
+    id: 'arrow-invariant',
+    rule: 'S-Arrow',
+    kind: 'subtyping',
+    tex: String.raw`\dfrac{T_1 <: S_1 \quad {\color{red}S_1 <: T_1} \quad S_2 <: T_2}{S_1 \to S_2 <: T_1 \to T_2}`,
+    description: 'Function parameters are invariant: they must be subtypes in both directions.',
+    safe: true,
+    explanation: 'Still safe. The rule only accepts fewer programs than the correct one: every subtyping it allows, the real rule allows too. Safety can only break when a rule accepts more.',
+  },
+  {
+    id: 'if-top',
+    rule: 'T-If',
+    kind: 'typing',
+    tex: String.raw`\dfrac{\Gamma \vdash t_1 : \mathsf{Bool} \quad \Gamma \vdash t_2 : T_2 \quad \Gamma \vdash t_3 : T_3 \quad T_2 \neq T_3}{\Gamma \vdash \mathsf{if}\ t_1\ \mathsf{then}\ t_2\ \mathsf{else}\ t_3 : {\color{red}\mathsf{Top}}}`,
+    description: 'When the two branches have different types, the if has type Top, instead of their join.',
+    safe: true,
+    explanation: 'Still safe: Top is a supertype of both branches, so subsumption justifies it. It’s just useless, since nothing can be done with a value of type Top. The join is the most precise type that is still safe.',
+  },
+];
+
+export const bugById = (id: string) => BUGS.find((b) => b.id === id) ?? SUB_BUGS.find((b) => b.id === id);

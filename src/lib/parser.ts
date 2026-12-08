@@ -38,6 +38,13 @@
 //   type Pair A B = T          a type definition with parameters: Pair = λA B. T
 // Kinds are * and K -> K (or K => K, K ⇒ K). Type definitions stay names in the program.
 //
+// The `sub` level of chapter 13 is the stlc level with unit, records, let and fix, plus:
+//   Top                       the supertype of every type
+//   t as T                    ascription: t, seen as having type T
+//   ref t   !t   t := u       references: allocate, read, write; the type Ref T
+//   /\X <: T. t   t [T]       bounded quantification, of type  forall X <: T. U  (no bound: <: Top)
+//   type Point = {x: Nat}     an abbreviation for a closed type, as at the systemf level
+//
 // The `ml` level of chapter 8 is the data level without records, where annotations are
 // optional: `\x. t`, and `inl t`, `inr t` without `as`. Annotations may name type
 // variables 'a, 'b, …, which stand for unknown types to infer.
@@ -62,10 +69,13 @@ const KEYWORDS: Record<Level, Set<string>> = {
   ml: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix']),
   systemf: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'forall', 'exists', 'type', 'eq']),
   fomega: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'forall', 'exists', 'type', 'eq']),
+  sub: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'in', 'fix', 'ref', 'as', 'forall', 'type']),
 };
 
 /** System F and Fω. */
 const isF = (level: Level) => level === 'systemf' || level === 'fomega';
+/** Levels with type abstraction Λ and type application t [T]. */
+const hasTAbs = (level: Level) => isF(level) || level === 'sub';
 
 /** The keywords of a level (for syntax highlighting). */
 export const keywordsOf = (level: Level): ReadonlySet<string> => KEYWORDS[level];
@@ -88,9 +98,15 @@ function tokenize(src: string, level: Level): Token[] {
       const num = /^[0-9]+/.exec(s.slice(i));
       if (num) { tok('num', num[0]); continue; }
       if (s.startsWith('->', i)) { tok('sym', '->'); continue; }
+      if (level === 'sub') {
+        if (s.startsWith('<:', i)) { tok('sym', '<:'); continue; }
+        if (c === '≤') { toks.push({ kind: 'sym', text: '<:', line: ln + 1, col: i }); i++; continue; }
+        if (s.startsWith(':=', i)) { tok('sym', ':='); continue; }
+        if (c === '!') { tok('sym', '!'); continue; }
+      }
       if (level === 'fomega' && s.startsWith('::', i)) { tok('sym', '::'); continue; }
-      if (isF(level) && (s.startsWith('/\\', i) || c === 'Λ')) { toks.push({ kind: 'sym', text: 'Λ', line: ln + 1, col: i }); i += c === 'Λ' ? 1 : 2; continue; }
-      if (isF(level) && c === '∀') { toks.push({ kind: 'kw', text: 'forall', line: ln + 1, col: i }); i++; continue; }
+      if (hasTAbs(level) && (s.startsWith('/\\', i) || c === 'Λ')) { toks.push({ kind: 'sym', text: 'Λ', line: ln + 1, col: i }); i += c === 'Λ' ? 1 : 2; continue; }
+      if (hasTAbs(level) && c === '∀') { toks.push({ kind: 'kw', text: 'forall', line: ln + 1, col: i }); i++; continue; }
       if (isF(level) && c === '∃') { toks.push({ kind: 'kw', text: 'exists', line: ln + 1, col: i }); i++; continue; }
       if (s.startsWith('/\\', i)) { toks.push({ kind: 'sym', text: '*', line: ln + 1, col: i }); i += 2; continue; }
       if (s.startsWith('\\/', i)) { toks.push({ kind: 'sym', text: '+', line: ln + 1, col: i }); i += 2; continue; }
@@ -136,7 +152,9 @@ class Parser {
   /** Pairs, sums, unit and let. */
   private get data() { return this.level === 'data' || this.level === 'logic' || this.level === 'control' || this.level === 'ml' || isF(this.level); }
   /** Records (fix is in the unary keywords of each level). */
-  private get records() { return this.level === 'data' || this.level === 'control' || isF(this.level); }
+  private get records() { return this.level === 'data' || this.level === 'control' || isF(this.level) || this.level === 'sub'; }
+  /** Chapter 13: let, unit and fix without pairs and sums; ascription, references and bounded ∀. */
+  private get sub() { return this.level === 'sub'; }
   /** Propositions: type variables, ~, Empty and absurd. */
   private get logic() { return this.level === 'logic' || this.level === 'control'; }
 
@@ -152,6 +170,15 @@ class Parser {
       this.tbound.length -= bs.length;
       return bs.reduceRight<Type>((body, { name, kind }) => tag === 'TyLam' ? { tag, name, kind, body }
         : kind.tag === 'Star' ? { tag, name, body } : { tag, name, kind, body }, body);
+    }
+    if (this.sub && this.is('forall')) {
+      this.next();
+      const { names, bound } = this.boundedBinders();
+      this.expect('.', "'.' after the type variables");
+      this.tbound.push(...names);
+      const body = this.type();
+      this.tbound.length -= names.length;
+      return names.reduceRight<Type>((b, name) => bound ? { tag: 'Forall', name, bound, body: b } : { tag: 'Forall', name, body: b }, body);
     }
     if (this.level === 'systemf' && (this.is('forall') || this.is('exists'))) {
       const tag = this.next().text === 'forall' ? 'Forall' : 'Exists';
@@ -187,6 +214,15 @@ class Parser {
     const t = this.peek();
     if (t.kind === 'ident') return /^[A-Z]/.test(t.text);
     return this.is('(') || (this.is('{') && this.toks[this.i + 1]?.text !== '*');
+  }
+
+  /** Chapter 13: the binders of ∀ and Λ: X Y (each <: Top), or one variable with a bound, X <: T. */
+  boundedBinders(): { names: string[]; bound?: Type } {
+    const names = [this.typeVarName()];
+    if (this.is('<:')) { this.next(); return { names, bound: this.type() }; }
+    while (this.peek().kind === 'ident') names.push(this.typeVarName());
+    if (this.is('<:')) this.fail('only one type variable can have a bound: write forall X <: T. forall Y <: U. …');
+    return { names };
   }
 
   /** Fω: kind := * | kind -> kind | (kind). Also written =>, ⇒. */
@@ -235,14 +271,21 @@ class Parser {
     if (this.is('(')) { this.next(); const ty = this.type(); this.expect(')'); return ty; }
     if (t.kind === 'ident' && t.text === 'Bool') { this.next(); return Bool; }
     if (t.kind === 'ident' && t.text === 'Nat') { this.next(); return Nat; }
-    if (this.data && t.kind === 'ident' && t.text === 'Unit') { this.next(); return Unit; }
+    if ((this.data || this.sub) && t.kind === 'ident' && t.text === 'Unit') { this.next(); return Unit; }
     if (this.level === 'ml' && t.kind === 'ident' && t.text.startsWith("'")) { this.next(); return tvar(t.text); }
     if (this.level === 'fomega' && t.kind === 'ident' && /^[A-Z]/.test(t.text) && !['Bool', 'Nat', 'Unit'].includes(t.text)) {
       this.next();
       return this.aliases.has(t.text) && !this.tbound.includes(t.text) ? { tag: 'Alias', name: t.text } : tvar(t.text);
     }
     if (this.level === 'fomega' && (this.is('forall') || this.is('exists') || this.is('\\'))) return this.type();
-    if (this.level === 'systemf' && t.kind === 'ident' && /^[A-Z]/.test(t.text) && !['Bool', 'Nat', 'Unit'].includes(t.text)) {
+    if (this.sub && t.kind === 'ident' && t.text === 'Top') { this.next(); return { tag: 'Top' }; }
+    if (this.sub && t.kind === 'ident' && t.text === 'Ref') {
+      this.next();
+      if (!this.startsTypeArg()) this.fail(`'Ref' needs the type of what the cell holds, e.g. Ref Nat`);
+      return { tag: 'Ref', arg: this.atype() };
+    }
+    if (this.sub && this.is('forall')) return this.type();
+    if ((this.level === 'systemf' || this.sub) && t.kind === 'ident' && /^[A-Z]/.test(t.text) && !['Bool', 'Nat', 'Unit'].includes(t.text)) {
       this.next();
       const alias = this.aliases.get(t.text);
       return alias && !this.tbound.includes(t.text) ? alias : tvar(t.text);
@@ -269,7 +312,8 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const all = this.level === 'fomega' ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, …, forall X. T, exists X. T, type operators \\X. T and their applications F T'
+    const all = this.sub ? 'Bool, Nat, Unit, Top, T -> U, records {x: T, …}, Ref T, type variables X, Y, … and forall X <: T. U'
+      : this.level === 'fomega' ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, …, forall X. T, exists X. T, type operators \\X. T and their applications F T'
       : this.level === 'systemf' ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, …, forall X. T and exists X. T'
       : this.records ? 'Bool, Nat, Unit, T -> U, T * U, T + U and records {x: T, …}'
       : this.level === 'ml' ? "Bool, Nat, Unit, T -> U, T * U, T + U and type variables 'a, 'b, …"
@@ -279,11 +323,17 @@ class Parser {
   }
 
   // term := λ binders . term | if term then term else term | application
+  /** Chapter 13: can an argument of Ref start here? */
+  private startsTypeArg(): boolean {
+    const t = this.peek();
+    return t.kind === 'ident' || this.is('(') || this.is('{');
+  }
+
   /** A type variable's name: capitalized. */
   typeVarName(): string {
     const t = this.peek();
     const x = this.ident('a type variable');
-    if (!/^[A-Z]/.test(x) || ['Bool', 'Nat', 'Unit'].includes(x)) this.fail(`type variables are capitalized names like X or A ('${x}')`, t);
+    if (!/^[A-Z]/.test(x) || ['Bool', 'Nat', 'Unit', 'Top', 'Ref'].includes(x)) this.fail(`type variables are capitalized names like X or A ('${x}')`, t);
     return x;
   }
 
@@ -297,13 +347,24 @@ class Parser {
       if (this.is('case')) return this.caseOf();
       if (this.is('inl') || this.is('inr') || this.is('absurd')) return this.injection();
     }
+    if (this.sub) {
+      if (this.is('let')) return this.letIn();
+      return this.subTail(this.application());
+    }
     return this.application();
+  }
+
+  /** Chapter 13: t as T (repeatable), then t := u. Both extend as far right as possible. */
+  private subTail(t: Term): Term {
+    while (this.is('as')) { this.next(); t = { tag: 'Ascribe', arg: t, ann: this.type() }; }
+    if (this.is(':=')) { this.next(); return { tag: 'Assign', target: t, value: this.term() }; }
+    return t;
   }
 
   /** Terms that extend as far to the right as possible; allowed as the last argument of an application. */
   private startsOpenTerm(): boolean {
     if (isF(this.level) && this.is('{') && this.toks[this.i + 1]?.text === '*') return true;
-    return this.is('\\') || this.is('Λ') || this.is('if') || (this.data && ['let', 'case', 'inl', 'inr', 'absurd'].some((k) => this.is(k)));
+    return this.is('\\') || this.is('Λ') || this.is('if') || (this.data && ['let', 'case', 'inl', 'inr', 'absurd'].some((k) => this.is(k))) || (this.sub && this.is('let'));
   }
 
   /** {*T, t} as ∃X. U */
@@ -404,6 +465,14 @@ class Parser {
 
   private typeLambda(): Term {
     this.next();
+    if (this.sub) {
+      const { names, bound } = this.boundedBinders();
+      this.expect('.', "'.' after the type variables");
+      this.tbound.push(...names);
+      const body = this.term();
+      this.tbound.length -= names.length;
+      return names.reduceRight<Term>((b, param) => bound ? { tag: 'TAbs', param, bound, body: b } : { tag: 'TAbs', param, body: b }, body);
+    }
     if (this.level === 'fomega') {
       const bs = this.binders();
       this.expect('.', "'.' after the type variables");
@@ -434,7 +503,7 @@ class Parser {
   private application(): Term {
     let t = this.atom();
     for (;;) {
-      if (isF(this.level) && this.is('[')) {
+      if (hasTAbs(this.level) && this.is('[')) {
         this.next();
         const T = this.type();
         this.expect(']', "']' after the type argument");
@@ -449,7 +518,7 @@ class Parser {
     const t = this.peek();
     if (this.is('{') && this.toks[this.i + 1]?.text === '*') return false; // a package, which extends to the right
     if (t.kind === 'ident' || t.kind === 'num') return true;
-    const kws = this.level === 'control' ? ATOM_KEYWORDS_CONTROL : this.level === 'ml' ? ATOM_KEYWORDS_ML : isF(this.level) ? ATOM_KEYWORDS_F : this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
+    const kws = this.sub ? ATOM_KEYWORDS_SUB : this.level === 'control' ? ATOM_KEYWORDS_CONTROL : this.level === 'ml' ? ATOM_KEYWORDS_ML : isF(this.level) ? ATOM_KEYWORDS_F : this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
     return kws.some((k) => this.is(k));
   }
 
@@ -490,7 +559,12 @@ class Parser {
     }
     if (this.is('true')) { this.next(); return { tag: 'True' }; }
     if (this.is('false')) { this.next(); return { tag: 'False' }; }
-    if (this.data && this.is('unit')) { this.next(); return { tag: 'Unit' }; }
+    if ((this.data || this.sub) && this.is('unit')) { this.next(); return { tag: 'Unit' }; }
+    if (this.sub && this.is('!')) {
+      this.next();
+      if (!this.startsAtom()) this.fail("'!' needs an argument: the reference to read");
+      return { tag: 'Deref', arg: this.atom() };
+    }
     if (isF(this.level) && this.is('eq')) { this.next(); return { tag: 'PolyEq' }; }
     if (this.records && this.is('{')) {
       this.next();
@@ -506,7 +580,7 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const unary = this.level === 'control' ? UNARY_CONTROL : isF(this.level) ? UNARY_F : this.records || this.level === 'ml' ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
+    const unary = this.sub ? UNARY_SUB : this.level === 'control' ? UNARY_CONTROL : isF(this.level) ? UNARY_F : this.records || this.level === 'ml' ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
     for (const [kw, tag] of unary) {
       if (this.is(kw)) {
         this.next();
@@ -529,6 +603,8 @@ const ATOM_KEYWORDS_LOGIC = ['(', 'unit', 'fst', 'snd'];
 const ATOM_KEYWORDS_ML = [...ATOM_KEYWORDS, 'unit', 'fst', 'snd', 'fix'];
 const ATOM_KEYWORDS_F = [...ATOM_KEYWORDS, 'unit', '{', 'fst', 'snd', 'eq'];
 const UNARY_F = [...UNARY, ['fst', 'Fst'], ['snd', 'Snd']] as const;
+const UNARY_SUB = [...UNARY, ['fix', 'Fix'], ['ref', 'Ref']] as const;
+const ATOM_KEYWORDS_SUB = [...ATOM_KEYWORDS, 'unit', '{', 'fix', 'ref', '!'];
 
 function describe(t: Token): string {
   return t.kind === 'eof' ? 'the end of the input' : `'${t.text}'`;
@@ -609,7 +685,7 @@ export function parseProgram(src: string, level: Level, opts: { open?: boolean }
 
 /** Is this item, which starts with `let`, a `let x = t in u` expression rather than a definition? */
 function isLetIn(item: Token[], level: Level): boolean {
-  if (level !== 'data' && level !== 'logic' && level !== 'control' && level !== 'ml' && !isF(level)) return false;
+  if (level !== 'data' && level !== 'logic' && level !== 'control' && level !== 'ml' && level !== 'sub' && !isF(level)) return false;
   // A definition's `let` is matched by no `in`: count lets and ins at the item's top level.
   let depth = 0;
   for (const t of item) {
@@ -633,10 +709,11 @@ export function parseTerm(src: string, level: Level, opts: { open?: boolean } = 
 }
 
 /** Parse a type. Throws `ParseError`. */
-export function parseType(src: string, level: Level = 'stlc'): Type {
+export function parseType(src: string, level: Level = 'stlc', aliases: ReadonlyMap<string, Type> = new Map()): Type {
   const toks = tokenize(src, level);
   const end: Token = { kind: 'eof', text: '', line: 1, col: src.length };
-  const p = new Parser(toks, level, end);
+  const p = new Parser(toks, level, end, aliases);
+  if (p.atEnd()) throw new ParseError('expected a type', 1, 0);
   const t = p.type();
   if (!p.atEnd()) throw new ParseError(`unexpected ${describe(toks[p.i])}`, 1, toks[p.i].col);
   return t;

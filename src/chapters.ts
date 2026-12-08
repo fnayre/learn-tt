@@ -22,7 +22,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 10, part: III, slug: '10-parametricity', title: 'Parametricity', blurb: 'A polymorphic function can’t inspect its type argument, so its type alone tells you what it does: theorems for free.', ready: true },
   { n: 11, part: III, slug: '11-existentials', title: 'Existential types', blurb: 'Abstract data types, modules and interfaces, and information hiding, as a quantifier.', ready: true },
   { n: 12, part: III, slug: '12-kinds', title: 'Type operators and kinds', blurb: 'Fω: functions from types to types, kinds to keep them in check, and a λ-calculus one level up.', ready: true },
-  { n: 13, part: IV, slug: '13-subtyping', title: 'Subtyping', blurb: 'Subsumption, records, variance, and why TypeScript is unsound on purpose.', ready: false },
+  { n: 13, part: IV, slug: '13-subtyping', title: 'Subtyping', blurb: 'Subsumption, records, variance, and why TypeScript is unsound on purpose.', ready: true },
   { n: 14, part: IV, slug: '14-recursive', title: 'Recursive types', blurb: 'Lists and trees, μ-types, iso- versus equi-recursive types, and typing the Y combinator after all.', ready: false },
   { n: 15, part: IV, slug: '15-bidirectional', title: 'Bidirectional type checking', blurb: 'Checking and synthesis: how real type checkers are written, and where annotations are needed.', ready: false },
   { n: 16, part: V, slug: '16-pi-sigma', title: 'Types that depend on values', blurb: 'Π and Σ types, vectors that know their length, and predicate logic as types.', ready: false },

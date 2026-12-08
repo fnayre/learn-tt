@@ -19,11 +19,11 @@ const language = (level: Level) => StreamLanguage.define<null>({
     const word = stream.match(/^[A-Za-z_][A-Za-z0-9_']*/) as RegExpMatchArray | null;
     if (word) {
       if (keywordsOf(level).has(word[0])) return 'keyword';
-      if (level === 'logic' || level === 'control' || level === 'systemf' || level === 'fomega' ?  /^[A-Z]/.test(word[0]) : level !== 'untyped' && /^(Bool|Nat|Unit)$/.test(word[0])) return 'typeName';
+      if (level === 'logic' || level === 'control' || level === 'systemf' || level === 'fomega' || level === 'sub' ?  /^[A-Z]/.test(word[0]) : level !== 'untyped' && /^(Bool|Nat|Unit)$/.test(word[0])) return 'typeName';
       return 'variableName';
     }
     if (stream.match(/^[0-9]+/)) return 'number';
-    if (stream.match(/^(->|→|=>|⇒|\/\\|\\\/|[\\λΛ∀.:=*×+|,{}~¬∧∨[\]])/)) return 'operator';
+    if (stream.match(/^(->|→|=>|⇒|<:|:=|\/\\|\\\/|[\\λΛ∀.:=*×+|,{}~¬∧∨[\]!≤])/)) return 'operator';
     if ((level === 'logic' || level === 'control') && stream.match(/^[⊥⊤]/)) return 'typeName';
     stream.next();
     return null;

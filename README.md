@@ -25,7 +25,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 10 | Parametricity | ✅ |
 | 11 | Existential types | ✅ |
 | 12 | Type operators and kinds | ✅ |
-| 13–26 | Subtyping … beyond | planned (see PLAN.md) |
+| 13 | Subtyping | ✅ |
+| 14–26 | Recursive types … beyond | planned (see PLAN.md) |
 
 ## Development
 
@@ -46,7 +47,7 @@ Pushing to `main` deploys to GitHub Pages (`.github/workflows/deploy.yml`).
 ```
 src/lib/              the languages, framework-free TypeScript with tests
   syntax.ts           terms and types, free variables, capture-avoiding substitution, α-equivalence
-  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic / control / ml / systemf / fomega
+  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic / control / ml / systemf / fomega / sub
   print.ts            pretty-printer with minimal parentheses
   eval.ts             small-step evaluation with named rules, four strategies, δ-steps
   church.ts           reading back Church numerals and booleans, de Bruijn indices
@@ -61,13 +62,14 @@ src/lib/              the languages, framework-free TypeScript with tests
   param.ts            free theorems and inhabitants of polymorphic types (chapter 10)
   exists.ts           encoding ∃ with ∀, and testing representation independence (chapter 11)
   kinds.ts            kinding, type normalization and equivalence, type steps (chapter 12)
+  subtype.ts          subtyping derivations (kernel and full F<:), joins and meets, checking with subsumption (chapter 13)
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
   lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify / Erase /
-                      Free theorem / Inhabitants / Encode ∃ / Observe / Kinds / Type steps tabs
+                      Free theorem / Inhabitants / Encode ∃ / Observe / Kinds / Type steps / Subtyping tabs
   safety.ts           the soundness grid of chapter 1
   rules.ts            the rule game of chapter 3
-  breakit.ts          the "break it" game of chapter 4
+  breakit.ts          the "break it" game of chapters 4 and 13
   reduce.ts           the "any order" reduction widget of chapter 5
   prover.ts           the natural deduction prover of chapter 6
   tree.ts             derivation tree rendering

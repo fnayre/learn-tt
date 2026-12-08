@@ -94,6 +94,8 @@ export function kinding(T: Type, ctx: KCtx = [], defs: TypeDefs = new Map()): KD
         return node('K-App', f.to, ps);
       }
       case 'Kind': return fail('K-Base', 'a kind is not a type');
+      case 'Top': return node('K-Top', STAR);
+      case 'Ref': return proper('K-Ref', 'the contents of a reference', [T.arg]);
     }
   };
   return go(T, ctx);

@@ -9,6 +9,10 @@ export type Type =
   | { tag: 'Nat' }
   | { tag: 'Unit' }
   | { tag: 'Empty' }
+  /** chapter 13: the supertype of every type */
+  | { tag: 'Top' }
+  /** chapter 13: the type of a reference cell holding a T */
+  | { tag: 'Ref'; arg: Type }
   /** A type variable: in chapter 6, an atomic proposition A, B, … */
   | { tag: 'Var'; name: string }
   | { tag: 'Arrow'; from: Type; to: Type }
@@ -16,7 +20,7 @@ export type Type =
   | { tag: 'Sum'; left: Type; right: Type }
   | { tag: 'Record'; fields: { label: string; type: Type }[] }
   /** chapter 9: the polymorphic type ∀X. T, which binds X in T. Chapter 12: X has a kind (absent: *). */
-  | { tag: 'Forall'; name: string; body: Type; kind?: Kind }
+  | { tag: 'Forall'; name: string; body: Type; kind?: Kind; bound?: Type }
   /** chapter 11: the existential type ∃X. T, which binds X in T */
   | { tag: 'Exists'; name: string; body: Type; kind?: Kind }
   /** chapter 12: a type operator λX::K. T, a function from types to types */
@@ -25,8 +29,8 @@ export type Type =
   | { tag: 'TyApp'; fn: Type; arg: Type }
   /** chapter 12: a type defined by `type Name = T`, unfolded only when needed */
   | { tag: 'Alias'; name: string }
-  /** chapter 12: not a type. The entry X::K of a type variable in a context. */
-  | { tag: 'Kind'; kind: Kind };
+  /** chapter 12: not a type. The entry X::K of a type variable in a context; chapter 13: X <: bound. */
+  | { tag: 'Kind'; kind: Kind; bound?: Type };
 
 /** Kinds (chapter 12): * is the kind of the types of values, K₁ ⇒ K₂ the kind of type operators. */
 export type Kind = { tag: 'Star' } | { tag: 'KArrow'; from: Kind; to: Kind };
@@ -67,7 +71,7 @@ export type Term =
   | { tag: 'CallCC'; arg: Term }
   | { tag: 'Abort'; arg: Term; ann: Type }
   // chapter 9: System F. ΛX. t abstracts over a type, t [T] applies to a type.
-  | { tag: 'TAbs'; param: string; body: Term; kind?: Kind }
+  | { tag: 'TAbs'; param: string; body: Term; kind?: Kind; bound?: Type }
   | { tag: 'TApp'; fn: Term; arg: Type }
   // chapter 10: a primitive that is not part of System F. `eq [T] a b` compares two values of
   // any type, like OCaml's polymorphic (=): it looks at its arguments, which breaks parametricity.
@@ -75,7 +79,15 @@ export type Term =
   // chapter 11: existential types. {*T, t} as ∃X. U packs the witness type T with t : [X := T] U;
   // let {X, x} = t in u opens a package: X is a new abstract type and x : U.
   | { tag: 'Pack'; witness: Type; arg: Term; ann: Type }
-  | { tag: 'Unpack'; tyName: string; name: string; value: Term; body: Term };
+  | { tag: 'Unpack'; tyName: string; name: string; value: Term; body: Term }
+  // chapter 13: ascription t as T, and references. A location only appears during evaluation;
+  // it carries the type of its cell (the store typing Σ(l)), so that intermediate terms can be typed.
+  | { tag: 'Ascribe'; arg: Term; ann: Type }
+  // `ann` on ref t is the type of the new cell, which the type checker can fill in (see subtype.ts).
+  | { tag: 'Ref'; arg: Term; ann?: Type }
+  | { tag: 'Deref'; arg: Term }
+  | { tag: 'Assign'; target: Term; value: Term }
+  | { tag: 'Loc'; n: number; ann?: Type };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).
@@ -91,10 +103,13 @@ export type Term =
  * - `fomega`: System Fω (chapter 12): the systemf level, plus type operators λX. T, their
  *   application F T, kinds (X::K on the binders of λ, ∀, ∃ and Λ), and `type` definitions with
  *   parameters, which stay as names in the program and are unfolded by the type checker.
+ * - `sub`: subtyping (chapter 13): booleans, naturals, unit, records, `let` and `fix`, the type Top,
+ *   ascription `t as T`, references (`ref t`, `!t`, `t := u`, the type Ref T), and bounded
+ *   quantification: ΛX <: T. t, t [T] and ∀X <: T. U (kernel F<:).
  * - `ml`: the core of ML (chapter 8): `data` without records, where type annotations are
  *   optional and types are inferred; annotations may use type variables 'a, 'b, ….
  */
-export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf' | 'fomega';
+export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf' | 'fomega' | 'sub';
 
 // ---------- constructors ----------
 
@@ -102,6 +117,7 @@ export const Bool: Type = { tag: 'Bool' };
 export const Nat: Type = { tag: 'Nat' };
 export const Unit: Type = { tag: 'Unit' };
 export const Empty: Type = { tag: 'Empty' };
+export const Top: Type = { tag: 'Top' };
 export const tvar = (name: string): Type => ({ tag: 'Var', name });
 export const arrow = (from: Type, to: Type): Type => ({ tag: 'Arrow', from, to });
 export const prod = (left: Type, right: Type): Type => ({ tag: 'Prod', left, right });
@@ -144,11 +160,13 @@ function typeEqIn(a: Type, b: Type, ea: Map<string, number>, eb: Map<string, num
   switch (a.tag) {
     case 'Forall': case 'Exists': case 'TyLam': {
       if (b.tag !== a.tag || !kindEq(a.kind, (b as typeof a).kind)) return false;
+      if (a.tag === 'Forall' && !boundEq(a.bound, (b as typeof a).bound, (x, y) => typeEq(x, y))) return false;
       return typeEqIn(a.body, (b as typeof a).body, new Map(ea).set(a.name, depth), new Map(eb).set((b as typeof a).name, depth), depth + 1);
     }
     case 'TyApp': return b.tag === 'TyApp' && typeEq(a.fn, b.fn) && typeEq(a.arg, b.arg);
     case 'Alias': return b.tag === 'Alias' && a.name === b.name;
     case 'Kind': return b.tag === 'Kind' && kindEq(a.kind, b.kind);
+    case 'Ref': return b.tag === 'Ref' && typeEq(a.arg, b.arg);
     case 'Arrow': return b.tag === 'Arrow' && typeEq(a.from, b.from) && typeEq(a.to, b.to);
     case 'Prod': case 'Sum': return b.tag === a.tag && typeEq(a.left, b.left) && typeEq(a.right, b.right);
     case 'Record': // records are equal when they have the same fields in the same order
@@ -163,6 +181,11 @@ function typeEqIn(a: Type, b: Type, ea: Map<string, number>, eb: Map<string, num
   }
 }
 
+/** Two bounds of ∀ (chapter 13), where no bound means Top. */
+function boundEq(a: Type | undefined, b: Type | undefined, eq: (x: Type, y: Type) => boolean): boolean {
+  return eq(a ?? Top, b ?? Top);
+}
+
 // ---------- type variables and type substitution (chapter 9) ----------
 
 /** The free type variables of a type. */
@@ -172,8 +195,11 @@ export function ftvType(T: Type, out = new Set<string>(), bound: ReadonlySet<str
     case 'Arrow': ftvType(T.from, out, bound); ftvType(T.to, out, bound); break;
     case 'Prod': case 'Sum': ftvType(T.left, out, bound); ftvType(T.right, out, bound); break;
     case 'Record': for (const f of T.fields) ftvType(f.type, out, bound); break;
-    case 'Forall': case 'Exists': case 'TyLam': ftvType(T.body, out, new Set([...bound, T.name])); break;
+    case 'Forall': case 'Exists': case 'TyLam':
+      if (T.tag === 'Forall' && T.bound) ftvType(T.bound, out, bound);
+      ftvType(T.body, out, new Set([...bound, T.name])); break;
     case 'TyApp': ftvType(T.fn, out, bound); ftvType(T.arg, out, bound); break;
+    case 'Ref': ftvType(T.arg, out, bound); break;
   }
   return out;
 }
@@ -185,8 +211,9 @@ function typeNamesIn(T: Type, out: Set<string>): Set<string> {
     case 'Arrow': typeNamesIn(T.from, out); typeNamesIn(T.to, out); break;
     case 'Prod': case 'Sum': typeNamesIn(T.left, out); typeNamesIn(T.right, out); break;
     case 'Record': for (const f of T.fields) typeNamesIn(f.type, out); break;
-    case 'Forall': case 'Exists': case 'TyLam': out.add(T.name); typeNamesIn(T.body, out); break;
+    case 'Forall': case 'Exists': case 'TyLam': out.add(T.name); if (T.tag === 'Forall' && T.bound) typeNamesIn(T.bound, out); typeNamesIn(T.body, out); break;
     case 'TyApp': typeNamesIn(T.fn, out); typeNamesIn(T.arg, out); break;
+    case 'Ref': typeNamesIn(T.arg, out); break;
   }
   return out;
 }
@@ -204,19 +231,23 @@ export function substTy(T: Type, X: string, U: Type, fvU: ReadonlySet<string> = 
     case 'Prod': case 'Sum': return { tag: T.tag, left: substTy(T.left, X, U, fvU), right: substTy(T.right, X, U, fvU) };
     case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: substTy(f.type, X, U, fvU) })) };
     case 'Forall': case 'Exists': case 'TyLam': {
-      if (T.name === X || !ftvType(T.body).has(X)) return T;
-      if (!fvU.has(T.name)) return { ...T, body: substTy(T.body, X, U, fvU) };
+      // chapter 13: the bound of ∀X <: B. T is outside the scope of X
+      const B = T.tag === 'Forall' && T.bound ? { bound: substTy(T.bound, X, U, fvU) } : {};
+      if (T.name === X || !ftvType(T.body).has(X)) return { ...T, ...B };
+      if (!fvU.has(T.name)) return { ...T, ...B, body: substTy(T.body, X, U, fvU) };
       const Y = freshTypeName(T.name, new Set([...fvU, ...typeNamesIn(T.body, new Set()), X]));
-      return { ...T, name: Y, body: substTy(substTy(T.body, T.name, tvar(Y)), X, U, fvU) };
+      return { ...T, ...B, name: Y, body: substTy(substTy(T.body, T.name, tvar(Y)), X, U, fvU) };
     }
     case 'TyApp': return { tag: 'TyApp', fn: substTy(T.fn, X, U, fvU), arg: substTy(T.arg, X, U, fvU) };
+    case 'Ref': return { tag: 'Ref', arg: substTy(T.arg, X, U, fvU) };
     default: return T;
   }
 }
 
 /** Every type variable name in the annotations of t, and those bound by Λ. */
 function typeNamesInTerm(t: Term, out: Set<string>): Set<string> {
-  if (t.tag === 'TAbs') out.add(t.param);
+  if (t.tag === 'TAbs') { out.add(t.param); if (t.bound) typeNamesIn(t.bound, out); }
+  if ((t.tag === 'Ascribe' || t.tag === 'Loc' || t.tag === 'Ref') && t.ann) typeNamesIn(t.ann, out);
   if (t.tag === 'TApp') typeNamesIn(t.arg, out);
   if (t.tag === 'Pack') { typeNamesIn(t.witness, out); typeNamesIn(t.ann, out); }
   if (t.tag === 'Unpack') out.add(t.tyName);
@@ -234,11 +265,15 @@ export function substTyInTerm(t: Term, X: string, U: Type, fvU: ReadonlySet<stri
       case 'Inl': case 'Inr': return { ...t, ann: t.ann && ty(t.ann), arg: go(t.arg) };
       case 'Absurd': case 'Abort': return { ...t, ann: ty(t.ann), arg: go(t.arg) };
       case 'TApp': return { tag: 'TApp', fn: go(t.fn), arg: ty(t.arg) };
+      case 'Ascribe': return { ...t, ann: ty(t.ann), arg: go(t.arg) };
+      case 'Loc': return t.ann ? { ...t, ann: ty(t.ann) } : t;
+      case 'Ref': return t.ann ? { ...t, ann: ty(t.ann), arg: go(t.arg) } : { ...t, arg: go(t.arg) };
       case 'TAbs': {
-        if (t.param === X) return t;
-        if (!fvU.has(t.param)) return { ...t, body: go(t.body) };
+        const B = t.bound ? { bound: ty(t.bound) } : {};
+        if (t.param === X) return { ...t, ...B };
+        if (!fvU.has(t.param)) return { ...t, ...B, body: go(t.body) };
         const Y = freshTypeName(t.param, new Set([...fvU, ...typeNamesInTerm(t.body, new Set()), X]));
-        return { ...t, param: Y, body: go(substTyInTerm(t.body, t.param, tvar(Y))) };
+        return { ...t, ...B, param: Y, body: go(substTyInTerm(t.body, t.param, tvar(Y))) };
       }
       case 'Pack': return { tag: 'Pack', witness: ty(t.witness), arg: go(t.arg), ann: ty(t.ann) };
       case 'Unpack': {
@@ -263,7 +298,9 @@ export function children(t: Term): Term[] {
     case 'Lam': return [t.body];
     case 'App': return [t.fn, t.arg];
     case 'If': return [t.cond, t.then, t.else];
-    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': case 'CallCC': case 'Abort': case 'Pack': return [t.arg];
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': case 'CallCC': case 'Abort': case 'Pack':
+    case 'Ascribe': case 'Ref': case 'Deref': return [t.arg];
+    case 'Assign': return [t.target, t.value];
     case 'TAbs': return [t.body];
     case 'TApp': return [t.fn];
     case 'Pair': return [t.fst, t.snd];
@@ -280,8 +317,9 @@ export function withChildren(t: Term, kids: Term[]): Term {
     case 'Lam': return { ...t, body: kids[0] };
     case 'App': return { tag: 'App', fn: kids[0], arg: kids[1] };
     case 'If': return { tag: 'If', cond: kids[0], then: kids[1], else: kids[2] };
-    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': case 'CallCC': return { tag: t.tag, arg: kids[0] };
-    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': case 'Pack': return { ...t, arg: kids[0] };
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': case 'CallCC': case 'Deref': return { tag: t.tag, arg: kids[0] };
+    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': case 'Pack': case 'Ascribe': case 'Ref': return { ...t, arg: kids[0] };
+    case 'Assign': return { tag: 'Assign', target: kids[0], value: kids[1] };
     case 'Pair': return { tag: 'Pair', fst: kids[0], snd: kids[1] };
     case 'Case': return { ...t, scrut: kids[0], left: kids[1], right: kids[2] };
     case 'Record': return { tag: 'Record', fields: t.fields.map((f, i) => ({ label: f.label, term: kids[i] })) };
@@ -449,6 +487,8 @@ function sameNode(a: Term, b: Term): boolean {
     case 'Proj': return a.label === (b as typeof a).label;
     case 'TApp': return typeEq(a.arg, (b as typeof a).arg);
     case 'TAbs': return a.param === (b as typeof a).param;
+    case 'Ascribe': return typeEq(a.ann, (b as typeof a).ann);
+    case 'Loc': return a.n === (b as typeof a).n;
     case 'Pack': return typeEq(a.witness, (b as typeof a).witness) && typeEq(a.ann, (b as typeof a).ann);
     case 'Unpack': return a.tyName === (b as typeof a).tyName;
     case 'Record': {
@@ -475,6 +515,7 @@ export function erase(t: Term): Term {
     case 'Inl': case 'Inr': return { tag: t.tag, arg: erase(t.arg), ann: null };
     // a package is its implementation; opening one is a let
     case 'Pack': return erase(t.arg);
+    case 'Ascribe': return erase(t.arg);
     case 'Unpack': return { tag: 'Let', name: t.name, value: erase(t.value), body: erase(t.body) };
     default: return withChildren(t, children(t).map(erase));
   }

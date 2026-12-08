@@ -4,8 +4,9 @@
 import { deBruijn, readBack } from '../lib/church';
 import { type Defs, type Run, type Strategy, STRATEGIES, isFull, run } from '../lib/eval';
 import { EXAMPLES, exampleById, type Example } from '../lib/examples';
-import { type Program, tryParse } from '../lib/parser';
-import { foldAliases, print, printKind, printMarked, printProp, printType, printTypeMarked } from '../lib/print';
+import { ParseError, type Program, parseType, tryParse } from '../lib/parser';
+import { foldAliases, print, printKind, printMarked, printProp, printStore, printType, printTypeMarked } from '../lib/print';
+import { type SubDerivation, checkProgramSub, isSubtype, join, meet, subsumptions, subtype } from '../lib/subtype';
 import { type TypeDef, type TypeStep, checkTypeDefs, defsMap, firstKindError, foldDefs, typeSteps } from '../lib/kinds';
 import { audit } from '../lib/soundness';
 import { inlineDefs, redexes } from '../lib/normalize';
@@ -18,14 +19,14 @@ import { EncodeError, encodeProgram, hasExists, observe, packageGroups } from '.
 import { freeTheorem, inhabitants, printFormula, testTheorem, whichInhabitant } from '../lib/param';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
-import { derivationView, kindingView, renderTree, stepView } from './tree';
+import { derivationView, kindingView, renderTree, stepView, subView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe' | 'kinds' | 'tysteps';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe', kinds: 'Kinds', tysteps: 'Type steps' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe' | 'kinds' | 'tysteps' | 'subtype';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe', kinds: 'Kinds', tysteps: 'Type steps', subtype: 'Subtyping' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
   logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'], ml: ['types', 'unify', 'tree', 'run'],
-  systemf: ['run', 'types', 'tree', 'erase'], fomega: ['run', 'types', 'tree', 'kinds'],
+  systemf: ['run', 'types', 'tree', 'erase'], fomega: ['run', 'types', 'tree', 'kinds'], sub: ['run', 'types', 'tree', 'subtype'],
 };
 
 /** How each kind of detour looks in logic, for the Normalize tab. */
@@ -44,6 +45,7 @@ const CANONICAL: Record<Type['tag'], string> = {
   Bool: 'true or false', Nat: 'a numeral', Unit: 'unit', Arrow: 'a λ-abstraction', Prod: 'a pair of values',
   Sum: 'inl or inr of a value', Record: 'a record of values', Forall: 'a type abstraction ΛX. t', Exists: 'a package {*T, v} as ∃X. U', Empty: 'impossible: no value has type Empty', Var: 'whatever the variable stands for',
   TyLam: 'nothing: a type operator is not a type of values', TyApp: 'whatever the type computes to', Alias: 'whatever its definition says', Kind: 'nothing: a kind is not a type',
+  Top: 'any value at all', Ref: 'a location l',
 };
 
 const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
@@ -96,6 +98,9 @@ class Lab extends HTMLElement {
   private unify: { c: Constraints; s: Solution } | null = null;
   /** The equation whose origin is highlighted in the Unify tab (an index into the constraints). */
   private unifyPick = -1;
+  /** Chapter 13: which subsumption of the program the Subtyping tab shows, and the user's own question S <: T. */
+  private subPick = -1;
+  private subQuery = { S: '{x: Nat, y: Nat} -> {x: Nat}', T: '{x: Nat} -> Top', full: false };
   private timer: number | undefined;
   private tabBar!: HTMLElement;
   private controls!: HTMLElement;
@@ -108,6 +113,10 @@ class Lab extends HTMLElement {
     this.tabs = (this.dataset.tabs?.split(',') as Tab[] | undefined) ?? DEFAULT_TABS[this.level];
     this.tab = (this.dataset.tab as Tab) ?? this.tabs[0];
     this.strategy = (this.dataset.strategy as Strategy) ?? (this.level === 'untyped' ? 'normal' : 'cbv');
+    if (this.dataset.query) {
+      const [S, T = 'Top'] = this.dataset.query.split('|').map((x) => x.trim());
+      this.subQuery = { S, T, full: false };
+    }
     // An explicit list wins; a single `example` shows just that one (no picker);
     // only a Lab with neither falls back to every example of its level.
     const ids = this.dataset.examples?.split(',') ?? (this.dataset.example ? [this.dataset.example] : undefined);
@@ -172,9 +181,10 @@ class Lab extends HTMLElement {
       this.editor.decorate(ann, new Map([[res.error.line, 'cm-line-error']]));
     } else {
       this.program = res.program;
-      const typed = this.level === 'fomega' || (this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit', 'observe'].some((t) => this.tabs.includes(t as Tab)));
+      const typed = this.level === 'fomega' || this.level === 'sub' || (this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit', 'observe'].some((t) => this.tabs.includes(t as Tab)));
       this.typeDefs = this.level === 'fomega' ? checkTypeDefs(res.program) : [];
       this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program)
+        : this.level === 'sub' ? checkProgramSub(res.program)
         : this.level === 'fomega' ? checkProgram(res.program, undefined, { closedTypes: true, typeDefs: defsMap(this.typeDefs) })
         : checkProgram(res.program, undefined, { closedTypes: this.level === 'systemf' });
       const ann = new Map<number, Annotation>();
@@ -197,6 +207,7 @@ class Lab extends HTMLElement {
       }
       this.editor.decorate(ann, lines);
       if (this.treeItem >= this.checked.length) this.treeItem = -1;
+      this.subPick = -1;
     }
     this.render();
   }
@@ -234,6 +245,7 @@ class Lab extends HTMLElement {
       case 'observe': return this.renderObserve();
       case 'kinds': return this.renderKinds();
       case 'tysteps': return this.renderTypeSteps();
+      case 'subtype': return this.renderSubtype();
     }
   }
 
@@ -272,8 +284,12 @@ class Lab extends HTMLElement {
 
     const cur = this.pos === 0 ? this.program!.main!.term : r.steps[this.pos - 1].after;
     const next = r.steps[this.pos];
+    const store = this.pos === 0 ? undefined : r.steps[this.pos - 1].store;
+    const storeLine = () => this.level === 'sub' && h('p', { class: 'store' }, h('span', { class: 'muted' }, 'store μ: '), store?.length ? h('code', {}, printStore(store)) : h('span', { class: 'muted' }, 'empty'));
     if (next) {
       this.panel.append(termView(cur, next.path));
+      const sl = storeLine();
+      if (sl) this.panel.append(sl);
       const chain = h('p', { class: 'next-step' }, h('span', { class: 'muted' }, 'next step: '), h('span', { class: 'rulechain' }, next.rules.join(' ← ')));
       if (next.unfolded) chain.append(h('span', { class: 'muted' }, `  (unfold the definition of ${next.unfolded})`));
       for (const rn of next.renamings) chain.append(h('span', { class: 'rename' }, `  rename ${rn.from} to ${rn.to} to avoid capture`));
@@ -285,6 +301,8 @@ class Lab extends HTMLElement {
       this.panel.append(why);
     } else {
       this.panel.append(termView(cur, r.outcome === 'stuck' ? r.stuckAt : null, 'stuck'));
+      const sl = storeLine();
+      if (sl) this.panel.append(sl);
       this.panel.append(this.outcomeLine(r));
     }
 
@@ -429,6 +447,10 @@ class Lab extends HTMLElement {
       this.panel.append(h('p', { class: 'hint' }, logic
         ? 'A proof in natural deduction: each line is a proposition, proved from the ones above it by the named rule. Tick the box to see the same tree as a typing derivation.'
         : 'The same tree as a typing derivation: erase the terms and rename the rules, and you get the proof.'));
+      return;
+    }
+    if (this.level === 'sub') {
+      this.panel.append(h('p', { class: 'hint' }, 'T-Sub marks each place where a term is used at a supertype of its type: an argument passed to a function, the branches of an if (at their join), a variable promoted to its bound. Its subtyping premise S <: T is folded: click ⋯ to see its derivation. Γ lists the type variables with their bounds, and the variables bound by λ. Click a judgment to fold it.'));
       return;
     }
     if (this.level === 'ml') {
@@ -892,6 +914,65 @@ class Lab extends HTMLElement {
     }
   }
 
+  // ---------- Subtyping: the subsumptions of the program, and S <: T for any two types (chapter 13) ----------
+
+  private renderSubtype() {
+    const uses: { label: string; d: SubDerivation }[] = [];
+    for (const it of this.checked) {
+      for (const u of subsumptions(it.derivation)) {
+        uses.push({ label: `${it.name ?? 'the result'}: ${clip(print(u.term))}`, d: u.d });
+      }
+    }
+    const aliases = new Map((this.program?.types ?? []).map((t) => [t.name, t.type]));
+    if (uses.length) {
+      const pick = this.subPick >= 0 && this.subPick < uses.length ? this.subPick : Math.max(0, uses.findIndex((u) => u.d.ok !== true));
+      this.panel.append(h('p', { class: 'termhead' }, `Where this program uses subsumption (${uses.length})`));
+      const list = h('ul', { class: 'types-list' });
+      for (const [i, u] of uses.entries()) {
+        const li = h('li', { class: i === pick ? 'picked' : '' },
+          h('code', {}, printType(this.fold(u.d.sub))), h('span', { class: 'j-turn' }, ' <: '), h('code', {}, printType(this.fold(u.d.sup))), ' ',
+          u.d.ok === true ? h('span', { class: 'good' }, '✓') : h('span', { class: 'bad' }, '✗'), ' ', h('span', { class: 'muted small' }, u.label));
+        li.addEventListener('click', () => { this.subPick = i; this.render(); });
+        li.style.cursor = 'pointer';
+        list.append(li);
+      }
+      this.panel.append(list, h('div', { class: 'dt-scroll' }, renderTree(subView(uses[pick].d, false, true, this.fold))));
+    } else {
+      this.panel.append(h('p', { class: 'hint' }, 'This program never uses subsumption: every term is used at exactly its own type.'));
+    }
+
+    // the reader's own question
+    const q = this.subQuery;
+    const inS = h('input', { type: 'text', value: q.S, 'aria-label': 'The subtype S', spellcheck: 'false' }) as HTMLInputElement;
+    const inT = h('input', { type: 'text', value: q.T, 'aria-label': 'The supertype T', spellcheck: 'false' }) as HTMLInputElement;
+    const full = h('input', { type: 'checkbox', ...(q.full ? { checked: '' } : {}) }) as HTMLInputElement;
+    const out = h('div', {});
+    const update = () => {
+      q.S = inS.value; q.T = inT.value; q.full = full.checked;
+      out.replaceChildren();
+      let S: Type, T: Type;
+      try { S = parseType(q.S, 'sub', aliases); T = parseType(q.T, 'sub', aliases); } catch (e) {
+        if (e instanceof ParseError) { out.append(h('p', { class: 'bad' }, e.message)); return; }
+        throw e;
+      }
+      const d = subtype(S, T, [], { full: q.full });
+      out.append(h('p', { class: `status ${d.ok ? 'good' : 'bad'}` }, d.ok === true ? 'S <: T' : d.ok === false ? 'S is not a subtype of T' : 'No answer: the search gave up'));
+      out.append(h('div', { class: 'dt-scroll' }, renderTree(subView(d, false, true, this.fold, d.ok === null ? 4 : undefined))));
+      if (d.ok === null) out.append(h('p', { class: 'hint' }, 'The derivation is folded after four levels: click ⋯ to unfold it further. Each S-All step checks the body under a bound taken from the right side, and S-TVar replaces a variable by its bound: the questions never get smaller.'));
+      const J = join(S, T), M = meet(S, T);
+      out.append(h('p', {}, h('span', { class: 'muted' }, 'join S ∨ T: '), h('code', {}, printType(this.fold(J))), h('span', { class: 'muted' }, '   meet S ∧ T: '),
+        M ? h('code', {}, printType(this.fold(M))) : h('span', { class: 'muted' }, 'none')));
+    };
+    inS.addEventListener('input', update);
+    inT.addEventListener('input', update);
+    full.addEventListener('change', update);
+    this.panel.append(h('p', { class: 'termhead' }, 'Ask your own: is S a subtype of T?'),
+      h('div', { class: 'subq' }, h('label', {}, 'S ', inS), h('span', { class: 'j-turn' }, '<:'), h('label', {}, 'T ', inT)),
+      h('label', { class: 'small' }, full, ' compare ∀ types with the full F<: rule (bounds contravariant)'), out,
+      h('p', { class: 'hint' }, 'The rules: S-Refl (a type is a subtype of itself), S-Top (everything is a subtype of Top), S-Arrow (contravariant in the argument, covariant in the result), S-Rcd (width, depth and permutation at once), S-Ref (invariant), S-TVar (a type variable is below its bound), S-All (∀ types). You can use the program’s type abbreviations.'));
+    update();
+  }
+
   // ---------- Safety: preservation and progress along the run ----------
 
   private renderSafety() {
@@ -899,7 +980,7 @@ class Lab extends HTMLElement {
       this.panel.append(h('p', { class: 'hint' }, 'Nothing to run: end the program with an expression.'));
       return;
     }
-    const a = audit(this.program, undefined, LIMITS);
+    const a = audit(this.program, undefined, LIMITS, this.level);
     if (a.verdict === 'ill-typed') {
       this.panel.append(h('p', { class: 'status bad' }, 'Ill typed'),
         h('p', { class: 'hint' }, `${a.error}. Type safety only speaks about well-typed programs: this one may or may not go wrong. Try the Run tab.`));
@@ -911,7 +992,7 @@ class Lab extends HTMLElement {
     for (let k = 0; k <= shown; k++) {
       const t = k === 0 ? this.program.main.term : r.steps[k - 1].after;
       const U = a.types[k];
-      const ok = !!U && printType(U) === printType(T);
+      const ok = !!U && (this.level === 'sub' ? isSubtype(U, T) : printType(U) === printType(T));
       let text = print(t);
       if (text.length > 110) text = text.slice(0, 107) + '…';
       rows.append(h('tr', {},
@@ -925,8 +1006,8 @@ class Lab extends HTMLElement {
       h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'rule'), h('th', {}, 'term'), h('th', {}, 'type'))), rows);
 
     const pres = a.brokenAt === null
-      ? h('p', {}, h('strong', {}, 'Preservation: '), `all ${n + 1} terms have type `, h('code', {}, printType(T)), '.')
-      : h('p', { class: 'bad' }, h('strong', {}, 'Preservation fails '), `at step ${a.brokenAt}.`);
+      ? h('p', {}, h('strong', {}, 'Preservation: '), `all ${n + 1} terms have type `, h('code', {}, printType(T)), this.level === 'sub' ? ', or a subtype of it, and the store stays well typed.' : '.')
+      : h('p', { class: 'bad' }, h('strong', {}, 'Preservation fails '), `at step ${a.brokenAt}`, a.storeError?.at === a.brokenAt ? `: ${a.storeError.message}.` : '.');
     let prog: HTMLElement;
     if (r.outcome === 'value') {
       prog = h('p', {}, h('strong', {}, 'Progress: '), 'the run ends with a value. As the canonical forms lemma predicts, a value of type ',
