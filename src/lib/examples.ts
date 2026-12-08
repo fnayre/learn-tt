@@ -648,25 +648,28 @@ let capped = {*Nat, {
     get = \\n:Nat. n}} as Counter
 `),
   ex('systemf', 'ex-sets', 'Sets of numbers', `
-type NatSet = exists S. {empty: S, insert: Nat -> S -> S, member: Nat -> S -> Bool}
+type NatSet = exists S. {empty: S, insert: Nat -> S -> S, union: S -> S -> S, member: Nat -> S -> Bool}
 type List = forall R. (Nat -> R -> R) -> R -> R
 
 -- A set is its membership test. (eq [Nat] compares two numbers.)
 let fnset = {*Nat -> Bool, {
     empty = \\n:Nat. false,
     insert = \\n:Nat. \\s:Nat -> Bool. \\m:Nat. if eq [Nat] m n then true else s m,
+    union = \\s:Nat -> Bool. \\t:Nat -> Bool. \\m:Nat. if s m then true else t m,
     member = \\n:Nat. \\s:Nat -> Bool. s n}} as NatSet
 
 -- A set is the list of its elements, as a Church list.
 let listset = {*List, {
     empty = /\\R. \\c:Nat -> R -> R. \\z:R. z,
     insert = \\x:Nat. \\l:List. /\\R. \\c:Nat -> R -> R. \\z:R. c x (l [R] c z),
+    union = \\l:List. \\k:List. /\\R. \\c:Nat -> R -> R. \\z:R. l [R] c (k [R] c z),
     member = \\x:Nat. \\l:List. l [Bool] (\\y:Nat. \\b:Bool. if eq [Nat] x y then true else b) false}} as NatSet
 
 -- A set remembers the last element inserted, if any.
 let lastset = {*Unit + Nat, {
     empty = inl unit as Unit + Nat,
     insert = \\n:Nat. \\s:Unit + Nat. inr n as Unit + Nat,
+    union = \\s:Unit + Nat. \\t:Unit + Nat. case t of inl u => s | inr m => t,
     member = \\n:Nat. \\s:Unit + Nat. case s of inl u => false | inr m => eq [Nat] n m}} as NatSet
 `),
   ex('systemf', 'ex-objects', 'Objects', `

@@ -89,7 +89,7 @@ This is what makes abstract types useful in practice. You can replace a list by 
 
 ## Abstract data types and objects
 
-A larger example: sets of numbers, with three implementations. A set is its membership test, a function $\mathsf{Nat} \to \mathsf{Bool}$; or the list of its elements, as a Church list; or, wrongly, just the last element inserted.
+A larger example: sets of numbers, with operations to insert a number, take the union of two sets, and test membership, in three implementations. A set is its membership test, a function $\mathsf{Nat} \to \mathsf{Bool}$; or the list of its elements, as a Church list; or, wrongly, just the last element inserted.
 
 <Lab level="systemf" tabs="observe,types" example="ex-sets" />
 
@@ -100,6 +100,7 @@ module type NATSET = sig
   type t                       (* X: abstract *)
   val empty : t
   val insert : int -> t -> t
+  val union : t -> t -> t
   val member : int -> t -> bool
 end
 
@@ -107,13 +108,18 @@ module FnSet : NATSET = struct
   type t = int -> bool         (* the witness *)
   let empty = fun _ -> false
   let insert n s = fun m -> m = n || s m
+  let union s s' = fun m -> s m || s' m
   let member n s = s n
 end
 ```
 
 Writing `FnSet : NATSET` hides the definition of `t`, like `as NatSet`. A module whose signature leaves out a type is how Haskell, OCaml, Rust and most other languages provide abstract types; Haskell does it by not exporting a type's constructors.
 
-Objects use $\exists$ differently. An abstract data type has one hidden type, shared by all its values: every set made by `fnset` is a function, and `insert` can take two of them apart. An **object** packs each value with its own operations, and can hide a different representation in each one:
+Objects use $\exists$ differently. The rules don't change: as in the previous section, a hidden type can only be used inside the `let` that opened its package, and two openings give two different types. What changes is *what goes in the package*.
+
+An abstract data type packs only the operations. The values sit outside the package: a client opens `fnset` once, as $S$, and every set it makes with `s.empty`, `s.insert` and `s.union` has that same type $S$. So `union` can take two sets, and its code, written for the witness $\mathsf{Nat} \to \mathsf{Bool}$, looks inside both. The cost is that every value has the same representation: a client of `fnset` can't mix in a set from `listset`.
+
+An **object** packs each value with its own operations. Every object is a package of its own, so it can hide a different representation:
 
 <Lab level="systemf" tabs="run,types" example="ex-objects" />
 
@@ -123,7 +129,7 @@ Objects use $\exists$ differently. An abstract data type has one hidden type, sh
 data Obj = forall x. Obj x (x -> x) (x -> Int)
 ```
 
-The price is that a method can't take *two* objects of the same class and look inside both: each one has its own hidden type. William Cook calls this the essential difference between objects and abstract data types (*On understanding data abstraction, revisited*, 2009).
+The price is the one the abstract data type didn't pay. A method can't take *two* objects and look inside both, as `union` does: each object is a separate package, opening two of them gives two different types $X$ and $Y$, and no operation takes both. The type $\mathsf{Obj}$ can't even say "an object of the same class as this one". So the same rule gives opposite trade-offs, depending on where the $\exists$ goes: around the operations, with many values sharing one hidden type, or around each value, with one hidden type each. William Cook calls this the essential difference between objects and abstract data types (*On understanding data abstraction, revisited*, 2009).
 
 ## Encoding ∃ with ∀
 
