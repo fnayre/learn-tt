@@ -29,6 +29,8 @@ export type Type =
   | { tag: 'TyApp'; fn: Type; arg: Type }
   /** chapter 12: a type defined by `type Name = T`, unfolded only when needed */
   | { tag: 'Alias'; name: string }
+  /** chapter 14: the recursive type μX. T, which binds X in T and stands for its own unfolding [X := μX. T] T */
+  | { tag: 'Mu'; name: string; body: Type }
   /** chapter 12: not a type. The entry X::K of a type variable in a context; chapter 13: X <: bound. */
   | { tag: 'Kind'; kind: Kind; bound?: Type };
 
@@ -87,7 +89,10 @@ export type Term =
   | { tag: 'Ref'; arg: Term; ann?: Type }
   | { tag: 'Deref'; arg: Term }
   | { tag: 'Assign'; target: Term; value: Term }
-  | { tag: 'Loc'; n: number; ann?: Type };
+  | { tag: 'Loc'; n: number; ann?: Type }
+  // chapter 14: iso-recursive types. fold t as μX. T turns a [X := μX. T] T into a μX. T; unfold undoes it.
+  | { tag: 'Fold'; arg: Term; ann: Type }
+  | { tag: 'Unfold'; arg: Term };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).
@@ -106,10 +111,12 @@ export type Term =
  * - `sub`: subtyping (chapter 13): booleans, naturals, unit, records, `let` and `fix`, the type Top,
  *   ascription `t as T`, references (`ref t`, `!t`, `t := u`, the type Ref T), and bounded
  *   quantification: ΛX <: T. t, t [T] and ∀X <: T. U (kernel F<:).
+ * - `rec`: recursive types (chapter 14): the `data` level, plus type variables, the types μX. T,
+ *   `fold t as T` and `unfold t`, and type abbreviations `type N = T`.
  * - `ml`: the core of ML (chapter 8): `data` without records, where type annotations are
  *   optional and types are inferred; annotations may use type variables 'a, 'b, ….
  */
-export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf' | 'fomega' | 'sub';
+export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf' | 'fomega' | 'sub' | 'rec';
 
 // ---------- constructors ----------
 
@@ -158,6 +165,8 @@ export function typeEq(a: Type, b: Type): boolean {
 function typeEqIn(a: Type, b: Type, ea: Map<string, number>, eb: Map<string, number>, depth: number): boolean {
   const typeEq = (x: Type, y: Type) => typeEqIn(x, y, ea, eb, depth);
   switch (a.tag) {
+    case 'Mu':
+      return b.tag === 'Mu' && typeEqIn(a.body, b.body, new Map(ea).set(a.name, depth), new Map(eb).set(b.name, depth), depth + 1);
     case 'Forall': case 'Exists': case 'TyLam': {
       if (b.tag !== a.tag || !kindEq(a.kind, (b as typeof a).kind)) return false;
       if (a.tag === 'Forall' && !boundEq(a.bound, (b as typeof a).bound, (x, y) => typeEq(x, y))) return false;
@@ -198,6 +207,7 @@ export function ftvType(T: Type, out = new Set<string>(), bound: ReadonlySet<str
     case 'Forall': case 'Exists': case 'TyLam':
       if (T.tag === 'Forall' && T.bound) ftvType(T.bound, out, bound);
       ftvType(T.body, out, new Set([...bound, T.name])); break;
+    case 'Mu': ftvType(T.body, out, new Set([...bound, T.name])); break;
     case 'TyApp': ftvType(T.fn, out, bound); ftvType(T.arg, out, bound); break;
     case 'Ref': ftvType(T.arg, out, bound); break;
   }
@@ -211,6 +221,7 @@ function typeNamesIn(T: Type, out: Set<string>): Set<string> {
     case 'Arrow': typeNamesIn(T.from, out); typeNamesIn(T.to, out); break;
     case 'Prod': case 'Sum': typeNamesIn(T.left, out); typeNamesIn(T.right, out); break;
     case 'Record': for (const f of T.fields) typeNamesIn(f.type, out); break;
+    case 'Mu': out.add(T.name); typeNamesIn(T.body, out); break;
     case 'Forall': case 'Exists': case 'TyLam': out.add(T.name); if (T.tag === 'Forall' && T.bound) typeNamesIn(T.bound, out); typeNamesIn(T.body, out); break;
     case 'TyApp': typeNamesIn(T.fn, out); typeNamesIn(T.arg, out); break;
     case 'Ref': typeNamesIn(T.arg, out); break;
@@ -230,6 +241,12 @@ export function substTy(T: Type, X: string, U: Type, fvU: ReadonlySet<string> = 
     case 'Arrow': return arrow(substTy(T.from, X, U, fvU), substTy(T.to, X, U, fvU));
     case 'Prod': case 'Sum': return { tag: T.tag, left: substTy(T.left, X, U, fvU), right: substTy(T.right, X, U, fvU) };
     case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: substTy(f.type, X, U, fvU) })) };
+    case 'Mu': {
+      if (T.name === X || !ftvType(T.body).has(X)) return T;
+      if (!fvU.has(T.name)) return { ...T, body: substTy(T.body, X, U, fvU) };
+      const Y = freshTypeName(T.name, new Set([...fvU, ...typeNamesIn(T.body, new Set()), X]));
+      return { ...T, name: Y, body: substTy(substTy(T.body, T.name, tvar(Y)), X, U, fvU) };
+    }
     case 'Forall': case 'Exists': case 'TyLam': {
       // chapter 13: the bound of ∀X <: B. T is outside the scope of X
       const B = T.tag === 'Forall' && T.bound ? { bound: substTy(T.bound, X, U, fvU) } : {};
@@ -247,7 +264,7 @@ export function substTy(T: Type, X: string, U: Type, fvU: ReadonlySet<string> = 
 /** Every type variable name in the annotations of t, and those bound by Λ. */
 function typeNamesInTerm(t: Term, out: Set<string>): Set<string> {
   if (t.tag === 'TAbs') { out.add(t.param); if (t.bound) typeNamesIn(t.bound, out); }
-  if ((t.tag === 'Ascribe' || t.tag === 'Loc' || t.tag === 'Ref') && t.ann) typeNamesIn(t.ann, out);
+  if ((t.tag === 'Ascribe' || t.tag === 'Loc' || t.tag === 'Ref' || t.tag === 'Fold') && t.ann) typeNamesIn(t.ann, out);
   if (t.tag === 'TApp') typeNamesIn(t.arg, out);
   if (t.tag === 'Pack') { typeNamesIn(t.witness, out); typeNamesIn(t.ann, out); }
   if (t.tag === 'Unpack') out.add(t.tyName);
@@ -265,7 +282,7 @@ export function substTyInTerm(t: Term, X: string, U: Type, fvU: ReadonlySet<stri
       case 'Inl': case 'Inr': return { ...t, ann: t.ann && ty(t.ann), arg: go(t.arg) };
       case 'Absurd': case 'Abort': return { ...t, ann: ty(t.ann), arg: go(t.arg) };
       case 'TApp': return { tag: 'TApp', fn: go(t.fn), arg: ty(t.arg) };
-      case 'Ascribe': return { ...t, ann: ty(t.ann), arg: go(t.arg) };
+      case 'Ascribe': case 'Fold': return { ...t, ann: ty(t.ann), arg: go(t.arg) };
       case 'Loc': return t.ann ? { ...t, ann: ty(t.ann) } : t;
       case 'Ref': return t.ann ? { ...t, ann: ty(t.ann), arg: go(t.arg) } : { ...t, arg: go(t.arg) };
       case 'TAbs': {
@@ -299,7 +316,7 @@ export function children(t: Term): Term[] {
     case 'App': return [t.fn, t.arg];
     case 'If': return [t.cond, t.then, t.else];
     case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': case 'CallCC': case 'Abort': case 'Pack':
-    case 'Ascribe': case 'Ref': case 'Deref': return [t.arg];
+    case 'Ascribe': case 'Ref': case 'Deref': case 'Fold': case 'Unfold': return [t.arg];
     case 'Assign': return [t.target, t.value];
     case 'TAbs': return [t.body];
     case 'TApp': return [t.fn];
@@ -317,8 +334,8 @@ export function withChildren(t: Term, kids: Term[]): Term {
     case 'Lam': return { ...t, body: kids[0] };
     case 'App': return { tag: 'App', fn: kids[0], arg: kids[1] };
     case 'If': return { tag: 'If', cond: kids[0], then: kids[1], else: kids[2] };
-    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': case 'CallCC': case 'Deref': return { tag: t.tag, arg: kids[0] };
-    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': case 'Pack': case 'Ascribe': case 'Ref': return { ...t, arg: kids[0] };
+    case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': case 'CallCC': case 'Deref': case 'Unfold': return { tag: t.tag, arg: kids[0] };
+    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': case 'Pack': case 'Ascribe': case 'Ref': case 'Fold': return { ...t, arg: kids[0] };
     case 'Assign': return { tag: 'Assign', target: kids[0], value: kids[1] };
     case 'Pair': return { tag: 'Pair', fst: kids[0], snd: kids[1] };
     case 'Case': return { ...t, scrut: kids[0], left: kids[1], right: kids[2] };
@@ -487,7 +504,7 @@ function sameNode(a: Term, b: Term): boolean {
     case 'Proj': return a.label === (b as typeof a).label;
     case 'TApp': return typeEq(a.arg, (b as typeof a).arg);
     case 'TAbs': return a.param === (b as typeof a).param;
-    case 'Ascribe': return typeEq(a.ann, (b as typeof a).ann);
+    case 'Ascribe': case 'Fold': return typeEq(a.ann, (b as typeof a).ann);
     case 'Loc': return a.n === (b as typeof a).n;
     case 'Pack': return typeEq(a.witness, (b as typeof a).witness) && typeEq(a.ann, (b as typeof a).ann);
     case 'Unpack': return a.tyName === (b as typeof a).tyName;
@@ -516,6 +533,8 @@ export function erase(t: Term): Term {
     // a package is its implementation; opening one is a let
     case 'Pack': return erase(t.arg);
     case 'Ascribe': return erase(t.arg);
+    // chapter 14: fold and unfold do nothing at run time
+    case 'Fold': case 'Unfold': return erase(t.arg);
     case 'Unpack': return { tag: 'Let', name: t.name, value: erase(t.value), body: erase(t.body) };
     default: return withChildren(t, children(t).map(erase));
   }

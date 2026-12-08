@@ -1,0 +1,186 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 14-recursive
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+
+The language of chapter 4 has pairs, sums and records, but no lists. A list of numbers is either empty, or a number followed by a list of numbers. Written with the types we have, that is an equation:
+
+$$
+\mathsf{NatList} = \mathsf{Unit} + \mathsf{Nat} \times \mathsf{NatList}
+$$
+
+No type of the simply typed λ-calculus solves it. Each type is a finite tree, and a solution would have to contain itself. Expand the equation, and the tree never ends:
+
+$$
+\mathsf{Unit} + \mathsf{Nat} \times (\mathsf{Unit} + \mathsf{Nat} \times (\mathsf{Unit} + \mathsf{Nat} \times \cdots))
+$$
+
+Lists, trees, abstract syntax trees, objects whose methods return objects: most data in real programs is recursive. This chapter adds one type former, $\mu$, which turns an equation like this into a type. It comes in two versions, iso-recursive and equi-recursive, which differ in how seriously they take the equals sign. Then recursive types give back something the simply typed λ-calculus took away: self-application, the Y combinator, and programs that never stop.
+
+## μ-types
+
+The type $\mu X.\ T$ is the solution of the equation $X = T$. Inside $T$, the variable $X$ stands for the whole type:
+
+$$
+\mathsf{NatList} = \mu L.\ \mathsf{Unit} + \mathsf{Nat} \times L
+\qquad
+\mathsf{Tree} = \mu T.\ \mathsf{Nat} + T \times T
+\qquad
+\mathsf{Stream} = \mu S.\ \mathsf{Unit} \to \mathsf{Nat} \times S
+$$
+
+Replacing $X$ by the whole type gives the **unfolding** of $\mu X.\ T$, $[X := \mu X.\ T]\,T$. The unfolding of $\mathsf{NatList}$ is $\mathsf{Unit} + \mathsf{Nat} \times \mathsf{NatList}$: the right-hand side of the equation we started with. Unfolding again and again gives the infinite tree, one level at a time. A μ-type is a finite way to write an infinite tree that repeats itself.
+
+Not every μ is a type. $\mu X.\ X$ unfolds to $\mu X.\ X$, and again, forever, without ever reaching a type constructor: it describes no tree at all. A μ-type must be **contractive**: its variable must appear under at least one $\to$, $\times$, $+$ or record. The Lab's checker rejects $\mu X.\ X$ (the last example in the menu below).
+
+## Iso-recursive types
+
+How do we use a value of type $\mathsf{NatList}$? We'd like to `case` on it, but `case` needs a sum, and $\mathsf{NatList}$ is a μ-type. The **iso-recursive** answer is to make the conversion explicit. A μ-type and its unfolding are different types, but **isomorphic**: two operations convert between them, and undo each other.
+
+$$
+\textsf{T-Fold}\ \dfrac{\Gamma \vdash t : [X := \mu X.\ T]\,T}{\Gamma \vdash \mathsf{fold}\ t\ \mathsf{as}\ \mu X.\ T : \mu X.\ T}
+\qquad
+\textsf{T-Unfold}\ \dfrac{\Gamma \vdash t : \mu X.\ T}{\Gamma \vdash \mathsf{unfold}\ t : [X := \mu X.\ T]\,T}
+$$
+
+`fold` builds a value of a recursive type, and `unfold` takes one apart. A folded value is a value, and unfolding it gives back what was folded:
+
+$$
+\textsf{E-UnfoldFold}\ \ \mathsf{unfold}\ (\mathsf{fold}\ v\ \mathsf{as}\ U) \longrightarrow v
+$$
+
+The Lab's rec level is the language of chapter 4 with μ-types, `fold`, `unfold`, and type abbreviations `type N = T`. Here are lists:
+
+<Lab level="rec" tabs="run,types,tree" example="rc-list" examples="rc-list,rc-tree,rc-loop-bad" />
+
+`nil` and `cons` each put an injection into a fold, and `sum` unfolds its argument before the `case`. In the Run tab, each `case unfold l` takes an E-UnfoldFold step, which removes a fold, and then an E-CaseInl or E-CaseInr step. Try removing the `unfold` from `sum`: the checker says that `case` needs a sum, and that $\mathsf{NatList}$ is a recursive type that has to be unfolded first.
+
+<Insight title="You have used iso-recursive types">
+In ML, Haskell, Rust or OCaml, a datatype declaration like `data List = Nil | Cons Int List` defines an iso-recursive type. The constructors `Nil` and `Cons` are `inl` and `inr` followed by `fold`, and pattern matching is `unfold` followed by `case`. You never write `fold` or `unfold`, because every recursive type has a name, and the constructors and patterns of that name do the conversions for you.
+</Insight>
+
+The same pattern gives trees, as in the menu above. It also gives **streams**, which are lists that never end. A stream is a function that waits for `unit` before it computes its head and the rest of the stream, so only the part that is asked for is ever built:
+
+<Lab level="rec" tabs="run,types" example="rc-stream" examples="rc-stream,rc-counter" />
+
+*Objects are recursive* shows where object types come from. The type of a counter mentions itself, since `inc` returns another counter. Object-oriented languages are full of recursive types: a class `Node` with a field `next: Node`, or an interface whose methods return `this`.
+
+## Equi-recursive types
+
+Why not just say that $\mathsf{NatList}$ *is* $\mathsf{Unit} + \mathsf{Nat} \times \mathsf{NatList}$? That's the **equi-recursive** approach. A μ-type is *equal* to its unfolding, both types stand for the same infinite tree, and `fold` and `unfold` disappear. The type checker can look inside a μ whenever a rule needs to:
+
+<Lab level="rec" tabs="types,tree,equiv,erase" example="rc-list-equi" mode="equi" examples="rc-list-equi,rc-list,rc-stream" />
+
+The menu at the top switches between iso- and equi-recursive types. Switch to iso-recursive types, and *Lists without fold and unfold* fails in three places. Switch back, and look at the derivation of `length`: where the checker looked inside $\mathsf{NatList}$, there is a premise $\mathsf{NatList} \equiv \mathsf{Unit} + \mathsf{Nat} \times \mathsf{NatList}$, folded under ⋯. The *Erase fold* tab goes the other way. It takes an iso-recursive program (pick *Lists of numbers*), removes every `fold` and `unfold`, and checks that the result is a well-typed equi-recursive program that computes the same value. At run time, `fold` and `unfold` do nothing at all.
+
+This convenience has a price, which the type checker pays. Is the type of a value equal to the type that's expected? With μ, the answer is no longer "are they written the same way?". The question becomes "are they the same infinite tree?":
+
+<Lab level="rec" tabs="equiv,types" example="rc-hungry-equi" mode="equi" query="mu H. Nat -> H | mu H. Nat -> Nat -> H" />
+
+A hungry function takes a number and returns another hungry function. $\mu H.\ \mathsf{Nat} \to H$ and $\mu H.\ \mathsf{Nat} \to \mathsf{Nat} \to H$ are written differently, but both are the infinite tree $\mathsf{Nat} \to \mathsf{Nat} \to \mathsf{Nat} \to \cdots$, so they are the same type. A checker can't compare two infinite trees node by node. The next section shows how it decides in finite time.
+
+## Coinduction in one page
+
+Here are the rules for $S \equiv T$ as the checker uses them. Two types written the same way are equal (Q-Refl). Two arrows are equal when their parts are (Q-Arrow), and likewise for $\times$, $+$ and records. A μ on either side can be unfolded (Q-MuL and Q-MuR):
+
+$$
+\textsf{Q-MuL}\ \dfrac{[X := \mu X.\ S]\,S \equiv T}{\mu X.\ S \equiv T}
+\qquad
+\textsf{Q-MuR}\ \dfrac{S \equiv [X := \mu X.\ T]\,T}{S \equiv \mu X.\ T}
+$$
+
+Try to prove $\mathsf{H}_1 \equiv \mathsf{H}_2$, for $\mathsf{H}_1 = \mu H.\ \mathsf{Nat} \to H$ and $\mathsf{H}_2 = \mu H.\ \mathsf{Nat} \to \mathsf{Nat} \to H$, with these rules alone. Unfold both sides, compare the arrows, unfold again, and you arrive back at the question $\mathsf{H}_1 \equiv \mathsf{H}_2$. Then the derivation goes on forever. With ordinary (inductive) rules, a derivation must be a finite tree, so this proves nothing.
+
+But read the rules **coinductively**, and an infinite derivation counts as a proof, as long as every step follows a rule. And this infinite derivation has a finite description: it repeats itself, so it is a cycle. The algorithm (Amadio and Cardelli's) finds the cycle. Each time it unfolds a μ to prove $S \equiv T$, it adds $S \equiv T$ to a set of **assumptions**. When it meets a goal that is already among its assumptions, it stops, with a success (Q-Assume). The goal it meets again is one it is still proving, further down the same derivation. In the Equivalence tab above, Q-Assume is the leaf at the top, marked *assumed below*.
+
+Assuming what you're trying to prove looks like circular reasoning. It is sound here because of the shape of the cycle. Between the assumption and its use, the derivation has gone through at least one constructor rule, like Q-Arrow. Each trip around the cycle checks one more level of the two infinite trees, and finds them equal there. Going around forever checks every level, and that's exactly what it means for two infinite trees to be equal. Contractiveness guarantees a constructor on every cycle. The search always ends, because unfolding a μ-type only ever produces finitely many different subterms, so finitely many different goals.
+
+<Insight title="Induction and coinduction">
+An inductive definition takes the *least* set closed under its rules: everything you can build in finitely many steps. A coinductive definition takes the *greatest* set consistent with its rules: everything you can't refute in finitely many steps. Two types are equal if no finite exploration finds a difference, which makes equality of infinite trees coinductive. The same split runs through data. A list is inductive: it is built in finitely many conses, and a function on lists can recurse on the tail and be sure it will stop. A stream is coinductive: it can only be observed, one element at a time, and it never runs out. In a language with general recursion, a single μ covers both. Languages for proofs keep them apart, as chapter 19 will show.
+</Insight>
+
+The Lab's two modes show the trade-off. Iso-recursive types cost annotations, and the checker never has to compare infinite trees. Equi-recursive types cost nothing in the program, and make the checker do the coinductive work above. They also make some type errors stranger, since an infinite type can now match where a finite one was meant. ML, Haskell and Rust use iso-recursive types, hidden behind datatype declarations. Structural type systems use equi-recursive types. In TypeScript, `interface List { head: number; tail: List | null }` is a recursive type, compared with others by structure. OCaml checks object types equi-recursively, and its `-rectypes` flag extends that to every type.
+
+## Typing the Y combinator
+
+In chapter 3, the simply typed λ-calculus could not type self-application $\lambda x.\ x\ x$. $x$ would need a type $A$ equal to $A \to B$, and no finite type is. In chapter 5, that was the reason every well-typed program stops. Now $A = A \to B$ is an equation, and μ solves it. A value of type
+
+$$
+D = \mu X.\ X \to X
+$$
+
+is a function from $D$ to $D$, so a term of type $D$ can be applied to itself. Every untyped λ-term becomes a well-typed term of type $D$, with an `unfold` before each application and a `fold` around each λ. So recursive types bring back $\Omega$, and it still runs forever:
+
+<Lab level="rec" tabs="run,types" example="rc-omega" examples="rc-omega,rc-fix" />
+
+*Recursion without fix* defines a fixed-point combinator without `fix`. It is the call-by-value version of Y, often called Z, typed with $A = \mu X.\ X \to \mathsf{Nat} \to \mathsf{Nat}$. With recursive types, `fix` is no longer a primitive: it is a definable function.
+
+This is the end of normalization. Chapter 5's proof breaks at the μ: its logical relation was defined by recursion on the structure of types, and the unfolding of a μ-type is bigger than the type itself. The culprit is the $X$ to the *left* of an arrow in $\mu X.\ X \to X$, a **negative occurrence**. In $\mathsf{NatList}$, $L$ only appears in **positive** positions: on the right of arrows, inside products and sums. Positive recursive types alone don't break normalization, provided programs only consume them by structural recursion, as with a fold over a list. Proof assistants allow only positive types, for this reason (chapter 19).
+
+<Exercise n="1" title="Unfoldings">
+Write the unfolding of each type, and say which are contractive: `mu X. Nat * X`, `mu X. mu Y. X -> Y`, `mu X. mu Y. Y`, `mu X. {head: Nat, tail: Unit -> X}`. Then check: is `mu X. Nat * X` equal to `Nat * (mu Y. Nat * Nat * Y)`? Ask the Equivalence tab.
+
+<Fragment slot="solution">
+`Nat × (μX. Nat × X)`. `μY. (μX. μY. X → Y) → Y`, which unfolds once more to `(μX. μY. X → Y) → μY. …`. `μY. Y` is not contractive: unfolding it never reaches a constructor. `{head: Nat, tail: Unit → μX. {…}}`, a stream as a record. All of them are contractive except `μX. μY. Y`. And yes, `μX. Nat × X ≡ Nat × (μY. Nat × Nat × Y)`: both are the infinite product `Nat × Nat × Nat × …`, a stream of numbers with no way to stop (and no values at all without laziness, since every value would be infinite).
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Append">
+Using the definitions of *Lists of numbers*, write `append : NatList → NatList → NatList`. Then write it again with equi-recursive types, without `fold` or `unfold`.
+
+<Fragment slot="solution">
+```
+let append = fix (\append:NatList -> NatList -> NatList. \l:NatList. \m:NatList.
+  case unfold l of
+    inl u => m
+  | inr p => cons (fst p) (append (snd p) m))
+```
+With equi-recursive types, replace `case unfold l of` by `case l of`, and use `nil` and `cons` written without `fold`, as in *Lists without fold and unfold*. The *Erase fold* tab does this conversion for you.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Trees with any number of children">
+Define a type of trees where each node has a number and a list of children (a "rose tree"). It needs two recursive types, one inside the other. Write the function that adds up all the numbers in such a tree.
+
+<Fragment slot="solution">
+`type Rose = mu R. Nat * (mu L. Unit + R * L)`. A node is a number and a list of `Rose`s. The list type is written inside, since it mentions `R`. Summing needs two mutually recursive functions, one for trees and one for lists of trees. With a single `fix`, define them together as a pair: `fix (\fs:(Rose -> Nat) * (Forest -> Nat). (λt. …, λl. …))`, where `Forest = mu L. Unit + Rose * L` is the type of the list of children, and each function calls the other through `fst fs` or `snd fs`.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Untyped terms, typed">
+Translate the untyped terms $\lambda x.\ x$, $\lambda f.\ \lambda x.\ f\ (f\ x)$ and $(\lambda x.\ x\ x)\ (\lambda y.\ y)$ to terms of type $D = \mu X.\ X \to X$, with iso-recursive types. Give a general rule for the translation. What happens to the translated program when the original gets stuck, or has a type error in the simply typed λ-calculus?
+
+<Fragment slot="solution">
+The translation $\lceil \cdot \rceil$: $\lceil x \rceil = x$, $\lceil \lambda x.\ t \rceil = \mathsf{fold}\ (\lambda x{:}D.\ \lceil t \rceil)\ \mathsf{as}\ D$, $\lceil t\ u \rceil = (\mathsf{unfold}\ \lceil t \rceil)\ \lceil u \rceil$. Every translated term has type $D$ when its free variables do. So $\lceil \lambda x.\ x \rceil = \mathsf{fold}\ (\lambda x{:}D.\ x)\ \mathsf{as}\ D$, and the third term is $(\mathsf{unfold}\ \lceil \lambda x.\ x\ x \rceil)\ \lceil \lambda y.\ y \rceil$. In a pure λ-calculus nothing can go wrong, since everything is a function. With numbers and booleans added, a term like `succ (λx. x)` has no translation: the universal type $D$ only contains functions. A language with dynamic types uses a bigger universal type, a sum of every kind of value, $\mu X.\ \mathsf{Nat} + \mathsf{Bool} + (X \to X)$, and then a type error becomes a `case` that finds the wrong injection. That is how a dynamically typed language is a statically typed language with a single type.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Why the cycle is enough">
+Prove $\mu X.\ \mathsf{Nat} \to X \equiv \mathsf{Nat} \to \mu Y.\ \mathsf{Nat} \to Y$ by hand with the Q-rules, and mark where Q-Assume applies. Then explain why the algorithm would be unsound without contractiveness, using $\mu X.\ X \equiv \mathsf{Nat}$.
+
+<Fragment slot="solution">
+Q-MuL assumes the goal and asks for $\mathsf{Nat} \to \mu X.\ \mathsf{Nat} \to X \equiv \mathsf{Nat} \to \mu Y.\ \mathsf{Nat} \to Y$. Q-Arrow splits it into $\mathsf{Nat} \equiv \mathsf{Nat}$ (Q-Refl) and $\mu X.\ \mathsf{Nat} \to X \equiv \mu Y.\ \mathsf{Nat} \to Y$. Q-MuL assumes that, and Q-MuR gives $\mathsf{Nat} \to \mu X.\ldots \equiv \mathsf{Nat} \to \mu Y.\ldots$ again. Q-Arrow then reaches $\mu X.\ldots \equiv \mu Y.\ldots$, which is an assumption: Q-Assume. Without contractiveness: Q-MuL on $\mu X.\ X \equiv \mathsf{Nat}$ assumes it and asks for its unfolding, $\mu X.\ X \equiv \mathsf{Nat}$, which is now an assumption. The "proof" is a cycle with no constructor on it, so it checked nothing. Every type would be "equal" to $\mu X.\ X$, and through it to every other type.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Benjamin C. Pierce, *Types and Programming Languages*: chapter 20, *Recursive Types* (iso- and equi-recursive types, and their uses), and chapter 21, *Metatheory of Recursive Types* (induction, coinduction, and the algorithms for equivalence and subtyping).
+- Roberto Amadio and Luca Cardelli, *Subtyping Recursive Types* (1993): the algorithm with assumptions, for subtyping, which the Lab uses for equality. The "Amber rule" compares two μ-types under the assumption that their variables are related.
+- Dexter Kozen, Jens Palsberg and Michael Schwartzbach, *Efficient Recursive Subtyping* (1995): the same question as a problem on automata, decided in polynomial time.
+- Vladimir Gapeyev, Michael Levin and Benjamin Pierce, *Recursive Subtyping Revealed* (2002): a careful account of the coinductive reading of the rules.
+- Dana Scott, *Data Types as Lattices* (1976): the domain $D \cong D \to D$, a model of the untyped λ-calculus, which is the type $\mu X.\ X \to X$ of this chapter.
+- Robert Harper, *Practical Foundations for Programming Languages*: chapter 20 on recursive types, and the chapters on dynamic typing, which treat a dynamic language as a language with one recursive type.
+- Davide Sangiorgi, *Introduction to Bisimulation and Coinduction* (2011).
+</Deeper>
+
+<InTheCode>
+- `src/lib/syntax.ts`: the type `Mu`, and the terms `Fold` and `Unfold`.
+- `src/lib/recursive.ts`: unfolding, contractiveness, `equiRec` (equality of infinite trees, with assumptions), `unroll` (a type as a tree, cut at a depth), and `eraseFolds`.
+- `src/lib/typecheck.ts`: T-Fold and T-Unfold, and the `recursive` option. In `equi` mode, the checker compares types with `equiRec` and records each derivation as a premise.
+- `src/lib/eval.ts`: E-UnfoldFold.
+</InTheCode>

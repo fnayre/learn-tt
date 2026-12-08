@@ -15,7 +15,7 @@ export function typeChildren(T: Type): Type[] {
     case 'Arrow': return [T.from, T.to];
     case 'Prod': case 'Sum': return [T.left, T.right];
     case 'Record': return T.fields.map((f) => f.type);
-    case 'Forall': case 'Exists': case 'TyLam': return [T.body];
+    case 'Forall': case 'Exists': case 'TyLam': case 'Mu': return [T.body];
     case 'TyApp': return [T.fn, T.arg];
     case 'Ref': return [T.arg];
     default: return [];
@@ -53,6 +53,8 @@ function renderType(t: Type, ascii: boolean, mark?: number[]): string {
       case 'Record': return `{${t.fields.map((f, i) => `${f.label}: ${go(f.type, 0, [...path, i])}`).join(', ')}}`;
       case 'Var': case 'Alias': return t.name;
       case 'Kind': return printKind(t.kind, ascii);
+      // chapter 14: μX. T extends as far right as possible, like ∀
+      case 'Mu': s = `${ascii ? 'mu ' : 'μ'}${t.name}. ${go(t.body, 0, [...path, 0])}`; p = 0; break;
       case 'Forall': case 'Exists': case 'TyLam': {
         // ∀X Y. T: consecutive binders are grouped (unless one of them is marked). Like λ, they extend as far right as possible.
         const binders = [t];
@@ -86,6 +88,7 @@ export function foldAliases(T: Type, aliases: readonly { name: string; type: Typ
     case 'Forall': case 'Exists': case 'TyLam': return { ...T, ...(T.tag === 'Forall' && T.bound ? { bound: foldAliases(T.bound, aliases) } : {}), body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
     case 'TyApp': return { tag: 'TyApp', fn: foldAliases(T.fn, aliases), arg: foldAliases(T.arg, aliases) };
     case 'Ref': return { tag: 'Ref', arg: foldAliases(T.arg, aliases) };
+    case 'Mu': return { ...T, body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
     case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: foldAliases(f.type, aliases) })) };
     default: return T;
   }
@@ -238,6 +241,15 @@ function render(t: Term, opts: PrintOptions): string {
         return prec > 1 ? `(${s})` : s;
       }
       case 'Deref': return `!${go(t.arg, 2, [...path, 0])}`;
+      // chapter 14
+      case 'Fold': {
+        const s = `fold ${go(t.arg, 2, [...path, 0])} as ${printType(t.ann, opts.ascii)}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'Unfold': {
+        const s = `unfold ${go(t.arg, 2, [...path, 0])}`;
+        return prec > 1 ? `(${s})` : s;
+      }
       case 'Loc': return `l${toSub(t.n)}`;
       case 'Succ': case 'Pred': case 'IsZero': {
         const n = numeralValue(t);

@@ -31,6 +31,8 @@ export interface SubDerivation {
   premises: SubDerivation[];
   side?: string;
   error?: string;
+  /** Chapter 14: the same tree shape for an equivalence S ≡ T of recursive types. */
+  rel?: '≡';
 }
 
 export interface SubOptions {

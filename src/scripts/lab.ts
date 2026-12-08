@@ -11,6 +11,7 @@ import { type TypeDef, type TypeStep, checkTypeDefs, defsMap, firstKindError, fo
 import { audit } from '../lib/soundness';
 import { inlineDefs, redexes } from '../lib/normalize';
 import { derive } from '../lib/typecheck';
+import { equiRec, equivalences, eraseFolds, mapAnnotations, unroll } from '../lib/recursive';
 import { CpsError, cps, runnable, substType, withIdentity } from '../lib/cps';
 import { type Constraint, type Constraints, type MLItem, type Solution, canonicalScheme, ftv, generate, globalSchemes, inferProgram, printScheme, solve, solvedType } from '../lib/infer';
 import { type Level, type Path, type Term, type Type, Empty, erase, replaceAt, typeEq } from '../lib/syntax';
@@ -21,12 +22,12 @@ import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, kindingView, renderTree, stepView, subView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe' | 'kinds' | 'tysteps' | 'subtype';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe', kinds: 'Kinds', tysteps: 'Type steps', subtype: 'Subtyping' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe' | 'kinds' | 'tysteps' | 'subtype' | 'equiv';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe', kinds: 'Kinds', tysteps: 'Type steps', subtype: 'Subtyping', equiv: 'Equivalence' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
   logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'], ml: ['types', 'unify', 'tree', 'run'],
-  systemf: ['run', 'types', 'tree', 'erase'], fomega: ['run', 'types', 'tree', 'kinds'], sub: ['run', 'types', 'tree', 'subtype'],
+  systemf: ['run', 'types', 'tree', 'erase'], fomega: ['run', 'types', 'tree', 'kinds'], sub: ['run', 'types', 'tree', 'subtype'], rec: ['run', 'types', 'tree', 'equiv'],
 };
 
 /** How each kind of detour looks in logic, for the Normalize tab. */
@@ -46,6 +47,7 @@ const CANONICAL: Record<Type['tag'], string> = {
   Sum: 'inl or inr of a value', Record: 'a record of values', Forall: 'a type abstraction ΛX. t', Exists: 'a package {*T, v} as ∃X. U', Empty: 'impossible: no value has type Empty', Var: 'whatever the variable stands for',
   TyLam: 'nothing: a type operator is not a type of values', TyApp: 'whatever the type computes to', Alias: 'whatever its definition says', Kind: 'nothing: a kind is not a type',
   Top: 'any value at all', Ref: 'a location l',
+  Mu: 'fold v as the type, for a value v of its unfolding',
 };
 
 const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
@@ -101,6 +103,10 @@ class Lab extends HTMLElement {
   /** Chapter 13: which subsumption of the program the Subtyping tab shows, and the user's own question S <: T. */
   private subPick = -1;
   private subQuery = { S: '{x: Nat, y: Nat} -> {x: Nat}', T: '{x: Nat} -> Top', full: false };
+  /** Chapter 14: iso- or equi-recursive types; the equivalence the Equivalence tab shows, and the user's own question S ≡ T. */
+  private recMode: 'iso' | 'equi' = 'iso';
+  private eqPick = -1;
+  private eqQuery = { S: 'mu H. Nat -> H', T: 'mu H. Nat -> Nat -> H' };
   private timer: number | undefined;
   private tabBar!: HTMLElement;
   private controls!: HTMLElement;
@@ -116,7 +122,9 @@ class Lab extends HTMLElement {
     if (this.dataset.query) {
       const [S, T = 'Top'] = this.dataset.query.split('|').map((x) => x.trim());
       this.subQuery = { S, T, full: false };
+      this.eqQuery = { S, T };
     }
+    if (this.dataset.mode === 'equi') this.recMode = 'equi';
     // An explicit list wins; a single `example` shows just that one (no picker);
     // only a Lab with neither falls back to every example of its level.
     const ids = this.dataset.examples?.split(',') ?? (this.dataset.example ? [this.dataset.example] : undefined);
@@ -134,7 +142,7 @@ class Lab extends HTMLElement {
 
     this.tabBar = h('div', { class: 'tabs', role: 'tablist' });
     for (const t of this.tabs) {
-      const b = h('button', { role: 'tab', 'aria-selected': String(t === this.tab) }, TAB_NAMES[t]);
+      const b = h('button', { role: 'tab', 'aria-selected': String(t === this.tab) }, t === 'erase' && this.level === 'rec' ? 'Erase fold' : TAB_NAMES[t]);
       b.addEventListener('click', () => { this.tab = t; this.render(); });
       this.tabBar.append(b);
     }
@@ -143,7 +151,17 @@ class Lab extends HTMLElement {
     const editorBox = h('div', { class: 'editor' });
     this.controls = h('div', { class: 'controls' });
     this.panel = h('div', { class: 'panel' });
-    this.replaceChildren(h('div', { class: 'toolbar' }, this.select, this.tabBar), editorBox, this.controls, this.panel);
+    const toolbar = h('div', { class: 'toolbar' }, this.select);
+    if (this.level === 'rec') {
+      // chapter 14: the same program, checked with iso- or equi-recursive types
+      const mode = h('select', { 'aria-label': 'Recursive types' },
+        h('option', { value: 'iso' }, 'iso-recursive'), h('option', { value: 'equi' }, 'equi-recursive')) as HTMLSelectElement;
+      mode.value = this.recMode;
+      mode.addEventListener('change', () => { this.recMode = mode.value as 'iso' | 'equi'; this.analyze(); });
+      toolbar.append(mode);
+    }
+    toolbar.append(this.tabBar);
+    this.replaceChildren(toolbar, editorBox, this.controls, this.panel);
     this.editor = createEditor(editorBox, first.source, () => {
       clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.analyze(), 350);
@@ -181,10 +199,11 @@ class Lab extends HTMLElement {
       this.editor.decorate(ann, new Map([[res.error.line, 'cm-line-error']]));
     } else {
       this.program = res.program;
-      const typed = this.level === 'fomega' || this.level === 'sub' || (this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit', 'observe'].some((t) => this.tabs.includes(t as Tab)));
+      const typed = this.level === 'fomega' || this.level === 'sub' || this.level === 'rec' || (this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit', 'observe'].some((t) => this.tabs.includes(t as Tab)));
       this.typeDefs = this.level === 'fomega' ? checkTypeDefs(res.program) : [];
       this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program)
         : this.level === 'sub' ? checkProgramSub(res.program)
+        : this.level === 'rec' ? checkProgram(res.program, undefined, { closedTypes: true, recursive: this.recMode, aliases: res.program.types })
         : this.level === 'fomega' ? checkProgram(res.program, undefined, { closedTypes: true, typeDefs: defsMap(this.typeDefs) })
         : checkProgram(res.program, undefined, { closedTypes: this.level === 'systemf' });
       const ann = new Map<number, Annotation>();
@@ -208,6 +227,7 @@ class Lab extends HTMLElement {
       this.editor.decorate(ann, lines);
       if (this.treeItem >= this.checked.length) this.treeItem = -1;
       this.subPick = -1;
+      this.eqPick = -1;
     }
     this.render();
   }
@@ -246,6 +266,7 @@ class Lab extends HTMLElement {
       case 'kinds': return this.renderKinds();
       case 'tysteps': return this.renderTypeSteps();
       case 'subtype': return this.renderSubtype();
+      case 'equiv': return this.renderEquiv();
     }
   }
 
@@ -453,6 +474,12 @@ class Lab extends HTMLElement {
       this.panel.append(h('p', { class: 'hint' }, 'T-Sub marks each place where a term is used at a supertype of its type: an argument passed to a function, the branches of an if (at their join), a variable promoted to its bound. Its subtyping premise S <: T is folded: click ⋯ to see its derivation. Γ lists the type variables with their bounds, and the variables bound by λ. Click a judgment to fold it.'));
       return;
     }
+    if (this.level === 'rec') {
+      this.panel.append(h('p', { class: 'hint' }, this.recMode === 'iso'
+        ? 'Iso-recursive types: T-Fold turns a term of the unfolding [X := μX. T] T into a μX. T, and T-Unfold goes back. No other rule looks inside a μ. Click a judgment to fold it.'
+        : 'Equi-recursive types: a μ type is equal to its unfolding, so wherever the checker compared two types written differently, or looked inside a μ, there is a premise S ≡ T, folded under ⋯: its derivation is in the Equivalence tab. Click a judgment to fold it.'));
+      return;
+    }
     if (this.level === 'ml') {
       this.panel.append(h('p', { class: 'hint' }, 'Every unknown is replaced by its solution; the ones left are named α, β, …. Γ shows the variables bound by λ, case and let, with the type scheme of each let. Click a judgment to fold it.'));
       return;
@@ -562,6 +589,7 @@ class Lab extends HTMLElement {
       this.panel.append(h('p', { class: 'hint' }, 'Nothing to run: end the program with an expression.'));
       return;
     }
+    if (this.level === 'rec') return this.renderEraseFolds();
     const defs = new Map([...this.defs].map(([x, t]) => [x, erase(t)]));
     const e = erase(this.program.main.term);
     const r1 = this.runWith('cbv')!, r2 = run(e, 'cbv', defs, LIMITS);
@@ -970,6 +998,90 @@ class Lab extends HTMLElement {
       h('div', { class: 'subq' }, h('label', {}, 'S ', inS), h('span', { class: 'j-turn' }, '<:'), h('label', {}, 'T ', inT)),
       h('label', { class: 'small' }, full, ' compare ∀ types with the full F<: rule (bounds contravariant)'), out,
       h('p', { class: 'hint' }, 'The rules: S-Refl (a type is a subtype of itself), S-Top (everything is a subtype of Top), S-Arrow (contravariant in the argument, covariant in the result), S-Rcd (width, depth and permutation at once), S-Ref (invariant), S-TVar (a type variable is below its bound), S-All (∀ types). You can use the program’s type abbreviations.'));
+    update();
+  }
+
+  // ---------- Chapter 14: the program without fold and unfold ----------
+
+  private renderEraseFolds() {
+    const prog = this.program!;
+    const stripped: Program = { ...prog, defs: prog.defs.map((d) => ({ ...d, term: eraseFolds(d.term) })), main: prog.main && { ...prog.main, term: eraseFolds(prog.main.term) } };
+    const lines: string[] = [];
+    const types = prog.types ?? [];
+    const show = (t: Term) => print(mapAnnotations(t, this.fold));
+    for (const a of types) lines.push(`type ${a.name} = ${printType(foldAliases(a.type, types.filter((b) => b.name !== a.name)))}`);
+    for (const d of stripped.defs) lines.push(`let ${d.name} = ${show(d.term)}`);
+    lines.push(show(stripped.main!.term));
+    const checked = checkProgram(stripped, undefined, { closedTypes: true, recursive: 'equi', aliases: prog.types });
+    const bad = checked.find((it) => !it.type);
+    const r1 = this.runWith('cbv')!, r2 = run(stripped.main!.term, 'cbv', new Map(stripped.defs.map((d) => [d.name, d.term])), LIMITS);
+    const same = print(eraseFolds(r1.final)) === print(r2.final);
+    const foldSteps = r1.steps.filter((s) => s.rules[s.rules.length - 1] === 'E-UnfoldFold').length;
+    this.panel.append(
+      h('p', {}, 'The same program without its folds and unfolds:'),
+      h('pre', { class: 'term encoded' }, lines.join('\n')),
+      bad ? h('p', { class: 'bad' }, `✗ As an equi-recursive program, it is ill typed: ${firstError(bad.derivation)?.error ?? 'type error'}`)
+        : h('p', { class: 'good' }, '✓ As an equi-recursive program, it is well typed, with the same types.'),
+      h('table', { class: 'strategies' },
+        h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Steps'), h('th', {}, 'Result'))),
+        h('tbody', {},
+          h('tr', {}, h('td', {}, 'with fold'), h('td', { class: 'num' }, String(r1.steps.length)), h('td', {}, h('code', {}, clip(print(r1.final))))),
+          h('tr', {}, h('td', {}, 'without'), h('td', { class: 'num' }, String(r2.steps.length)), h('td', {}, h('code', {}, clip(print(r2.final))))))),
+      h('p', { class: same ? 'good' : 'bad' }, !same ? '✗ The two results differ.'
+        : `✓ Same result${foldSteps ? `, without the ${foldSteps} E-UnfoldFold step${foldSteps === 1 ? '' : 's'}: fold and unfold only move between a type and its unfolding, and do nothing at run time` : ''}.`));
+  }
+
+  // ---------- Chapter 14: equivalence of recursive types ----------
+
+  private renderEquiv() {
+    const uses: { label: string; d: SubDerivation }[] = [];
+    for (const it of this.checked) {
+      for (const u of equivalences(it.derivation)) uses.push({ label: `${it.name ?? 'the result'}: ${clip(print(u.term))}`, d: u.d });
+    }
+    if (this.recMode === 'iso') {
+      this.panel.append(h('p', { class: 'hint' }, 'With iso-recursive types, the checker never has to compare a μ type with another type written differently: fold and unfold do every conversion, and types are equal only when they are written the same. Switch to equi-recursive types (above) to see the equivalences the checker has to prove.'));
+    } else if (uses.length) {
+      const pick = this.eqPick >= 0 && this.eqPick < uses.length ? this.eqPick : Math.max(0, uses.findIndex((u) => u.d.ok !== true));
+      this.panel.append(h('p', { class: 'termhead' }, `The equivalences this program relies on (${uses.length})`));
+      const list = h('ul', { class: 'types-list' });
+      for (const [i, u] of uses.entries()) {
+        const li = h('li', { class: i === pick ? 'picked' : '' },
+          h('code', {}, printType(this.fold(u.d.sub))), h('span', { class: 'j-turn' }, ' ≡ '), h('code', {}, printType(this.fold(u.d.sup))), ' ',
+          u.d.ok === true ? h('span', { class: 'good' }, '✓') : h('span', { class: 'bad' }, '✗'), ' ', h('span', { class: 'muted small' }, u.label));
+        li.addEventListener('click', () => { this.eqPick = i; this.render(); });
+        li.style.cursor = 'pointer';
+        list.append(li);
+      }
+      this.panel.append(list, h('div', { class: 'dt-scroll' }, renderTree(subView(uses[pick].d, false, true, this.fold))));
+    } else {
+      this.panel.append(h('p', { class: 'hint' }, 'This program never compares two types written differently: every type is used exactly as it is written.'));
+    }
+
+    const aliases = new Map((this.program?.types ?? []).map((t) => [t.name, t.type]));
+    const q = this.eqQuery;
+    const inS = h('input', { type: 'text', value: q.S, 'aria-label': 'The type S', spellcheck: 'false' }) as HTMLInputElement;
+    const inT = h('input', { type: 'text', value: q.T, 'aria-label': 'The type T', spellcheck: 'false' }) as HTMLInputElement;
+    const out = h('div', {});
+    const update = () => {
+      q.S = inS.value; q.T = inT.value;
+      out.replaceChildren();
+      let S: Type, T: Type;
+      try { S = parseType(q.S, 'rec', aliases); T = parseType(q.T, 'rec', aliases); } catch (e) {
+        if (e instanceof ParseError) { out.append(h('p', { class: 'bad' }, e.message)); return; }
+        throw e;
+      }
+      const d = equiRec(S, T);
+      out.append(h('p', { class: `status ${d.ok ? 'good' : 'bad'}` }, d.ok === true ? 'S ≡ T: the same infinite type' : d.ok === false ? 'S and T are different types' : 'No answer: the search gave up'));
+      out.append(h('div', { class: 'dt-scroll' }, renderTree(subView(d, false, true, this.fold))));
+      out.append(h('p', {}, h('span', { class: 'muted' }, 'As infinite trees, cut at depth 4:')),
+        h('p', {}, h('span', { class: 'muted' }, 'S = '), h('code', {}, printType(unroll(S, 4)))),
+        h('p', {}, h('span', { class: 'muted' }, 'T = '), h('code', {}, printType(unroll(T, 4)))));
+    };
+    inS.addEventListener('input', update);
+    inT.addEventListener('input', update);
+    this.panel.append(h('p', { class: 'termhead' }, 'Ask your own: are S and T the same type?'),
+      h('div', { class: 'subq' }, h('label', {}, 'S ', inS), h('span', { class: 'j-turn' }, '≡'), h('label', {}, 'T ', inT)), out,
+      h('p', { class: 'hint' }, 'The rules: Q-Refl (a type written the same way on both sides), Q-MuL and Q-MuR (unfold a μ on the left or the right, and assume the goal while proving the unfolding), Q-Assume (the goal is one of the assumptions: the proof has come back to where it started, which closes a cycle), Q-Arrow, Q-Prod, Q-Sum, Q-Rcd (compare the parts). You can use the program’s type abbreviations, and write μ as mu.'));
     update();
   }
 

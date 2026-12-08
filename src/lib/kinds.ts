@@ -96,6 +96,7 @@ export function kinding(T: Type, ctx: KCtx = [], defs: TypeDefs = new Map()): KD
       case 'Kind': return fail('K-Base', 'a kind is not a type');
       case 'Top': return node('K-Top', STAR);
       case 'Ref': return proper('K-Ref', 'the contents of a reference', [T.arg]);
+      case 'Mu': return proper('K-Mu', 'the body of μ', [T.body], [[...ctx, [T.name, STAR]]]);
     }
   };
   return go(T, ctx);

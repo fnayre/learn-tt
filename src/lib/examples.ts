@@ -946,6 +946,144 @@ type T = forall X0. forall W <: (forall X1 <: X0. forall Z <: X1. Z). W
 -- with the kernel rule, then with the full rule.
 let nothing = unit
 `),
+
+  // ---------- chapter 14: recursive types ----------
+  ex('rec', 'rc-list', 'Lists of numbers', `
+-- A list is empty, or a number and a list: NatList = Unit + Nat × NatList.
+-- μ turns that equation into a type.
+type NatList = mu L. Unit + Nat * L
+
+-- fold packs a value of the unfolding into a NatList
+let nil = fold (inl unit as Unit + Nat * NatList) as NatList
+let cons = \\n:Nat. \\l:NatList. fold (inr (n, l) as Unit + Nat * NatList) as NatList
+
+let plus = fix (\\plus:Nat -> Nat -> Nat. \\m:Nat. \\n:Nat.
+  if iszero m then n else succ (plus (pred m) n))
+
+-- unfold opens a list, to see which side of the sum it is
+let sum = fix (\\sum:NatList -> Nat. \\l:NatList.
+  case unfold l of
+    inl u => 0
+  | inr p => plus (fst p) (sum (snd p)))
+
+sum (cons 1 (cons 2 (cons 3 nil)))
+`),
+  ex('rec', 'rc-tree', 'Binary trees', `
+-- A tree is a leaf with a number, or a node with two trees.
+type Tree = mu T. Nat + T * T
+
+let leaf = \\n:Nat. fold (inl n as Nat + Tree * Tree) as Tree
+let node = \\l:Tree. \\r:Tree. fold (inr (l, r) as Nat + Tree * Tree) as Tree
+
+let plus = fix (\\plus:Nat -> Nat -> Nat. \\m:Nat. \\n:Nat.
+  if iszero m then n else succ (plus (pred m) n))
+
+let total = fix (\\total:Tree -> Nat. \\t:Tree.
+  case unfold t of
+    inl n => n
+  | inr p => plus (total (fst p)) (total (snd p)))
+
+total (node (leaf 1) (node (leaf 2) (leaf 3)))
+`),
+  ex('rec', 'rc-stream', 'Streams: lists that never end', `
+-- A stream is a function that waits for unit, then gives
+-- a number and the rest of the stream. Nothing is computed
+-- until it is asked for, so the stream can be infinite.
+type Stream = mu S. Unit -> Nat * S
+
+let hd = \\s:Stream. fst (unfold s unit)
+let tl = \\s:Stream. snd (unfold s unit)
+
+-- n, n+1, n+2, …
+let from = fix (\\from:Nat -> Stream. \\n:Nat.
+  fold (\\u:Unit. (n, from (succ n))) as Stream)
+
+let nth = fix (\\nth:Nat -> Stream -> Nat. \\k:Nat. \\s:Stream.
+  if iszero k then hd s else nth (pred k) (tl s))
+
+nth 3 (from 5)
+`),
+  ex('rec', 'rc-counter', 'Objects are recursive', `
+-- The type of an object mentions itself: inc returns
+-- another counter. (Purely functional: nothing is updated,
+-- inc builds a new object.)
+type Counter = mu C. {get: Nat, inc: Unit -> C}
+
+let make = fix (\\make:Nat -> Counter. \\n:Nat.
+  fold {get = n, inc = \\u:Unit. make (succ n)} as Counter)
+
+let inc = \\c:Counter. (unfold c).inc unit
+let get = \\c:Counter. (unfold c).get
+
+get (inc (inc (inc (make 0))))
+`),
+  ex('rec', 'rc-list-equi', 'Lists without fold and unfold', `
+-- With equi-recursive types, NatList and its unfolding
+-- Unit + Nat × NatList are the same type: no fold, no unfold.
+-- Switch to iso-recursive types to see what that costs.
+type NatList = mu L. Unit + Nat * L
+
+let nil = inl unit as NatList
+let cons = \\n:Nat. \\l:NatList. inr (n, l) as NatList
+
+let length = fix (\\length:NatList -> Nat. \\l:NatList.
+  case l of
+    inl u => 0
+  | inr p => succ (length (snd p)))
+
+length (cons 7 (cons 8 (cons 9 nil)))
+`),
+  ex('rec', 'rc-hungry-equi', 'Two ways to write one type', `
+-- A hungry function takes a number and returns a hungry function.
+-- Hungry and Hungry2 are written differently, but both unfold to
+-- the same infinite type, Nat → Nat → Nat → …
+type Hungry = mu H. Nat -> H
+type Hungry2 = mu H. Nat -> Nat -> H
+
+let f = fix (\\f:Hungry. \\n:Nat. f)
+let feed = \\g:Hungry2. g 1 2 3
+
+-- Equi-recursive: is Nat → Hungry the same type as Hungry2?
+-- See the Equivalence tab.
+feed f
+`),
+  ex('rec', 'rc-omega', 'The untyped λ-calculus, typed', `
+-- A value of type D is a function from D to D:
+-- so a term of type D can be applied to itself.
+type D = mu X. X -> X
+
+-- self-application, λx. x x
+let sa = \\x:D. (unfold x) x
+
+-- Ω = (λx. x x) (λx. x x): well typed, and it runs forever
+sa (fold sa as D)
+`),
+  ex('rec', 'rc-fix', 'Recursion without fix', `
+-- The STLC can't type the Y combinator: it applies x to itself.
+-- With A = μX. X → Nat → Nat, x : A can be applied to itself.
+-- This is the call-by-value version, Z: the λn delays the
+-- self-application until the function is called.
+type A = mu X. X -> Nat -> Nat
+
+let z = \\f:(Nat -> Nat) -> Nat -> Nat.
+  (\\x:A. f (\\n:Nat. (unfold x) x n))
+    (fold (\\x:A. f (\\n:Nat. (unfold x) x n)) as A)
+
+-- no fix anywhere below
+let plus = \\m:Nat. z (\\self:Nat -> Nat. \\n:Nat.
+  if iszero n then m else succ (self (pred n)))
+let sumto = z (\\self:Nat -> Nat. \\n:Nat.
+  if iszero n then 0 else plus n (self (pred n)))
+
+sumto 4
+`),
+  ex('rec', 'rc-loop-bad', 'A μ that names nothing', `
+-- μX. X unfolds to μX. X, and again, forever: it never reaches
+-- a constructor, so no value has this type. It is not contractive.
+type Loop = mu X. X
+
+let f = \\x:Loop. x
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

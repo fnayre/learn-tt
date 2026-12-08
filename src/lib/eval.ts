@@ -53,7 +53,7 @@ export function isValue(t: Term): boolean {
     case 'App': return isEqFn(t.fn) && isValue(t.arg);
     case 'Succ': return numeralValue(t) !== null;
     case 'Pair': return isValue(t.fst) && isValue(t.snd);
-    case 'Inl': case 'Inr': case 'Pack': return isValue(t.arg);
+    case 'Inl': case 'Inr': case 'Pack': case 'Fold': return isValue(t.arg);
     case 'Record': return t.fields.every((f) => isValue(f.term));
     default: return false;
   }
@@ -236,6 +236,12 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       if (!isValue(t.value)) return under('E-Assign2', 1);
       if (t.target.tag !== 'Loc' || t.target.n >= store.length) return null;
       return { ...here('E-Assign', { tag: 'Unit' }), effect: { write: t.target.n, value: t.value } };
+    // chapter 14: fold is a constructor, unfold its eliminator
+    case 'Fold':
+      return under('E-Fold', 0);
+    case 'Unfold':
+      if (t.arg.tag === 'Fold' && isValue(t.arg)) return here('E-UnfoldFold', t.arg.arg);
+      return under('E-Unfold', 0);
     case 'Fix': {
       const f = t.arg;
       if (f.tag === 'Lam') {
@@ -365,6 +371,9 @@ export function findStuck(t: Term, path: Path = [], bugs: Bugs = NO_BUGS): Path 
       break;
     case 'Deref':
       if (isValue(t.arg) && t.arg.tag !== 'Loc') return path;
+      break;
+    case 'Unfold':
+      if (isValue(t.arg) && t.arg.tag !== 'Fold') return path;
       break;
     case 'Assign':
       if (isValue(t.target) && isValue(t.value) && t.target.tag !== 'Loc') return path;

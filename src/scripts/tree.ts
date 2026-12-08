@@ -123,11 +123,11 @@ const hasKindError = (d: KDerivation): boolean => !!d.error || d.premises.some(h
 export function subJudgment(d: SubDerivation, showCtx = true, fold?: (T: Type) => Type): HTMLElement {
   const f = fold ?? ((T: Type) => T);
   const parts: (Node | string)[] = [];
-  if (showCtx) {
+  if (showCtx && !d.rel) {
     const text = printContext(d.ctx.filter(([, T]) => T.tag === 'Kind'));
     parts.push(h('span', { class: text ? 'j-ctx' : 'j-ctx muted' }, text || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' ');
   }
-  parts.push(h('span', { class: 'j-type' }, printType(f(d.sub))), h('span', { class: 'j-turn' }, ' <: '), h('span', { class: 'j-type' }, printType(f(d.sup))));
+  parts.push(h('span', { class: 'j-type' }, printType(f(d.sub))), h('span', { class: 'j-turn' }, d.rel ? ` ${d.rel} ` : ' <: '), h('span', { class: 'j-type' }, printType(f(d.sup))));
   return h('span', { class: 'judgment' }, ...parts);
 }
 

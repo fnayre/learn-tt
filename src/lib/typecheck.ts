@@ -5,12 +5,13 @@
 // node that fails carries the error and its ancestors have no type.
 
 import type { Program } from './parser';
-import { printType } from './print';
+import { foldAliases, printType } from './print';
 import { type Bugs, NO_BUGS } from './bugs';
 import { type Kind, type Term, type Type, Bool, Nat, STAR, Unit, arrow, freshTypeName, ftvType, kindEq, prod, substTy, substTyInTerm, tvar, typeEq } from './syntax';
 import { type KCtx, type KDerivation, type TypeDefs, TypeLoop, betaNormal, equiv, firstKindError, ftvNormal, kinding, operatorHint, whnf } from './kinds';
 import { printKind } from './print';
 import type { SubDerivation } from './subtype';
+import { contractiveError, equiRec, unfoldHead, unfoldMu } from './recursive';
 
 export type Ctx = readonly (readonly [string, Type])[];
 
@@ -32,6 +33,13 @@ export interface CheckOptions {
    * equivalence (≡), and unfolded when the checker needs to see their shape.
    */
   typeDefs?: TypeDefs;
+  /**
+   * Chapter 14: recursive types. `iso`: μX. T and its unfolding are different types, related by
+   * fold and unfold. `equi`: they are equal, and types are compared as infinite trees.
+   */
+  recursive?: 'iso' | 'equi';
+  /** Type abbreviations, folded back into the types of error messages. */
+  aliases?: readonly { name: string; type: Type }[];
 }
 
 export interface Derivation {
@@ -67,11 +75,12 @@ export const EQ_TYPE: Type = { tag: 'Forall', name: 'X', body: arrow(tvar('X'), 
 
 /** Build the derivation of Γ ⊢ t : T. `bugs` enables deliberately wrong rules (see bugs.ts). */
 export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS, opts: CheckOptions = {}): Derivation {
-  const defs = opts.typeDefs;
+  const defs = opts.typeDefs, rec = opts.recursive;
+  const show = (T: Type) => printType(opts.aliases ? foldAliases(T, opts.aliases) : T);
   const go = (t: Term, ctx: Ctx): Derivation => {
-    const kinds: KDerivation[] = [], convs: [Type, Type][] = [];
+    const kinds: KDerivation[] = [], convs: [Type, Type][] = [], eqs: SubDerivation[] = [];
     const node = (rule: string, type: Type | null, premises: Derivation[] = [], extra: Partial<Derivation> = {}): Derivation =>
-      ({ rule, ctx, term: t, type, premises, ...(kinds.length ? { kinding: kinds } : {}), ...(convs.length ? { conv: convs } : {}), ...extra });
+      ({ rule, ctx, term: t, type, premises, ...(kinds.length ? { kinding: kinds } : {}), ...(convs.length ? { conv: convs } : {}), ...(eqs.length ? { subs: eqs } : {}), ...extra });
     const fail = (rule: string, error: string, premises: Derivation[] = []) => node(rule, null, premises, { error });
     /** An annotation's type variables must be in scope (System F). */
     const unbound = (T: Type): string | null => {
@@ -86,7 +95,11 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
      * Without type definitions (System F), only checks that T's variables are in scope.
      */
     const kindCheck = (T: Type, want: Kind = STAR, what?: string): string | null => {
-      if (!defs) { const x = unbound(T); return x && notInScope(x); }
+      if (!defs) {
+        const x = unbound(T);
+        if (x) return rec ? `the type variable ${x} is not bound: only μX. … binds type variables` : notInScope(x);
+        return rec ? contractiveError(T) : null;
+      }
       const d = kinding(T, kindCtx(ctx), defs);
       kinds.push(d);
       if (!d.kind) return firstKindError(d)?.error ?? 'kind error';
@@ -97,16 +110,30 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
     /** Type equality: in Fω, equivalence ≡, recorded when the two types are written differently. */
     const eq = (a: Type, b: Type): boolean => {
       if (typeEq(a, b)) return true;
+      if (rec === 'equi') {
+        // chapter 14: equal as infinite trees; the derivation of S ≡ T becomes a premise
+        const d = equiRec(a, b);
+        eqs.push(d);
+        return d.ok === true;
+      }
       if (!defs || !equiv(a, b, defs)) return false;
       convs.push([a, b]);
       return true;
     };
     /** The shape of a type: in Fω, unfold definitions and reduce at the head first. */
     const hd = (T: Type): Type => {
+      if (rec === 'equi' && T.tag === 'Mu') {
+        const U = unfoldHead(T);
+        if (U !== T) eqs.push(equiRec(T, U));
+        return U;
+      }
       if (!defs) return T;
       try { return whnf(T, defs); } catch (e) { if (e instanceof TypeLoop) return T; throw e; }
     };
     /** In Fω, reduce the type operators applied to arguments that substitution creates. */
+    /** Chapter 14, iso-recursive types: why a μ type doesn't have the shape a rule wants. */
+    const iso = (T: Type, fix = 'unfold it first, with unfold t'): string =>
+      rec === 'iso' && T.tag === 'Mu' ? `. It is a recursive type, which is not the same as its unfolding ${show(unfoldMu(T))}: ${fix}` : '';
     const beta = (T: Type): Type => {
       if (!defs) return T;
       try { return betaNormal(T); } catch (e) { if (e instanceof TypeLoop) return T; throw e; }
@@ -163,7 +190,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         if (!f0) return node('T-App', null, ps);
         const f = hd(f0);
         if (f.tag === 'Forall') return fail('T-App', `this has the polymorphic type ${show(f)}: apply it to a type first, t [T], then to a value`, ps);
-        if (f.tag !== 'Arrow') return fail('T-App', `this applies something of type ${show(f)}, which is not a function`, ps);
+        if (f.tag !== 'Arrow') return fail('T-App', `this applies something of type ${show(f)}, which is not a function${iso(f)}`, ps);
         if (!a) return node('T-App', null, ps);
         if (!eq(a, f.from) && !bugs.has('app-unchecked')) return fail('T-App', `the function expects an argument of type ${show(f.from)}, but the argument has type ${show(a)}`, ps);
         return node('T-App', f.to, ps);
@@ -180,7 +207,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         const p = go(t.arg, ctx);
         if (!p.type) return node(rule, null, [p]);
         const P = hd(p.type);
-        if (P.tag !== 'Prod') return fail(rule, `${t.tag.toLowerCase()} needs a pair, but its argument has type ${show(p.type)}`, [p]);
+        if (P.tag !== 'Prod') return fail(rule, `${t.tag.toLowerCase()} needs a pair, but its argument has type ${show(p.type)}${iso(P)}`, [p]);
         return node(rule, t.tag === 'Fst' ? P.left : P.right, [p]);
       }
 
@@ -191,7 +218,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         const ux = kindCheck(t.ann);
         if (ux) return fail(rule, ux, [p]);
         const S = hd(t.ann);
-        if (S.tag !== 'Sum') return fail(rule, `${kw} … as T needs a sum type T₁ + T₂, but ${show(t.ann)} is not one`, [p]);
+        if (S.tag !== 'Sum') return fail(rule, `${kw} … as T needs a sum type T₁ + T₂, but ${show(t.ann)} is not one${iso(S, `write fold (${kw} … as ${S.tag === 'Mu' ? show(unfoldMu(S)) : ''}) as ${show(S)}`)}`, [p]);
         if (!p.type) return node(rule, null, [p]);
         const side = t.tag === 'Inl' ? S.left : S.right;
         if (!eq(p.type, side)) return fail(rule, `${kw} of a ${show(p.type)}, but the ${t.tag === 'Inl' ? 'left' : 'right'} side of ${show(t.ann)} is ${show(side)}`, [p]);
@@ -202,7 +229,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         const p0 = go(t.scrut, ctx);
         if (!p0.type) return node('T-Case', null, [p0]);
         const S = hd(p0.type);
-        if (S.tag !== 'Sum') return fail('T-Case', `case needs a value of a sum type, but this one has type ${show(p0.type)}`, [p0]);
+        if (S.tag !== 'Sum') return fail('T-Case', `case needs a value of a sum type, but this one has type ${show(p0.type)}${iso(S, 'unfold it first, case unfold t of …')}`, [p0]);
         const { left: T1, right: T2 } = S;
         const ps = [p0, go(t.left, [...ctx, [t.lx, T1]]), go(t.right, [...ctx, [t.rx, bugs.has('case-swap-binding') ? T1 : T2]])];
         const a = ps[1].type, b = ps[2].type;
@@ -220,7 +247,7 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         const p = go(t.arg, ctx);
         if (!p.type) return node('T-Proj', null, [p]);
         const R = hd(p.type);
-        if (R.tag !== 'Record') return fail('T-Proj', `.${t.label} needs a record, but this has type ${show(p.type)}`, [p]);
+        if (R.tag !== 'Record') return fail('T-Proj', `.${t.label} needs a record, but this has type ${show(p.type)}${iso(R, `unfold it first, (unfold t).${t.label}`)}`, [p]);
         const f = R.fields.find((f) => f.label === t.label);
         if (!f) return fail('T-Proj', `the record type ${show(p.type)} has no field ${t.label}`, [p]);
         return node('T-Proj', f.type, [p]);
@@ -324,12 +351,34 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
       case 'Fix': {
         const p = go(t.arg, ctx);
         if (!p.type) return node('T-Fix', null, [p]);
-        if (p.type.tag !== 'Arrow') return fail('T-Fix', `fix needs a function, but its argument has type ${show(p.type)}`, [p]);
-        if (!typeEq(p.type.from, p.type.to) && !bugs.has('fix-any')) return fail('T-Fix', `fix needs a function from a type to itself, T → T, but its argument has type ${show(p.type)}`, [p]);
-        return node('T-Fix', p.type.to, [p]);
+        const F = hd(p.type);
+        if (F.tag !== 'Arrow') return fail('T-Fix', `fix needs a function, but its argument has type ${show(p.type)}`, [p]);
+        if (!eq(F.from, F.to) && !bugs.has('fix-any')) return fail('T-Fix', `fix needs a function from a type to itself, T → T, but its argument has type ${show(p.type)}`, [p]);
+        // (equi-recursive: the two sides are equal but may be written differently; keep the annotation's)
+        return node('T-Fix', rec === 'equi' ? F.from : F.to, [p]);
+      }
+
+      // chapter 14: fold t as μX. T has type μX. T when t has the unfolding; unfold goes back
+      case 'Fold': {
+        const p = go(t.arg, ctx);
+        const x = kindCheck(t.ann);
+        if (x) return fail('T-Fold', x, [p]);
+        const M = t.ann;
+        if (M.tag !== 'Mu') return fail('T-Fold', `fold … as T needs a recursive type μX. U, but ${show(M)} is not one`, [p]);
+        const want = unfoldMu(M);
+        if (!p.type) return node('T-Fold', null, [p]);
+        if (!eq(p.type, want)) return fail('T-Fold', `fold … as ${show(M)} needs a term of its unfolding, ${show(want)}, but this one has type ${show(p.type)}`, [p]);
+        return node('T-Fold', M, [p]);
+      }
+      case 'Unfold': {
+        const p = go(t.arg, ctx);
+        if (!p.type) return node('T-Unfold', null, [p]);
+        const M = p.type;
+        if (M.tag !== 'Mu') return fail('T-Unfold', `unfold needs a term of a recursive type μX. U, but this one has type ${show(M)}`, [p]);
+        return node('T-Unfold', unfoldMu(M), [p]);
       }
       default:
-        return fail('—', 'this construct belongs to the language of chapter 13 (subtyping)');
+        return fail('—', 'this construct is not part of this language');
     }
   };
   return go(t, ctx);

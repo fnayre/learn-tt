@@ -17,6 +17,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | systemf | 9 | everything in data except `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations; `eq` (chapter 10); records and existential types (chapter 11) |
 | fomega | 12 | everything in systemf, plus type operators `\X. T`, their application `F T`, kinds on type variables (`X :: * -> *`), and `type` definitions with parameters |
 | sub | 13 | the stlc level with unit, records, `let … in …` and `fix`, plus `Top`, ascription `t as T`, references (`ref t`, `!t`, `t := u`), bounded quantification and `type` abbreviations |
+| rec | 14 | everything in data, plus recursive types `mu X. T`, `fold t as T`, `unfold t` and `type` abbreviations |
 
 ## Programs
 
@@ -166,6 +167,19 @@ The sub level adds subtyping (chapter 13) to the simply typed λ-calculus with u
 | `type N = T` | names a closed type, as at the systemf level |
 
 A location is written `l₀`, `l₁`, …; it only appears while a program runs, and the Run tab shows the store, the contents of every cell. A top-level definition is unfolded where it is used, so `let c = ref 0` at the top level makes a new cell at each use of `c`: share a cell with `let c = ref 0 in …`.
+
+### The rec level
+
+The rec level adds recursive types (chapter 14) to the data level. Its Lab has a menu to choose **iso-recursive** types, where a μ-type and its unfolding are converted with `fold` and `unfold`, or **equi-recursive** types, where they are the same type and `fold` and `unfold` can be left out.
+
+| Syntax | Meaning |
+|--------|---------|
+| `mu X. T` or `μX. T` | the recursive type whose unfolding is `T` with `X` replaced by the whole type; `X` must appear under a `->`, `*`, `+` or record |
+| `fold t as T` | `T` is a μ-type, and `t` has its unfolding; the result has type `T` |
+| `unfold t` | `t` has a μ-type; the result has its unfolding |
+| `type N = T` | names a closed type, as at the systemf level; a type can't mention its own name: write `type N = mu X. …` |
+
+For example, `type NatList = mu L. Unit + Nat * L`, with `nil = fold (inl unit as Unit + Nat * NatList) as NatList`, and `case unfold l of …` to take a list apart.
 
 ## Evaluation strategies
 
