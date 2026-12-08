@@ -66,7 +66,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 | 9 | System F | System F | ∀ types, type abstraction/application, typed Church encodings, impredicativity, undecidability of inference, second-order logic | ✅ |
 | 10 | Parametricity | System F | relational interpretation of types, "Theorems for free!", free theorems derived from signatures | ✅ |
 | 11 | Existential types | System F + ∃ | abstract data types, modules and interfaces, information hiding, encoding ∃ with ∀ | ✅ |
-| 12 | Type operators and kinds | Fω | type-level functions, kinds, a λ-calculus one level up, type-level computation | ⬜ |
+| 12 | Type operators and kinds | Fω | type-level functions, kinds, a λ-calculus one level up, type equivalence by normalization, type-level computation, higher-kinded polymorphism (functors), abstract type operators, Leibniz equality | ✅ |
 
 ### Part IV · Type systems in practice
 
@@ -130,6 +130,9 @@ enables a set of constructs and a set of typing rules.
   every reduction order (chapter 5).
 - `infer.ts`: Hindley–Milner (chapter 8): constraint generation, unification
   step by step, algorithm W with type schemes and derivations.
+- `kinds.ts`: Fω (chapter 12): kinding derivations, type normalization (δ and
+  β), type equivalence, normalization one step at a time, and folding types
+  back into the program's definitions for display.
 
 Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 `nbe.ts`, `linear.ts`, `seplogic.ts`…) rather than growing one checker.
@@ -138,7 +141,7 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 
 | Widget | Chapters | What it does |
 |--------|----------|--------------|
-| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10), **Encode ∃** (chapter 11: the program with ∃ encoded by ∀) and **Observe** (chapter 11: random clients try to tell packages apart) |
+| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10), **Encode ∃** (chapter 11: the program with ∃ encoded by ∀) and **Observe** (chapter 11: random clients try to tell packages apart), **Kinds** (chapter 12: the kind of each type definition, and its kinding derivation) and **Type steps** (chapter 12: types normalized one δ- or β-step at a time) |
 | SafetyGrid | 1 | sorts programs into "goes wrong?" × "accepted?", showing soundness and false alarms |
 | RuleGame | 3 | build a typing derivation goal-first by picking rules |
 | ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |

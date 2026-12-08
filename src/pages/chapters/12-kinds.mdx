@@ -1,0 +1,258 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 12-kinds
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+import Proof from '../../components/Proof.astro';
+
+In chapter 9, a list of numbers had the type $\forall R.\ (\mathsf{Nat} \to R \to R) \to R \to R$. A list of booleans needs the same type with $\mathsf{Bool}$ in place of $\mathsf{Nat}$, and a list of pairs another copy. System F can write one `cons` for every element type, $\Lambda A.\ \ldots$, but not one list *type*: it has functions from types to terms, and no functions from types to types. Its type abbreviations even have to be closed.
+
+Every language with generics has them. `List<A>` in Java, `Array<T>` in TypeScript, `Option<T>` in Rust and `Maybe a` in Haskell are not types: they are functions that *make* a type when given one. Adding them to System F gives **System Fω**, also defined by Girard in 1972. It turns types into a small programming language, with functions, application and computation. That language needs its own type system, to rule out nonsense like `Nat Bool`. Its types are called **kinds**.
+
+## Functions on types
+
+A **type operator** is a function from types to types: $\lambda A.\ T$, where $A$ stands for a type. Applied to a type, written $F\ U$, it gives $T$ with $U$ for $A$. In the Lab, a definition can have parameters: `type List A = forall R. …` is short for `type List = \A. forall R. …`, which defines `List` as a type operator.
+
+<Lab level="fomega" tabs="types,run,kinds" example="ko-list" />
+
+One definition of `List` serves every element type: `List Nat`, `List Bool`, `List (List Nat)`. The types of `nil`, `cons` and `length` say what you'd expect, $\forall A.\ \mathsf{List}\ A$ and so on. The terms haven't changed: they are System F terms, with $\Lambda$ and type applications. Only the types have a new way to be written.
+
+So the Fω level adds two kinds of types, and keeps everything else:
+
+- $\lambda X.\ T$, a **type operator**. Write it `\X. T`, or give it parameters in a `type` definition.
+- $T\ U$, the **application** of a type operator to a type. Write it `T U`, like a function call. It associates to the left: `Pair Nat Bool` is `(Pair Nat) Bool`.
+
+## When are two types the same?
+
+The pair below has the type $\forall R.\ (\mathsf{Nat} \to \mathsf{Bool} \to R) \to R$, and `first [Nat] [Bool]` expects a $\mathsf{Pair}\ \mathsf{Nat}\ \mathsf{Bool}$. These types are written differently. Is the program well typed?
+
+<Lab level="fomega" tabs="tree,tysteps,types" example="ko-equiv" />
+
+It should be: $\mathsf{Pair}\ \mathsf{Nat}\ \mathsf{Bool}$ *means* the other type, once `Pair` is replaced by its definition and applied to its arguments. Types are now programs, and two types are the same when they compute the same thing. The type checker can't compare types by their syntax anymore: it needs **type equivalence**, $S \equiv T$, and a rule that says equivalent types have the same terms:
+
+$$
+\textsf{Q-AppAbs}\quad (\lambda X.\ T)\ U \equiv [X := U]\,T
+\qquad\qquad
+\textsf{T-Eq}\ \dfrac{\Gamma \vdash t : S \qquad S \equiv T}{\Gamma \vdash t : T}
+$$
+
+Q-AppAbs is β-reduction, one level up. $\equiv$ is the smallest equivalence that contains it and is a congruence: equivalent parts make equivalent wholes, so $\mathsf{Pair}\ \mathsf{Nat}\ \mathsf{Bool} \to \mathsf{Nat}$ is equivalent to the arrow between their unfoldings. Definitions are unfolded too: `Pair` is a name for its λ, a step called **δ**.
+
+T-Eq can be used anywhere in a derivation, which makes it useless as is for a checker: when should it apply it, and to which $T$? A real checker uses it in one place only. When T-App compares the type of the argument with the type the function expects, it compares them up to $\equiv$. And when a rule needs to see the shape of a type, for instance T-App needs an arrow and T-TApp needs a $\forall$, it computes until the shape shows. The Derivation tab marks each $\equiv$ the checker used. The **Type steps** tab shows how it decided: it **normalizes** both types, with δ- and β-steps until none is left, and compares the results.
+
+<Insight title="Type equivalence is decidable">
+Two well-kinded types are equivalent if and only if they have the same normal form, up to the names of bound variables. Every well-kinded type has a normal form, and it is unique: so a type checker can decide $S \equiv T$ by normalizing $S$ and $T$.
+</Insight>
+
+The normal form exists because of kinds, the subject of the next section, and it is unique by confluence (chapter 2): the type-level language is a λ-calculus.
+
+<Proof title="Why it's true">
+Write $S \to_\beta S'$ for one β- or δ-step anywhere in $S$. By definition, $\equiv$ is the reflexive, symmetric and transitive closure of $\to_\beta$, so $S \equiv T$ means there is a zigzag $S = U_0 \leftrightarrow U_1 \leftrightarrow \cdots \leftrightarrow U_n = T$ of steps, forwards or backwards.
+
+*Same normal form ⇒ equivalent.* If $S \to^* N$ and $T \to^* N$, the zigzag goes down from $S$ to $N$ and back up to $T$.
+
+*Equivalent ⇒ same normal form.* The type-level λ-calculus is confluent, like the untyped λ-calculus (chapter 2): if $U \to^* U_1$ and $U \to^* U_2$, there is a $V$ with $U_1 \to^* V$ and $U_2 \to^* V$. Confluence turns a zigzag into a valley: by induction on its length, two types joined by a zigzag reduce to a common type $V$. Normalize $V$ to $N$: then $S \to^* N$ and $T \to^* N$. A type has only one normal form, by confluence again: two normal forms of $S$ would reduce to a common type, but a normal form doesn't reduce. So $N$ is the normal form of both $S$ and $T$.
+
+Kinds are needed for one thing: that every well-kinded type *has* a normal form. Strong normalization of the STLC (chapter 5) gives it, since the type level of Fω is a simply typed λ-calculus.
+</Proof>
+
+## Kinds
+
+Not every application makes sense. $\mathsf{Nat}\ \mathsf{Bool}$ applies something that isn't a function. $\mathsf{List}\ \mathsf{List}$ gives `List` a type operator where it expects a type. And $\lambda x{:}\mathsf{List}.\ x$ has a parameter whose type is a type operator, which no value has: there are lists of numbers, but no "lists".
+
+A type system for types sorts these out. Its types are called **kinds**:
+
+- $*$, pronounced "type", is the kind of the types of values: $\mathsf{Nat}$, $\mathsf{Nat} \to \mathsf{Bool}$, $\mathsf{List}\ \mathsf{Nat}$, $\forall X.\ X \to X$.
+- $K_1 \Rightarrow K_2$ is the kind of type operators that take a type of kind $K_1$ to one of kind $K_2$. `List` has kind $* \Rightarrow *$. `Pair` has kind $* \Rightarrow * \Rightarrow *$, and `Pair Nat` has kind $* \Rightarrow *$: a type operator can be partially applied, like a curried function.
+
+The rules of **kinding**, $\Gamma \vdash T :: K$, are those of the STLC, one level up. The context records the kind of each type variable, and $\to$, $\times$, $\forall$ and the others build types of kind $*$ from types of kind $*$:
+
+$$
+\textsf{K-TVar}\ \dfrac{X :: K \in \Gamma}{\Gamma \vdash X :: K}
+\qquad
+\textsf{K-Abs}\ \dfrac{\Gamma, X :: K_1 \vdash T :: K_2}{\Gamma \vdash \lambda X{::}K_1.\ T :: K_1 \Rightarrow K_2}
+\qquad
+\textsf{K-App}\ \dfrac{\Gamma \vdash T_1 :: K_1 \Rightarrow K_2 \qquad \Gamma \vdash T_2 :: K_1}{\Gamma \vdash T_1\ T_2 :: K_2}
+$$
+
+$$
+\textsf{K-Arrow}\ \dfrac{\Gamma \vdash T_1 :: * \qquad \Gamma \vdash T_2 :: *}{\Gamma \vdash T_1 \to T_2 :: *}
+\qquad
+\textsf{K-All}\ \dfrac{\Gamma, X :: K \vdash T :: *}{\Gamma \vdash \forall X{::}K.\ T :: *}
+$$
+
+Each typing rule that mentions a type written in the program gets a kinding premise. T-Abs checks that the annotation is the type of a value, $\Gamma \vdash T_1 :: *$; T-TApp checks that the type argument has the kind the $\forall$ expects. A type variable can have any kind, written `X :: K`; without one, it has kind $*$. The **Kinds** tab shows the kind of each definition, and its kinding derivation:
+
+<Lab level="fomega" tabs="kinds,types" example="ko-kinds" />
+
+You can ask for kinds in Haskell too: `:kind Maybe` answers `Maybe :: * -> *`, and `:kind Either Int` answers `Either Int :: * -> *`. Recent versions of GHC write $*$ as `Type`.
+
+<Insight title="Kinds are the simple types of types">
+Fω has three levels: terms, classified by types, classified by kinds. The level of types and kinds is the simply typed λ-calculus, with one base type $*$ and constants: $\to\ ::\ * \Rightarrow * \Rightarrow *$, $\times\ ::\ * \Rightarrow * \Rightarrow *$, $\mathsf{Nat} :: *$. Even $\forall$ is one: $\forall X{::}K.\ T$ is a constant $\forall_K :: (K \Rightarrow *) \Rightarrow *$ applied to the type operator $\lambda X{::}K.\ T$. Everything chapters 3 to 5 proved about the STLC applies to types: kinding is decidable, kinds are unique, and every well-kinded type has a normal form.
+</Insight>
+
+## Why types need kinds
+
+Without kinds, the type level would be the untyped λ-calculus, with all its programs that never stop:
+
+<Lab level="fomega" tabs="kinds" example="ko-omega" />
+
+If `Omega` were accepted, a checker that compares it with another type would normalize it forever. Kinding rejects it for the reason the STLC rejects $\lambda x.\ x\ x$ (chapter 3): $X\ X$ needs $X$ to have a kind $K$ and the kind $K \Rightarrow K'$ at once, and no kind is its own part.
+
+So Fω's type checker always terminates, although its types compute. TypeScript took another path. Its conditional types can test types and recurse, so its type level is Turing complete, and a type can loop. The checker gives up after a fixed depth, with *Type instantiation is excessively deep and possibly infinite*. Haskell's type families can loop too, and GHC stops at a reduction limit. Fω's type level can't recurse and can't test a type: it can only apply type operators. That's enough to define them once and use them everywhere, and it keeps type checking decidable.
+
+## Computing with types
+
+Type operators can take type operators. `Twice` takes $F :: * \Rightarrow *$ and a type, and applies $F$ twice. Its kind is $(* \Rightarrow *) \Rightarrow * \Rightarrow *$, a **higher-order** type operator, like a function that takes a function:
+
+<Lab level="fomega" tabs="tysteps,kinds,types,run" example="ko-compute" />
+
+The Type steps tab normalizes `Four` one step at a time, leftmost-outermost first, like normal order in chapter 2. Pick `type Four` in the menu to see where its normal form, $(\mathsf{Nat} \times \mathsf{Nat}) \times \mathsf{Nat} \times \mathsf{Nat}$, comes from. Then change `Twice` to apply $F$ three times, and watch `third` fail.
+
+Since the type level is a λ-calculus, chapter 2's encodings work there too, with kinds as types: exercise 4 defines Church numerals of types.
+
+## Higher-kinded polymorphism
+
+Fω also lets $\forall$ and $\Lambda$ range over type operators: $\forall F{::}{*} \Rightarrow *.\ T$ is a type for every type operator $F$. That's what a **functor** needs. Lists and optional values both have a `map`, which applies a function inside:
+
+$$
+\mathsf{Functor} = \lambda F{::}{*} \Rightarrow *.\ \{\mathit{map} : \forall A\ B.\ (A \to B) \to F\ A \to F\ B\}
+$$
+
+`Functor List` is a record with the `map` of lists, and a function written once for every functor takes $F$ as a type argument:
+
+<Lab level="fomega" tabs="types,run,tree" example="ko-functor" />
+
+`incAll [List] listF` adds one to every element of a list; `incAll [Maybe] maybeF` to an optional number. Passing `listF` by hand is what Haskell does for you: a type class `Functor f` is a record type like `Functor F`, an instance is a record like `listF`, and the compiler passes it as a hidden argument, a *dictionary*. Haskell's `Functor` and `Monad` classes range over type operators, $f :: * \Rightarrow *$: that's **higher-kinded polymorphism** (Mark Jones, 1993).
+
+Many languages with generics can't express it. In TypeScript, Java or Rust, a type parameter `F` can't be applied: there's no way to write `F<A>` with a generic `F`, so `Functor` can't be written. Libraries work around it by encoding type operators as ordinary types, with a table from names to types (Yallop and White, 2014). Rust's generic associated types get part of the way. Haskell, Scala and OCaml have it; OCaml's way is the next section.
+
+## Abstract type operators
+
+An existential type can hide a type operator too: $\exists S{::}{*} \Rightarrow *.\ T$. Here is a module of stacks, for elements of any type, with the representation of stacks hidden:
+
+<Lab level="fomega" tabs="run,types" example="ko-stack" />
+
+The two packages implement $\mathsf{Stack}$ with different witnesses: `List`, and $\lambda A.\ \mathsf{Unit} + A$, a type operator written in place. `use` only knows that `S` is a type operator, so it works with both. This is how OCaml writes abstract type constructors in module signatures:
+
+```ocaml
+module type STACK = sig
+  type 'a t                            (* S :: * ⇒ *, abstract *)
+  val empty : 'a t
+  val push : 'a -> 'a t -> 'a t
+  val top : 'a -> 'a t -> 'a
+end
+```
+
+and a **functor** in OCaml's sense, a module parameterized by a module, is a function from packages to packages. Rossberg, Russo and Dreyer showed that the whole ML module system translates into Fω, with $\exists$ for signatures (*F-ing modules*, 2010).
+
+## Equality of types
+
+Under Curry–Howard, Fω is **higher-order propositional logic**: a variable of kind $*$ is a proposition, and one of kind $* \Rightarrow *$ is a *property* of propositions. Gottfried Leibniz defined equality with properties: two things are equal if every property of one is a property of the other. In Fω, that's a definition:
+
+$$
+\mathsf{Eq}\ A\ B = \forall P{::}{*} \Rightarrow *.\ P\ A \to P\ B
+$$
+
+<Lab level="fomega" tabs="types,run,tree,tysteps" example="ko-leibniz" />
+
+`refl` proves $\mathsf{Eq}\ A\ A$: whatever $P$ is, a $P\ A$ is a $P\ A$. `cast` uses an equality, with the property $P = \lambda X.\ X$: from $\mathsf{Eq}\ A\ B$ it gets $(\lambda X.\ X)\ A \to (\lambda X.\ X)\ B$, which is $A \to B$ after one β-step. And `sym` chooses a cleverer property, $P = \lambda X.\ \mathsf{Eq}\ X\ A$: then $P\ A \to P\ B$ is $\mathsf{Eq}\ A\ A \to \mathsf{Eq}\ B\ A$, and `refl [A]` is a proof of $\mathsf{Eq}\ A\ A$. Both rely on the type checker's β-steps: the Derivation tab shows the types after T-TApp.
+
+There is no closed term of type $\mathsf{Eq}\ \mathsf{Nat}\ \mathsf{Bool}$: by parametricity (chapter 10), a function of type $\forall P.\ P\ \mathsf{Nat} \to P\ \mathsf{Bool}$ would have to turn a $P\ \mathsf{Nat}$ into a $P\ \mathsf{Bool}$ for every $P$, including $P = \lambda X.\ X$. So $\mathsf{Eq}\ A\ B$ is only inhabited when $A$ and $B$ are the same type, and a function can take a proof of equality as an argument, to use a value of one type as the other. That's how GADTs in Haskell and OCaml can be encoded, and why GHC's core language, System FC, is Fω with equality proofs built in.
+
+## The λ-cube, one corner
+
+Each chapter of this part has let one thing depend on another. In the STLC, terms depend on terms: $\lambda x.\ t$. System F lets terms depend on types: $\Lambda X.\ t$. Fω adds types that depend on types: $\lambda X.\ T$. The fourth combination, types that depend on terms, like the type of vectors of length $n$, is **dependent types**, the subject of Part V. Henk Barendregt arranged the eight ways to combine them as the corners of a cube, and chapter 17 climbs to its top corner, the Calculus of Constructions, which has all four.
+
+## Exercises
+
+<Exercise n="1" title="Kinds">
+Give the kinds of these type operators, or say why they have none. Check your answers in the Kinds tab, with `type T = …`.
+
+1. `\F :: * -> *. F Nat`
+2. `\A. \F :: * -> *. F A`
+3. `\(F G :: * -> *) A. F (G A)`
+4. `\A. A A`
+5. `\F :: (* -> *) -> *. F (\A. A * A)`
+
+<Fragment slot="solution">
+1. $(* \Rightarrow *) \Rightarrow *$.
+2. $* \Rightarrow (* \Rightarrow *) \Rightarrow *$: it takes a type, then a type operator.
+3. $(* \Rightarrow *) \Rightarrow (* \Rightarrow *) \Rightarrow * \Rightarrow *$: the composition of two type operators.
+4. None: $A$ has kind $*$, so it can't be applied. With $A :: * \Rightarrow *$ instead, $A$ would need the kind $*$ as its own argument.
+5. $((* \Rightarrow *) \Rightarrow *) \Rightarrow *$: $F$ takes a type operator, and $\lambda A.\ A \times A$ is one.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="A functor for Either">
+Define `type Either A B = forall R. (A -> R) -> (B -> R) -> R`. What is the kind of `Either Nat`? Write `eitherF : Functor (Either E)`, for every `E`: its `map` applies the function to a right value, and leaves a left one alone. Use it with `incAll`.
+
+<Fragment slot="solution">
+`Either Nat` has kind $* \Rightarrow *$: it's `Either`, partially applied. So `Either E` can be a functor, mapping over the right side:
+
+```
+type Either A B = forall R. (A -> R) -> (B -> R) -> R
+let eitherF = /\E. {map = /\A B. \f:A -> B. \e:Either E A.
+  /\R. \l:E -> R. \r:B -> R. e [R] l (\x:A. r (f x))}
+let right = /\R. \l:Bool -> R. \r:Nat -> R. r 1
+let out = \e:Either Bool Nat. e [Nat] (\b:Bool. 0) (\n:Nat. n)
+out (incAll [Either Bool] (eitherF [Bool]) right)
+```
+
+The result is 2. Mapping over the *left* side would need `Either` with its arguments swapped, $\lambda A.\ \mathsf{Either}\ A\ E$: in Fω you can write that type operator in place, where Haskell needs a new type with a constructor, since it doesn't have type-level λs (they would make type inference undecidable).
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Leibniz equality">
+In *Equality of types*, write `trans : forall A B C. Eq A B -> Eq B C -> Eq A C` and `cong : forall A B. Eq A B -> Eq (List A) (List B)`.
+
+<Fragment slot="solution">
+Each time, choose the property $P$ so that $P\ B$ is what you want and $P\ A$ is what you have:
+
+```
+type List A = forall R. (A -> R -> R) -> R -> R
+let trans = /\A B C. \ab:Eq A B. \bc:Eq B C. bc [\X. Eq A X] ab
+let cong = /\A B. \e:Eq A B. e [\X. Eq (List A) (List X)] (refl [List A])
+```
+
+For `trans`, $P = \lambda X.\ \mathsf{Eq}\ A\ X$ turns `bc` into $\mathsf{Eq}\ A\ B \to \mathsf{Eq}\ A\ C$. For `cong`, $P = \lambda X.\ \mathsf{Eq}\ (\mathsf{List}\ A)\ (\mathsf{List}\ X)$, starting from `refl [List A]`. With `cong`, an equality between element types becomes an equality between list types: the property $P$ can be any type operator, so any context.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Church numerals of types">
+A Church numeral of types applies a type operator $n$ times: `type Two (F :: * -> *) A = F (F A)`. Define `Zero`, `Succ` and `Add`, and check in the Type steps tab that `Add Two Two` normalizes to $\lambda F\ A.\ F\ (F\ (F\ (F\ A)))$. What are their kinds?
+
+<Fragment slot="solution">
+```
+type Zero (F :: * -> *) A = A
+type Succ (N :: (* -> *) -> * -> *) (F :: * -> *) A = F (N F A)
+type Two = Succ (Succ Zero)
+type Add (M N :: (* -> *) -> * -> *) (F :: * -> *) A = M F (N F A)
+type Four = Add Two Two
+```
+
+Write $\mathbb{N} = (* \Rightarrow *) \Rightarrow * \Rightarrow *$, the kind of numerals. `Zero` has kind $\mathbb{N}$, `Succ` has kind $\mathbb{N} \Rightarrow \mathbb{N}$, and `Add` has kind $\mathbb{N} \Rightarrow \mathbb{N} \Rightarrow \mathbb{N}$. Multiplication works too, $\lambda M\ N\ F.\ M\ (N\ F)$. Exponentiation, $\lambda M\ N.\ N\ M$, doesn't: it applies $N$ to a numeral, so $N$ would need a bigger kind than $\mathbb{N}$, as in the STLC (chapter 5). All of these computations stop, so the type checker can run them.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Jean-Yves Girard, *Interprétation fonctionnelle et élimination des coupures de l'arithmétique d'ordre supérieur* (thesis, 1972): System F and Fω, and their normalization.
+- Benjamin C. Pierce, *Types and Programming Languages*, chapters 29, *Type Operators and Kinding*, and 30, *Higher-Order Polymorphism*: the rules used here, and the proofs of the properties of Fω.
+- Henk Barendregt, *Lambda Calculi with Types* (1992): the λ-cube.
+- Mark P. Jones, *A System of Constructor Classes: Overloading and Implicit Higher-Order Polymorphism* (1993): higher-kinded type classes in Haskell, `Functor` and `Monad`.
+- Jeremy Yallop and Leo White, *Lightweight Higher-Kinded Polymorphism* (2014): how to encode it in languages without it.
+- Andreas Rossberg, Claudio Russo and Derek Dreyer, *F-ing Modules* (2010; journal version 2014): ML modules as Fω.
+- Martin Sulzmann, Manuel Chakravarty, Simon Peyton Jones and Kevin Donnelly, *System F with Type Equality Coercions* (2007): System FC, GHC's core language.
+- Arthur I. Baars and S. Doaitse Swierstra, *Typing Dynamic Typing* (2002): Leibniz equality in Haskell. Andreas Abel, Jesper Cockx, Dominique Devriese, Amin Timany and Philip Wadler, *Leibniz Equality is Isomorphic to Martin-Löf Identity, Parametrically* (2020).
+</Deeper>
+
+<InTheCode>
+- `src/lib/syntax.ts`: kinds, and the types `TyLam` (λX::K. T), `TyApp` (F T) and `Alias` (a name from a `type` definition); ∀, ∃ and Λ get an optional kind.
+- `src/lib/parser.ts`: the fomega level: kinds, binders with kinds, application of types, and `type` definitions with parameters.
+- `src/lib/kinds.ts`: kinding derivations; `whnf`, `normalize` and `equiv`, which decide type equivalence; `typeSteps`, normalization one step at a time; `foldDefs`, which writes types with the program's definitions, for display.
+- `src/lib/typecheck.ts`: with `typeDefs`, each rule kind-checks its types, compares types with `equiv`, and unfolds a type with `whnf` when it needs its shape.
+</InTheCode>

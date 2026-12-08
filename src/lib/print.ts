@@ -1,33 +1,75 @@
 // Pretty-printing with minimal parentheses.
 
-import { type Path, type Term, type Type, numeralValue, typeEq } from './syntax';
+import { type Kind, type Path, type Term, type Type, numeralValue, typeEq } from './syntax';
 
-// Type precedence: → (0) < + (1) < × (2) < atoms (3). All three associate to the right.
+/** A kind: * and K₁ ⇒ K₂ (chapter 12), with ⇒ associating to the right. */
+export function printKind(k: Kind, ascii = false): string {
+  if (k.tag === 'Star') return '*';
+  const from = k.from.tag === 'KArrow' ? `(${printKind(k.from, ascii)})` : '*';
+  return `${from} ${ascii ? '=>' : '⇒'} ${printKind(k.to, ascii)}`;
+}
+
+/** A type's immediate parts, in the order used by type paths (chapter 12). */
+export function typeChildren(T: Type): Type[] {
+  switch (T.tag) {
+    case 'Arrow': return [T.from, T.to];
+    case 'Prod': case 'Sum': return [T.left, T.right];
+    case 'Record': return T.fields.map((f) => f.type);
+    case 'Forall': case 'Exists': case 'TyLam': return [T.body];
+    case 'TyApp': return [T.fn, T.arg];
+    default: return [];
+  }
+}
+
+// Type precedence: → (0) < + (1) < × (2) < application of a type operator (3) < atoms (4).
+// →, + and × associate to the right, application to the left.
 export function printType(t: Type, ascii = false): string {
+  return renderType(t, ascii);
+}
+
+/** Print T, and report where the part at `path` (see `typeChildren`) is in the output. */
+export function printTypeMarked(T: Type, path: number[], ascii = false): { text: string; start: number; end: number } {
+  const s = renderType(T, ascii, path);
+  const start = s.indexOf(OPEN), end = s.indexOf(CLOSE);
+  if (start < 0) return { text: s, start: -1, end: -1 };
+  return { text: s.replace(OPEN, '').replace(CLOSE, ''), start, end: end - 1 };
+}
+
+function renderType(t: Type, ascii: boolean, mark?: number[]): string {
   const arrow = ascii ? ' -> ' : ' → ', times = ascii ? ' * ' : ' × ';
-  const go = (t: Type, prec: number): string => {
+  const go = (t: Type, prec: number, path: number[]): string => {
+    const s = raw(t, prec, path);
+    return mark && mark.length === path.length && mark.every((x, i) => x === path[i]) ? OPEN + s + CLOSE : s;
+  };
+  const raw = (t: Type, prec: number, path: number[]): string => {
     let s: string, p: number;
     switch (t.tag) {
-      case 'Arrow': s = go(t.from, 1) + arrow + go(t.to, 0); p = 0; break;
-      case 'Sum': s = go(t.left, 2) + ' + ' + go(t.right, 1); p = 1; break;
-      case 'Prod': s = go(t.left, 3) + times + go(t.right, 2); p = 2; break;
-      case 'Record': return `{${t.fields.map((f) => `${f.label}: ${go(f.type, 0)}`).join(', ')}}`;
-      case 'Var': return t.name;
-      case 'Forall': case 'Exists': s = forall(t, ascii, (b) => go(b, 0)); p = 0; break;
+      case 'Arrow': s = go(t.from, 1, [...path, 0]) + arrow + go(t.to, 0, [...path, 1]); p = 0; break;
+      case 'Sum': s = go(t.left, 2, [...path, 0]) + ' + ' + go(t.right, 1, [...path, 1]); p = 1; break;
+      case 'Prod': s = go(t.left, 3, [...path, 0]) + times + go(t.right, 2, [...path, 1]); p = 2; break;
+      case 'TyApp': s = go(t.fn, 3, [...path, 0]) + ' ' + go(t.arg, 4, [...path, 1]); p = 3; break;
+      case 'Record': return `{${t.fields.map((f, i) => `${f.label}: ${go(f.type, 0, [...path, i])}`).join(', ')}}`;
+      case 'Var': case 'Alias': return t.name;
+      case 'Kind': return printKind(t.kind, ascii);
+      case 'Forall': case 'Exists': case 'TyLam': {
+        // ∀X Y. T: consecutive binders are grouped (unless one of them is marked). Like λ, they extend as far right as possible.
+        const binders = [t];
+        let b = t.body, bpath = [...path, 0];
+        while (b.tag === t.tag && !(mark && mark.length === bpath.length && mark.every((x, i) => x === bpath[i]))) { binders.push(b); b = b.body; bpath = [...bpath, 0]; }
+        const q = t.tag === 'Forall' ? (ascii ? 'forall ' : '∀') : t.tag === 'Exists' ? (ascii ? 'exists ' : '∃') : (ascii ? '\\' : 'λ');
+        s = `${q}${binderList(binders, ascii)}. ${go(b, 0, bpath)}`; p = 0; break;
+      }
       default: return t.tag;
     }
     return p < prec ? `(${s})` : s;
   };
-  return go(t, 0);
+  return go(t, 0, []);
 }
 
-/** ∀X Y. T: consecutive quantifiers are grouped. Like λ, ∀ extends as far right as possible. Same for ∃. */
-function forall(t: Type & { tag: 'Forall' | 'Exists' }, ascii: boolean, body: (b: Type) => string): string {
-  const names = [t.name];
-  let b = t.body;
-  while (b.tag === t.tag) { names.push(b.name); b = b.body; }
-  const q = t.tag === 'Forall' ? (ascii ? 'forall ' : '∀') : (ascii ? 'exists ' : '∃');
-  return `${q}${names.join(' ')}. ${body(b)}`;
+/** The binders of ∀, ∃, λ or Λ: X Y for kind *, F :: * ⇒ * alone, or (F :: * ⇒ *) X in a group. */
+function binderList(bs: readonly { name: string; kind?: Kind }[], ascii: boolean): string {
+  if (bs.length === 1 && bs[0].kind && bs[0].kind.tag !== 'Star') return `${bs[0].name} :: ${printKind(bs[0].kind, ascii)}`;
+  return bs.map((b) => !b.kind || b.kind.tag === 'Star' ? b.name : `(${b.name} :: ${printKind(b.kind, ascii)})`).join(' ');
 }
 
 /** Replace each part of T equal to an abbreviation (`type N = …`) by the abbreviation's name. */
@@ -38,7 +80,8 @@ export function foldAliases(T: Type, aliases: readonly { name: string; type: Typ
   switch (T.tag) {
     case 'Arrow': return { tag: 'Arrow', from: foldAliases(T.from, aliases), to: foldAliases(T.to, aliases) };
     case 'Prod': case 'Sum': return { tag: T.tag, left: foldAliases(T.left, aliases), right: foldAliases(T.right, aliases) };
-    case 'Forall': case 'Exists': return { tag: T.tag, name: T.name, body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
+    case 'Forall': case 'Exists': case 'TyLam': return { ...T, body: foldAliases(T.body, aliases.filter((a) => a.name !== T.name)) };
+    case 'TyApp': return { tag: 'TyApp', fn: foldAliases(T.fn, aliases), arg: foldAliases(T.arg, aliases) };
     case 'Record': return { tag: 'Record', fields: T.fields.map((f) => ({ label: f.label, type: foldAliases(f.type, aliases) })) };
     default: return T;
   }
@@ -60,7 +103,12 @@ export function printProp(t: Type): string {
       case 'Unit': return '⊤';
       case 'Empty': return '⊥';
       case 'Var': return t.name;
-      case 'Forall': case 'Exists': s = forall(t, false, (b) => go(b, 0)); p = 0; break;
+      case 'Forall': case 'Exists': {
+        const names = [t.name];
+        let b = t.body;
+        while (b.tag === t.tag) { names.push(b.name); b = b.body; }
+        s = `${t.tag === 'Forall' ? '∀' : '∃'}${names.join(' ')}. ${go(b, 0)}`; p = 0; break;
+      }
       default: return printType(t);
     }
     return p < prec ? `(${s})` : s;
@@ -149,10 +197,10 @@ function render(t: Term, opts: PrintOptions): string {
       }
       case 'TAbs': {
         // ΛX. ΛY. t is printed ΛX Y. t
-        const params = [t.param];
+        const params: { name: string; kind?: Kind }[] = [{ name: t.param, kind: t.kind }];
         let body = t.body, bodyPath = [...path, 0];
-        while (body.tag === 'TAbs' && !isMark(bodyPath)) { params.push(body.param); body = body.body; bodyPath = [...bodyPath, 0]; }
-        const s = `${opts.ascii ? '/\\' : 'Λ'}${params.join(' ')}. ${go(body, 0, bodyPath)}`;
+        while (body.tag === 'TAbs' && !isMark(bodyPath)) { params.push({ name: body.param, kind: body.kind }); body = body.body; bodyPath = [...bodyPath, 0]; }
+        const s = `${opts.ascii ? '/\\' : 'Λ'}${binderList(params, !!opts.ascii)}. ${go(body, 0, bodyPath)}`;
         return prec > 0 ? `(${s})` : s;
       }
       case 'Pack': {
@@ -192,8 +240,8 @@ export function printMarked(t: Term, path: Path, opts: PrintOptions = {}): { tex
 }
 
 export function printContext(ctx: readonly (readonly [string, Type])[]): string {
-  // a type variable bound by Λ (chapter 9) has the marker type * and is shown alone
-  return ctx.map(([x, t]) => t.tag === 'Var' && t.name === '*' ? x : `${x}:${printType(t)}`).join(', ');
+  // a type variable bound by Λ (chapter 9) is shown alone, or with its kind if it is not * (chapter 12)
+  return ctx.map(([x, t]) => t.tag === 'Kind' ? (t.kind.tag === 'Star' ? x : `${x} :: ${printKind(t.kind)}`) : `${x}:${printType(t)}`).join(', ');
 }
 
 /** Printed text with nested marked regions (see `printSegments`). */

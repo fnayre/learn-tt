@@ -1,6 +1,7 @@
 // Rendering derivation trees: premises above a bar, the conclusion below, the rule's name on the right.
 
-import { print, printContext, printProp, printType } from '../lib/print';
+import { print, printContext, printKind, printProp, printType } from '../lib/print';
+import type { KDerivation } from '../lib/kinds';
 import type { Step } from '../lib/eval';
 import { type Term, type Type, subtermAt } from '../lib/syntax';
 import type { Ctx, Derivation } from '../lib/typecheck';
@@ -38,12 +39,12 @@ export interface JudgmentOptions {
 export function judgment(ctx: Ctx | string, term: Term, type: Type | null | string, opts: JudgmentOptions = {}): HTMLElement {
   if (opts.fold) {
     const f = opts.fold;
-    if (typeof ctx !== 'string') ctx = ctx.map(([x, T]) => [x, T.tag === 'Var' && T.name === '*' ? T : f(T)] as const);
+    if (typeof ctx !== 'string') ctx = ctx.map(([x, T]) => [x, T.tag === 'Kind' ? T : f(T)] as const);
     if (type && typeof type !== 'string') type = f(type);
   }
   if (typeof ctx === 'string' && opts.logic) ctx = [];
   if (opts.logic) {
-    const hyps = (ctx as Ctx).map(([x, T]) => T.tag === 'Var' && T.name === '*' ? x : `${x}: ${printProp(T)}`).join(', ');
+    const hyps = (ctx as Ctx).map(([x, T]) => T.tag === 'Kind' ? x : `${x}: ${printProp(T)}`).join(', ');
     const prop = type === null ? '?' : typeof type === 'string' ? type : printProp(type);
     return h('span', { class: 'judgment' },
       ...(opts.showCtx !== false ? [h('span', { class: hyps ? 'j-ctx' : 'j-ctx muted' }, hyps || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' '] : []),
@@ -91,13 +92,47 @@ export function renderTree(n: ViewNode): HTMLElement {
   return el;
 }
 
+/** A kinding judgment Γ ⊢ T :: K (chapter 12). */
+export function kindJudgment(ctx: KDerivation['ctx'], T: Type, K: KDerivation['kind'], showCtx = true): HTMLElement {
+  const parts: (Node | string)[] = [];
+  if (showCtx) {
+    const text = ctx.map(([x, k]) => k.tag === 'Star' ? x : `${x} :: ${printKind(k)}`).join(', ');
+    parts.push(h('span', { class: text ? 'j-ctx' : 'j-ctx muted' }, text || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' ');
+  }
+  parts.push(h('span', { class: 'j-type' }, printType(T)), h('span', { class: 'j-colon' }, ' :: '),
+    h('span', { class: K ? 'j-kind' : 'j-kind unknown' }, K ? printKind(K) : '?'));
+  return h('span', { class: 'judgment' }, ...parts);
+}
+
+/** A kinding derivation as a view tree. */
+export function kindingView(d: KDerivation, collapsed = false, showCtx = true): ViewNode {
+  return {
+    conclusion: kindJudgment(d.ctx, d.type, d.kind, showCtx),
+    rule: d.rule,
+    side: d.side,
+    premises: d.premises.map((p) => kindingView(p, false, showCtx)),
+    state: d.error ? 'error' : d.kind ? 'ok' : 'blocked',
+    message: d.error,
+    collapsed: collapsed && !hasKindError(d),
+  };
+}
+const hasKindError = (d: KDerivation): boolean => !!d.error || d.premises.some(hasKindError);
+
 /** A typing derivation as a view tree. `foldBelow`: collapse nodes deeper than this. */
 export function derivationView(d: Derivation, opts: JudgmentOptions & { foldBelow?: number } = {}, depth = 0): ViewNode {
+  // Fω: the kinding premises (folded), and the type equivalences the rule relied on, as the checker saw them
+  const extra: ViewNode[] = [
+    ...(d.kinding ?? []).map((k) => kindingView(k, true, opts.showCtx !== false)),
+    ...(d.conv ?? []).map(([S, T]): ViewNode => ({
+      conclusion: h('span', { class: 'judgment' }, h('span', { class: 'j-type' }, printType(S)), h('span', { class: 'j-turn' }, ' ≡ '), h('span', { class: 'j-type' }, printType(T))),
+      rule: '≡', side: 'same normal form', premises: [], state: 'ok',
+    })),
+  ];
   return {
     conclusion: judgment(d.ctxText ?? d.ctx, d.term, d.type, opts),
     rule: opts.logic ? LOGIC_RULES[d.rule] ?? d.rule : d.rule,
     side: opts.logic && d.rule === 'T-Var' && d.term.tag === 'Var' ? d.term.name : d.side,
-    premises: d.premises.map((p) => derivationView(p, opts, depth + 1)),
+    premises: [...d.premises.map((p) => derivationView(p, opts, depth + 1)), ...extra],
     state: d.error ? 'error' : d.type ? 'ok' : 'blocked',
     message: d.error,
     collapsed: opts.foldBelow !== undefined && depth >= opts.foldBelow && !hasError(d),
@@ -105,7 +140,7 @@ export function derivationView(d: Derivation, opts: JudgmentOptions & { foldBelo
 }
 
 function hasError(d: Derivation): boolean {
-  return !!d.error || d.premises.some(hasError);
+  return !!d.error || d.premises.some(hasError) || (d.kinding ?? []).some(hasKindError);
 }
 
 /** The derivation of one evaluation step: a congruence rule per level, the computation rule on top. */

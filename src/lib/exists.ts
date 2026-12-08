@@ -67,7 +67,7 @@ export function encodeTerm(t: Term, ctx: Ctx, globals: Globals, avoid: ReadonlyS
         const P = typeIn(t.value, ctx);
         if (P.tag !== 'Exists') throw new EncodeError('opening something that is not a package');
         let { tyName, body } = t;
-        const scope = new Set(ctx.filter(([, T]) => T === KIND).map(([x]) => x));
+        const scope = new Set(ctx.filter(([, T]) => T.tag === 'Kind').map(([x]) => x));
         if (scope.has(tyName)) {
           const Y = freshTypeName(tyName, new Set([...scope, ...capitalNames(body)]));
           body = substTyInTerm(body, tyName, tvar(Y));

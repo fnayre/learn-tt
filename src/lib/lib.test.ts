@@ -16,6 +16,8 @@ import { foldAliases } from './print';
 import { erase, substTy, substTyInTerm, tvar } from './syntax';
 import { etaReduce, formulaInline, freeTheorem, inhabitants, normalForm, printFormula, testTheorem, whichInhabitant } from './param';
 import { encodeProgram, encodeType, hasExists, observe, packageGroups, signature } from './exists';
+import { betaNormal, checkTypeDefs, defsMap, equiv, firstKindError, foldDefs, kinding, normalize, typeSteps, whnf } from './kinds';
+import { printKind, printTypeMarked } from './print';
 import { canonicalScheme, ftv, generate, globalSchemes, greek, inferProgram, inferTerm, isInstance, printScheme, solve, solvedType } from './infer';
 
 const defsOf = (src: string, level: 'untyped' | 'stlc' = 'untyped') => {
@@ -1003,5 +1005,166 @@ describe('chapter 11: existential types', () => {
       expect(typeIn(e.source), e.id).toBe(expected[e.id][0]);
       expect(print(run(p.main!.term, 'cbv', defs, { maxSteps: 20000 }).final), e.id).toBe(expected[e.id][1]);
     }
+  });
+});
+
+describe('chapter 12: type operators and kinds', () => {
+  const T = (s: string) => parseType(s, 'fomega');
+  const prog = (src: string) => {
+    const p = parseProgram(src, 'fomega');
+    const tds = checkTypeDefs(p);
+    const items = checkProgram(p, undefined, { closedTypes: true, typeDefs: defsMap(tds) });
+    return { p, tds, items, defs: new Map(p.defs.map((d) => [d.name, d.term])) };
+  };
+  const kindOf = (src: string) => {
+    const { tds } = prog(src);
+    const d = tds[tds.length - 1];
+    return d.kind ? printKind(d.kind) : `error: ${firstKindError(d.derivation)?.error}`;
+  };
+  const typeIn = (src: string) => {
+    const { tds, items } = prog(src);
+    const last = items[items.length - 1];
+    return last.type ? printType(foldDefs(last.type, tds)) : `error: ${firstError(last.derivation)?.error}`;
+  };
+
+  it('parses kinds, type operators and their applications, and prints them back', () => {
+    expect(printType(T('\\A B. A -> B'))).toBe('λA B. A → B');
+    expect(printType(T('\\(F :: * -> *) A. F (F A)'))).toBe('λ(F :: * ⇒ *) A. F (F A)');
+    expect(printType(T('\\F G :: * => *. F'))).toBe('λ(F :: * ⇒ *) (G :: * ⇒ *). F');
+    expect(printType(T('forall F :: (* -> *) -> *. F (\\A. A * A)'))).toBe('∀F :: (* ⇒ *) ⇒ *. F (λA. A × A)');
+    expect(printType(T('F A * G (B -> C) -> F A B'))).toBe('F A × G (B → C) → F A B');
+    for (const src of ['\\(F :: * -> *) A. F (F A)', 'forall F :: (* -> *) -> *. F (\\A. A * A)', 'exists (S :: * -> *) A. S A', '(\\A. A) Nat']) {
+      expect(printType(T(printType(T(src), true)))).toBe(printType(T(src)));
+    }
+    const t = parseTerm('/\\(F :: * -> *) A. \\x:F A. x', 'fomega');
+    expect(print(t)).toBe('Λ(F :: * ⇒ *) A. λx:F A. x');
+    expect(print(parseTerm(print(t, { ascii: true }), 'fomega'))).toBe(print(t));
+    // type definitions with parameters are type operators, and stay names in the program
+    const { p } = prog('type Pair A B = forall R. (A -> B -> R) -> R\nlet f = \\p:Pair Nat Bool. p');
+    expect(printType(p.types![0].type)).toBe('λA B. ∀R. (A → B → R) → R');
+    expect(print(p.defs[0].term)).toBe('λp:Pair Nat Bool. p');
+    expect(tryParse('type P A = A', 'systemf').ok).toBe(false);
+    // a bound variable hides a definition of the same name
+    expect(print(prog('type A = Nat\nlet f = /\\A. \\x:A. x').p.defs[0].term)).toBe('ΛA. λx:A. x');
+  });
+
+  it('kinding: the STLC one level up', () => {
+    expect(kindOf('type T = \\F :: * -> *. F Nat')).toBe('(* ⇒ *) ⇒ *');
+    expect(kindOf('type T = \\A. \\F :: * -> *. F A')).toBe('* ⇒ (* ⇒ *) ⇒ *');
+    expect(kindOf('type T = \\(F G :: * -> *) A. F (G A)')).toBe('(* ⇒ *) ⇒ (* ⇒ *) ⇒ * ⇒ *');
+    expect(kindOf('type T = \\F :: (* -> *) -> *. F (\\A. A * A)')).toBe('((* ⇒ *) ⇒ *) ⇒ *');
+    expect(kindOf('type P A B = A * B\ntype T = P Nat')).toBe('* ⇒ *');
+    expect(kindOf('type T = Nat Bool')).toContain("can't be applied");
+    expect(kindOf('type L A = A\ntype T = L L')).toContain('expects a type of kind *, but L has kind * ⇒ *');
+    expect(kindOf('type T = \\A. A A')).toContain("can't be applied");
+    expect(kindOf('type T = \\X :: * -> *. X X')).toContain('X expects a type of kind *');
+    expect(kindOf('type T = (\\X. X X) (\\X. X X)')).toContain('error');
+    expect(kindOf('type T = X')).toContain('not in scope');
+    expect(kindOf('type L A = A\ntype T = L -> Nat')).toContain('each side of → must be a type of kind *');
+    expect(kindOf('type T = forall F :: * -> *. F')).toContain('the body of ∀');
+    const d = kinding(T('\\(F :: * -> *) A. F A'));
+    expect(d.rule).toBe('K-Abs');
+    expect(d.premises[0].premises[0].rule).toBe('K-App');
+  });
+
+  it('decides type equivalence by normalizing', () => {
+    const DEFS = 'type Pair A B = forall R. (A -> B -> R) -> R\ntype Twice (F :: * -> *) A = F (F A)\ntype Square A = A * A';
+    const { tds } = prog(DEFS);
+    const defs = defsMap(tds);
+    // a type that can use the definitions
+    const T = (s: string) => parseProgram(`${DEFS}\ntype Q = ${s}`, 'fomega').types!.at(-1)!.type;
+    expect(printType(normalize(T('Pair Nat Bool'), defs))).toBe('∀R. (Nat → Bool → R) → R');
+    expect(equiv(T('Pair Nat Bool'), T('forall S. (Nat -> Bool -> S) -> S'), defs)).toBe(true);
+    expect(equiv(T('Pair Nat Bool'), T('Pair Bool Nat'), defs)).toBe(false);
+    expect(printType(normalize(T('Twice Square Nat'), defs))).toBe('(Nat × Nat) × Nat × Nat');
+    expect(whnf(T('Twice Square Nat'), defs).tag).toBe('Prod');
+    // β without δ: definitions stay folded
+    expect(printType(betaNormal(T('(\\(F :: * -> *). F (F Nat)) Square')))).toBe('Square (Square Nat)');
+    // capture-avoiding: (λA. ∀B. A → B) B is ∀B₁. B → B₁
+    expect(printType(betaNormal(T('(\\A. forall B. A -> B) B')))).toBe('∀B₁. B → B₁');
+    // step by step: δ, then β, leftmost-outermost
+    const r = typeSteps(T('Twice Square Nat'), defs);
+    expect(r.steps.map((s) => s.rule).join('')).toBe('δββδβδβδβ');
+    expect(printType(r.normal)).toBe('(Nat × Nat) × Nat × Nat');
+    const m = printTypeMarked(r.steps[1].type, r.steps[1].path);
+    expect(m.text.slice(m.start, m.end)).toBe('(λ(F :: * ⇒ *) A. F (F A)) Square');
+  });
+
+  it('type checks with kinds and type equivalence', () => {
+    const PAIR = 'type Pair A B = forall R. (A -> B -> R) -> R\nlet pair = /\\A B. \\a:A. \\b:B. /\\R. \\k:A -> B -> R. k a b\n';
+    expect(typeIn(PAIR + 'pair')).toBe('∀A B. A → B → Pair A B');
+    expect(typeIn(PAIR + 'let first = /\\A B. \\p:Pair A B. p [A] (\\a:A. \\b:B. a)\nfirst [Nat] [Bool] (pair [Nat] [Bool] 1 true)')).toBe('Nat');
+    expect(typeIn(PAIR + 'let first = /\\A B. \\p:Pair A B. p [A] (\\a:A. \\b:B. a)\nfirst [Nat] [Bool] (pair [Bool] [Nat] true 1)')).toContain('expects an argument of type Pair Nat Bool');
+    // the ≡ the checker used is recorded in the derivation
+    const { items } = prog(PAIR + 'let first = /\\A B. \\p:Pair A B. p [A] (\\a:A. \\b:B. a)\nfirst [Nat] [Bool] (pair [Nat] [Bool] 1 true)');
+    const d = items[items.length - 1].derivation;
+    expect(d.rule).toBe('T-App');
+    expect(d.conv!.map(([S, U]) => `${printType(S)} ≡ ${printType(U)}`)).toEqual(['∀R. (Nat → Bool → R) → R ≡ Pair Nat Bool']);
+    // first [Nat] checks that Nat has the kind the ∀ expects
+    expect(d.premises[0].premises[0].kinding!.map((k) => `${printType(k.type)} :: ${printKind(k.kind!)}`)).toEqual(['Nat :: *']);
+    // annotations must have kind *, type arguments the kind the ∀ expects
+    expect(typeIn('type L A = A\n\\x:L. x')).toContain('L has kind * ⇒ *: it is a type operator, not a type');
+    expect(typeIn('let f = /\\F :: * -> *. \\x:F Nat. x\nf [Nat]')).toContain('needs a type of kind * ⇒ *, but Nat has kind *');
+    expect(typeIn('let f = /\\F :: * -> *. \\x:F Nat. x\nf [\\A. A * A] (1, 2)')).toBe('Nat × Nat');
+    // a shape behind a definition is unfolded: fst of a Square
+    expect(typeIn('type Square A = A * A\nlet f = \\p:Square Nat. fst p\nf (1, 2)')).toBe('Nat');
+    // the escape check looks at the normal form: (λA. Nat) X doesn't mention X
+    expect(typeIn('type K A = Nat\nlet p = {*Bool, true} as exists X. X\nlet {X, x} = p in (\\n:K X. n) 0')).toBe('K X');
+  });
+
+  it('folds types back into the definitions, for display', () => {
+    const { tds } = prog('type List A = forall R. (A -> R -> R) -> R -> R\ntype Functor (F :: * -> *) = {map: forall A B. (A -> B) -> F A -> F B}\ntype Id A = A');
+    const f = (s: string) => printType(foldDefs(T(s), tds));
+    expect(f('forall A. forall R. (A -> R -> R) -> R -> R')).toBe('∀A. List A');
+    expect(f('{map: forall A B. (A -> B) -> (forall R. (A -> R -> R) -> R -> R) -> forall R. (B -> R -> R) -> R -> R}')).toBe('Functor List');
+    // a part bound inside the match can't become an argument
+    expect(f('forall R. (R -> R -> R) -> R -> R')).toBe('∀R. (R → R → R) → R → R');
+    // Id would match everything: it is never folded
+    expect(f('Nat')).toBe('Nat');
+  });
+
+  it('runs the examples', () => {
+    const expected: Record<string, [string, string]> = {
+      'ko-list': ['Nat × Nat', '(3, 1)'],
+      'ko-equiv': ['Nat', '1'],
+      'ko-compute': ['Nat', '3'],
+      'ko-functor': ['Nat × Nat', '(2, 42)'],
+      'ko-stack': ['Nat × Nat', '(2, 2)'],
+      'ko-leibniz': ['Nat', '5'],
+    };
+    const badKinds: Record<string, string[]> = { 'ko-kinds': ['Bad', 'Worse'], 'ko-omega': ['Omega', 'Omega2'] };
+    const badTypes: Record<string, (string | null)[]> = { 'ko-kinds': ['f', 'g'] };
+    for (const e of EXAMPLES.filter((e) => e.level === 'fomega')) {
+      const { p, tds, items, defs } = prog(e.source);
+      expect(tds.filter((d) => !d.kind).map((d) => d.name), e.id).toEqual(badKinds[e.id] ?? []);
+      expect(items.filter((it) => !it.type).map((it) => it.name), e.id).toEqual(badTypes[e.id] ?? []);
+      if (!expected[e.id]) { expect(p.main, e.id).toBe(null); continue; }
+      expect(typeIn(e.source), e.id).toBe(expected[e.id][0]);
+      const r = run(p.main!.term, 'cbv', defs, { maxSteps: 20000 });
+      expect(print(r.final), e.id).toBe(expected[e.id][1]);
+      // preservation, up to ≡
+      const globals = new Map(items.filter((it) => it.name).map((it) => [it.name!, it.type]));
+      const want = items[items.length - 1].type!;
+      for (const s of r.steps.filter((_, i) => i % 7 === 0)) {
+        const U = typeOf(s.after, [], globals, undefined, { closedTypes: true, typeDefs: defsMap(tds) });
+        expect(U && equiv(U, want, defsMap(tds)), `${e.id}: ${print(s.after)}`).toBe(true);
+      }
+    }
+  });
+
+  it('the exercises', () => {
+    expect(kindOf('type Zero (F :: * -> *) A = A\ntype Succ (N :: (* -> *) -> * -> *) (F :: * -> *) A = F (N F A)\ntype Two = Succ (Succ Zero)\ntype Add (M N :: (* -> *) -> * -> *) (F :: * -> *) A = M F (N F A)\ntype Four = Add Two Two')).toBe('(* ⇒ *) ⇒ * ⇒ *');
+    const { tds } = prog('type Zero (F :: * -> *) A = A\ntype Succ (N :: (* -> *) -> * -> *) (F :: * -> *) A = F (N F A)\ntype Two = Succ (Succ Zero)\ntype Add (M N :: (* -> *) -> * -> *) (F :: * -> *) A = M F (N F A)\ntype Four = Add Two Two');
+    expect(printType(normalize(tds[4].type, defsMap(tds)))).toBe('λ(F :: * ⇒ *) A. F (F (F (F A)))');
+    expect(kindOf('type Exp (M N :: (* -> *) -> * -> *) = N M')).toContain('error');
+    const leib = exampleById('ko-leibniz')!.source.replace(/\ncast \[Nat\].*\n$/, '\n');
+    expect(typeIn(leib + 'type List A = forall R. (A -> R -> R) -> R -> R\nlet trans = /\\A B C. \\ab:Eq A B. \\bc:Eq B C. bc [\\X. Eq A X] ab\ntrans')).toBe('∀A B C. Eq A B → Eq B C → Eq A C');
+    expect(typeIn(leib + 'type List A = forall R. (A -> R -> R) -> R -> R\nlet cong = /\\A B. \\e:Eq A B. e [\\X. Eq (List A) (List X)] (refl [List A])\ncong')).toBe('∀A B. Eq A B → Eq (List A) (List B)');
+    const fun = exampleById('ko-functor')!.source.replace(/\n\(head.*\n$/, '\n');
+    const either = fun + 'type Either A B = forall R. (A -> R) -> (B -> R) -> R\nlet eitherF = /\\E. {map = /\\A B. \\f:A -> B. \\e:Either E A.\n  /\\R. \\l:E -> R. \\r:B -> R. e [R] l (\\x:A. r (f x))}\nlet right = /\\R. \\l:Bool -> R. \\r:Nat -> R. r 1\nlet out = \\e:Either Bool Nat. e [Nat] (\\b:Bool. 0) (\\n:Nat. n)\nout (incAll [Either Bool] (eitherF [Bool]) right)';
+    expect(typeIn(either)).toBe('Nat');
+    const { p, defs } = prog(either);
+    expect(print(run(p.main!.term, 'cbv', defs, { maxSteps: 20000 }).final)).toBe('2');
+    expect(printType(foldDefs(prog(either).items.find((it) => it.name === 'eitherF')!.type!, prog(either).tds))).toBe('∀E. Functor (Either E)');
   });
 });
