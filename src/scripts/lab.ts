@@ -100,7 +100,9 @@ class Lab extends HTMLElement {
     this.tabs = (this.dataset.tabs?.split(',') as Tab[] | undefined) ?? DEFAULT_TABS[this.level];
     this.tab = (this.dataset.tab as Tab) ?? this.tabs[0];
     this.strategy = (this.dataset.strategy as Strategy) ?? (this.level === 'untyped' ? 'normal' : 'cbv');
-    const ids = this.dataset.examples?.split(',');
+    // An explicit list wins; a single `example` shows just that one (no picker);
+    // only a Lab with neither falls back to every example of its level.
+    const ids = this.dataset.examples?.split(',') ?? (this.dataset.example ? [this.dataset.example] : undefined);
     this.examples = ids ? ids.map((id) => exampleById(id)!).filter(Boolean) : EXAMPLES.filter((e) => e.level === this.level);
     const first = exampleById(this.dataset.example ?? '') ?? this.examples[0];
 
