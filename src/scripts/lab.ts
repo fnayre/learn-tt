@@ -5,7 +5,8 @@ import { deBruijn, readBack } from '../lib/church';
 import { type Defs, type Run, type Strategy, STRATEGIES, isFull, run } from '../lib/eval';
 import { EXAMPLES, exampleById, type Example } from '../lib/examples';
 import { type Program, tryParse } from '../lib/parser';
-import { foldAliases, print, printMarked, printProp, printType } from '../lib/print';
+import { foldAliases, print, printKind, printMarked, printProp, printType, printTypeMarked } from '../lib/print';
+import { type TypeDef, type TypeStep, checkTypeDefs, defsMap, firstKindError, foldDefs, typeSteps } from '../lib/kinds';
 import { audit } from '../lib/soundness';
 import { inlineDefs, redexes } from '../lib/normalize';
 import { derive } from '../lib/typecheck';
@@ -17,14 +18,14 @@ import { EncodeError, encodeProgram, hasExists, observe, packageGroups } from '.
 import { freeTheorem, inhabitants, printFormula, testTheorem, whichInhabitant } from '../lib/param';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
-import { derivationView, renderTree, stepView } from './tree';
+import { derivationView, kindingView, renderTree, stepView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe' | 'kinds' | 'tysteps';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe', kinds: 'Kinds', tysteps: 'Type steps' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
   logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'], ml: ['types', 'unify', 'tree', 'run'],
-  systemf: ['run', 'types', 'tree', 'erase'],
+  systemf: ['run', 'types', 'tree', 'erase'], fomega: ['run', 'types', 'tree', 'kinds'],
 };
 
 /** How each kind of detour looks in logic, for the Normalize tab. */
@@ -42,6 +43,7 @@ const PROOF_STEPS = 300;
 const CANONICAL: Record<Type['tag'], string> = {
   Bool: 'true or false', Nat: 'a numeral', Unit: 'unit', Arrow: 'a λ-abstraction', Prod: 'a pair of values',
   Sum: 'inl or inr of a value', Record: 'a record of values', Forall: 'a type abstraction ΛX. t', Exists: 'a package {*T, v} as ∃X. U', Empty: 'impossible: no value has type Empty', Var: 'whatever the variable stands for',
+  TyLam: 'nothing: a type operator is not a type of values', TyApp: 'whatever the type computes to', Alias: 'whatever its definition says', Kind: 'nothing: a kind is not a type',
 };
 
 const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
@@ -75,6 +77,12 @@ class Lab extends HTMLElement {
   private editor!: ReturnType<typeof createEditor>;
   private program: Program | null = null;
   private checked: ItemResult[] = [];
+  /** Fω: the program's type definitions, with their kinds. */
+  private typeDefs: TypeDef[] = [];
+  /** The type definition whose kinding derivation the Kinds tab shows. */
+  private kindItem = -1;
+  /** What the Type steps tab normalizes: 'def:Name' or 'conv:i'. */
+  private tyPick = '';
   private runs = new Map<Strategy, Run>();
   private pos = 0;
   private treeItem = -1;
@@ -159,15 +167,26 @@ class Lab extends HTMLElement {
     if (!res.ok) {
       this.program = null;
       this.checked = [];
+      this.typeDefs = [];
       const ann = new Map<number, Annotation>([[res.error.line, { text: res.error.message, cls: 'bad' }]]);
       this.editor.decorate(ann, new Map([[res.error.line, 'cm-line-error']]));
     } else {
       this.program = res.program;
-      const typed = this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit', 'observe'].some((t) => this.tabs.includes(t as Tab));
+      const typed = this.level === 'fomega' || (this.level !== 'untyped' && ['types', 'tree', 'theorem', 'inhabit', 'observe'].some((t) => this.tabs.includes(t as Tab)));
+      this.typeDefs = this.level === 'fomega' ? checkTypeDefs(res.program) : [];
       this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program)
+        : this.level === 'fomega' ? checkProgram(res.program, undefined, { closedTypes: true, typeDefs: defsMap(this.typeDefs) })
         : checkProgram(res.program, undefined, { closedTypes: this.level === 'systemf' });
       const ann = new Map<number, Annotation>();
       const lines = new Map<number, string>();
+      for (const d of this.typeDefs) {
+        if (d.kind) ann.set(d.line, { text: `${d.name} :: ${printKind(d.kind)}`, cls: 'good' });
+        else {
+          ann.set(d.line, { text: firstKindError(d.derivation)?.error ?? 'kind error', cls: 'bad' });
+          lines.set(d.line, 'cm-line-error');
+        }
+      }
+      if (this.kindItem >= this.typeDefs.length) this.kindItem = -1;
       for (const it of this.checked) {
         if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.typeText(it)}`, cls: 'good' });
         else {
@@ -188,7 +207,7 @@ class Lab extends HTMLElement {
   }
 
   /** Fold the program's type abbreviations back into types, for display. */
-  private fold = (T: Type): Type => foldAliases(T, this.program?.types ?? []);
+  private fold = (T: Type): Type => this.level === 'fomega' ? foldDefs(T, this.typeDefs) : foldAliases(T, this.program?.types ?? []);
 
   private render() {
     for (const [i, b] of [...this.tabBar.children].entries()) b.setAttribute('aria-selected', String(this.tabs[i] === this.tab));
@@ -213,6 +232,8 @@ class Lab extends HTMLElement {
       case 'inhabit': return this.renderInhabitants();
       case 'encode': return this.renderEncode();
       case 'observe': return this.renderObserve();
+      case 'kinds': return this.renderKinds();
+      case 'tysteps': return this.renderTypeSteps();
     }
   }
 
@@ -391,8 +412,13 @@ class Lab extends HTMLElement {
       box.addEventListener('change', () => { this.asProof = box.checked; this.render(); });
       this.controls.append(h('label', {}, box, ' read it as a proof'));
     }
-    const view = derivationView(it.derivation, { showCtx: this.level !== 'arith', foldBelow: 7, logic, fold: this.fold });
+    // in Fω, show the types as the checker computed them: folding definitions back would hide the ≡ steps
+    const view = derivationView(it.derivation, { showCtx: this.level !== 'arith', foldBelow: 7, logic, fold: this.level === 'fomega' ? undefined : this.fold });
     this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(view)));
+    if (this.level === 'fomega') {
+      this.panel.append(h('p', { class: 'hint' }, 'Γ lists the type variables, with their kinds when they are not *, and the variables bound by λ. Fω adds premises Γ ⊢ T :: K that check the types in the program (click ⋯ to see their kinding derivations), and ≡ where the checker compared two types written differently, by normalizing both. Types are shown as the checker computed them. Click a judgment to fold it.'));
+      return;
+    }
     if (this.level === 'systemf') {
       this.panel.append(h('p', { class: 'hint' }, logic
         ? 'Second-order logic: ∀I proves ∀X. P by proving P for an arbitrary X (a type variable in the context); ∀E specializes it to any proposition. ∃I proves ∃X. P from P for one particular X, the witness; ∃E uses ∃X. P by assuming P for a new X.'
@@ -574,6 +600,94 @@ class Lab extends HTMLElement {
           h('code', {}, clip(print(r2.final))), ` in ${r2.steps.length} steps.`, same ? '' : ' The results differ!'));
       }
     }
+  }
+
+  // ---------- Kinds: the kind of each type definition (chapter 12) ----------
+
+  private renderKinds() {
+    const defs = this.typeDefs;
+    if (!defs.length) {
+      this.panel.append(h('p', { class: 'hint' }, 'Define types to see their kinds: type Pair A B = …'));
+      return;
+    }
+    const ok = defs.every((d) => d.kind);
+    this.panel.append(h('p', { class: `status ${ok ? 'good' : 'bad'}` }, ok ? 'Well kinded' : 'Ill kinded'));
+    const pick = this.kindItem >= 0 ? this.kindItem : Math.max(0, defs.findIndex((d) => !d.kind) >= 0 ? defs.findIndex((d) => !d.kind) : defs.length - 1);
+    const list = h('ul', { class: 'types-list' });
+    for (const [i, d] of defs.entries()) {
+      const li = h('li', { class: i === pick ? 'picked' : '' }, h('span', { class: 'ln' }, `line ${d.line}`), ' ', h('strong', {}, d.name), ' ');
+      if (d.kind) li.append(h('span', { class: 'j-colon' }, ':: '), h('code', { class: 'j-kind' }, printKind(d.kind)));
+      else li.append(h('span', { class: 'bad' }, firstKindError(d.derivation)?.error ?? 'kind error'));
+      const b = h('button', { class: 'linkish' }, 'derivation');
+      b.addEventListener('click', () => { this.kindItem = i; this.render(); });
+      li.append(' ', b);
+      if (d.kind && this.tabs.includes('tysteps')) {
+        const s = h('button', { class: 'linkish' }, 'normalize');
+        s.addEventListener('click', () => { this.tyPick = `def:${d.name}`; this.tab = 'tysteps'; this.render(); });
+        li.append(' ', s);
+      }
+      list.append(li);
+    }
+    this.panel.append(list);
+    const d = defs[pick];
+    this.panel.append(h('p', { class: 'termhead' }, `The kinding derivation of ${d.name}`),
+      h('div', { class: 'dt-scroll' }, renderTree(kindingView(d.derivation))),
+      h('p', { class: 'hint' }, 'The kinding rules are the typing rules of the simply typed λ-calculus, one level up: K-TVar, K-Abs and K-App are T-Var, T-Abs and T-App, with kinds for types. →, ×, ∀ and the others are constants that take types of kind *. Click a judgment to fold it.'));
+  }
+
+  // ---------- Type steps: normalizing types (chapter 12) ----------
+
+  private renderTypeSteps() {
+    const defs = defsMap(this.typeDefs);
+    // what to normalize: the definitions, and the equivalences the type checker used
+    const choices: { key: string; label: string; types: Type[] }[] = [];
+    for (const d of this.typeDefs) if (d.kind) choices.push({ key: `def:${d.name}`, label: `type ${d.name}`, types: [d.type] });
+    const seen = new Set<string>();
+    const walk = (d: ItemResult['derivation']) => {
+      for (const [S, T] of d.conv ?? []) {
+        const label = `${printType(S)} ≡ ${printType(T)}`;
+        if (seen.has(label)) continue;
+        seen.add(label);
+        choices.push({ key: `conv:${label}`, label: clip(label), types: [S, T] });
+      }
+      d.premises.forEach(walk);
+    };
+    for (const it of this.checked) walk(it.derivation);
+    if (!choices.length) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to normalize: define well-kinded types (type T = …), or use types that the checker must compare.'));
+      return;
+    }
+    const cur = choices.find((c) => c.key === this.tyPick) ?? choices.find((c) => c.key.startsWith('conv:')) ?? choices[0];
+    const sel = h('select', { 'aria-label': 'Which type' });
+    for (const c of choices) sel.append(h('option', { value: c.key }, c.label));
+    sel.value = cur.key;
+    sel.addEventListener('change', () => { this.tyPick = sel.value; this.render(); });
+    this.controls.append(h('label', {}, 'Normalize ', sel));
+
+    const normals: Type[] = [];
+    for (const T of cur.types) {
+      const r = typeSteps(T, defs);
+      normals.push(r.normal);
+      const list = h('ol', { class: 'trace tysteps', start: '0' });
+      const row = (k: number, s: TypeStep | null, T: Type) => {
+        const m = s ? printTypeMarked(T, s.path) : null;
+        const code = !m || m.start < 0 ? h('code', {}, printType(T))
+          : h('code', {}, m.text.slice(0, m.start), h('span', { class: 'redex' }, m.text.slice(m.start, m.end)), m.text.slice(m.end));
+        return h('li', {}, h('span', { class: 'arrow' }, k === 0 ? ' ' : '⟶'), code,
+          s ? h('span', { class: 'rulechain' }, s.rule === 'δ' ? `  next: δ, unfold ${s.unfolded}` : '  next: β') : h('span', { class: 'rulechain' }, '  normal form'));
+      };
+      r.steps.forEach((s, k) => list.append(row(k, s, s.type)));
+      list.append(row(r.steps.length, null, r.normal));
+      this.panel.append(list);
+      if (!r.complete) this.panel.append(h('p', { class: 'bad small' }, 'Stopped after 200 steps.'));
+    }
+    if (cur.types.length === 2) {
+      const same = typeEq(normals[0], normals[1]);
+      this.panel.append(h('p', { class: same ? 'good' : 'bad' }, same
+        ? '✓ Both types have the same normal form (up to the names of bound variables), so they are equivalent: a term of one type also has the other.'
+        : '✗ The normal forms differ.'));
+    }
+    this.panel.append(h('p', { class: 'hint' }, 'δ replaces a defined name by its definition; β applies a type operator λX. T to an argument U, giving [X := U] T. The highlighted part is the next redex, the leftmost-outermost one. Kinds guarantee that this stops.'));
   }
 
   // ---------- Observe: can a client tell two implementations apart? ----------

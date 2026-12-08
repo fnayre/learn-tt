@@ -713,6 +713,127 @@ let addTwo = {*Nat * Nat, ((1, 1), \\e:Nat * Nat. \\n:Nat. if iszero (fst e) the
 let call = \\f:Closure. \\n:Nat. let {E, p} = f in (snd p) (fst p) n
 (call (addIf true) 5, call addTwo 5)
 `),
+
+  // ---------- chapter 12: type operators and kinds ----------
+  ex('fomega', 'ko-list', 'Lists of anything', `
+-- In System F, a list type had to be written out for each type
+-- of elements. List is a function from types to types:
+-- List Nat is the type of lists of numbers.
+type List A = forall R. (A -> R -> R) -> R -> R
+
+let nil = /\\A. /\\R. \\c:A -> R -> R. \\n:R. n
+let cons = /\\A. \\x:A. \\l:List A. /\\R. \\c:A -> R -> R. \\n:R. c x (l [R] c n)
+let length = /\\A. \\l:List A. l [Nat] (\\x:A. \\r:Nat. succ r) 0
+
+let nums = cons [Nat] 1 (cons [Nat] 2 (cons [Nat] 3 (nil [Nat])))
+let bools = cons [Bool] true (nil [Bool])
+(length [Nat] nums, length [Bool] bools)
+`),
+  ex('fomega', 'ko-equiv', 'Are these the same type?', `
+type Pair A B = forall R. (A -> B -> R) -> R
+
+let pair = /\\A B. \\a:A. \\b:B. /\\R. \\k:A -> B -> R. k a b
+let first = /\\A B. \\p:Pair A B. p [A] (\\a:A. \\b:B. a)
+
+-- The pair has type ∀R. (Nat → Bool → R) → R, and first expects
+-- a Pair Nat Bool. The checker must compute to see they're equal.
+first [Nat] [Bool] (pair [Nat] [Bool] 1 true)
+`),
+  ex('fomega', 'ko-kinds', 'Nonsense types', `
+type List A = forall R. (A -> R -> R) -> R -> R
+type Pair A B = forall R. (A -> B -> R) -> R
+
+-- Some applications make sense, some don't.
+type Good = Pair (List Nat) Bool
+type Bad = Nat Bool
+type Worse = List List
+type Half = Pair Nat
+
+-- A variable's type must be a type of values, of kind *.
+let f = \\x:List. x
+let g = \\x:Half. x
+`),
+  ex('fomega', 'ko-omega', 'A type that runs forever', `
+-- The type-level twin of Ω, from chapter 2. If the checker
+-- accepted it, normalizing it would never stop.
+type Omega = (\\X. X X) (\\X. X X)
+
+-- Give X a kind of functions: then X X needs X :: * ⇒ *
+-- and X :: *, both at once.
+type Omega2 = \\X :: * -> *. X X
+`),
+  ex('fomega', 'ko-compute', 'Computing with types', `
+type Square A = A * A
+-- Twice takes a type operator, and applies it twice.
+type Twice (F :: * -> *) A = F (F A)
+type Four = Twice Square Nat
+
+let quad = ((1, 2), (3, 4))
+let third = \\q:Four. fst (snd q)
+third quad
+`),
+  ex('fomega', 'ko-functor', 'Functors', `
+type List A = forall R. (A -> R -> R) -> R -> R
+type Maybe A = forall R. R -> (A -> R) -> R
+
+-- A functor for F: a way to map a function over an F A.
+type Functor (F :: * -> *) = {map: forall A B. (A -> B) -> F A -> F B}
+
+let listF = {map = /\\A B. \\f:A -> B. \\l:List A.
+  /\\R. \\c:B -> R -> R. \\n:R. l [R] (\\x:A. \\r:R. c (f x) r) n}
+let maybeF = {map = /\\A B. \\f:A -> B. \\m:Maybe A.
+  /\\R. \\n:R. \\j:B -> R. m [R] n (\\x:A. j (f x))}
+
+-- Written once, for every functor: F is a type operator.
+let incAll = /\\(F :: * -> *). \\fun:Functor F. \\x:F Nat.
+  fun.map [Nat] [Nat] (\\n:Nat. succ n) x
+
+let nums = /\\R. \\c:Nat -> R -> R. \\n:R. c 1 (c 2 n)
+let answer = /\\R. \\n:R. \\j:Nat -> R. j 41
+let head = \\l:List Nat. l [Nat] (\\x:Nat. \\r:Nat. x) 0
+let get = \\m:Maybe Nat. m [Nat] 0 (\\x:Nat. x)
+(head (incAll [List] listF nums), get (incAll [Maybe] maybeF answer))
+`),
+  ex('fomega', 'ko-stack', 'An abstract type operator', `
+type List A = forall R. (A -> R -> R) -> R -> R
+
+-- A module of stacks, for elements of any type.
+-- The type operator S is abstract.
+type Stack = exists (S :: * -> *).
+  {empty: forall A. S A, push: forall A. A -> S A -> S A, top: forall A. A -> S A -> A}
+
+-- Stacks as lists.
+let listStack = {*List, {
+    empty = /\\A. /\\R. \\c:A -> R -> R. \\n:R. n,
+    push = /\\A. \\x:A. \\s:List A. /\\R. \\c:A -> R -> R. \\n:R. c x (s [R] c n),
+    top = /\\A. \\d:A. \\s:List A. s [A] (\\x:A. \\r:A. x) d}} as Stack
+
+-- Stacks that only remember their top. The witness is λA. Unit + A.
+let topOnly = {*\\A. Unit + A, {
+    empty = /\\A. inl unit as Unit + A,
+    push = /\\A. \\x:A. \\s:Unit + A. inr x as Unit + A,
+    top = /\\A. \\d:A. \\s:Unit + A. case s of inl u => d | inr x => x}} as Stack
+
+let use = \\st:Stack. let {S, s} = st in
+  s.top [Nat] 0 (s.push [Nat] 2 (s.push [Nat] 1 (s.empty [Nat])))
+(use listStack, use topOnly)
+`),
+  ex('fomega', 'ko-leibniz', 'Equality of types', `
+-- A equals B if every property P of A is also a property of B.
+type Eq A B = forall (P :: * -> *). P A -> P B
+
+-- Every type is equal to itself.
+let refl = /\\A. /\\(P :: * -> *). \\x:P A. x
+
+-- If A equals B, a value of type A can be used as a B:
+-- choose the property P = λX. X.
+let cast = /\\A B. \\e:Eq A B. e [\\X. X]
+
+-- Equality is symmetric: choose P = λX. Eq X A.
+let sym = /\\A B. \\e:Eq A B. e [\\X. Eq X A] (refl [A])
+
+cast [Nat] [Nat] (sym [Nat] [Nat] (refl [Nat])) 5
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

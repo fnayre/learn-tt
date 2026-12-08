@@ -7,20 +7,30 @@
 import type { Program } from './parser';
 import { printType } from './print';
 import { type Bugs, NO_BUGS } from './bugs';
-import { type Term, type Type, Bool, Nat, Unit, arrow, freshTypeName, ftvType, prod, substTy, substTyInTerm, tvar, typeEq } from './syntax';
+import { type Kind, type Term, type Type, Bool, Nat, STAR, Unit, arrow, freshTypeName, ftvType, kindEq, prod, substTy, substTyInTerm, tvar, typeEq } from './syntax';
+import { type KCtx, type KDerivation, type TypeDefs, TypeLoop, betaNormal, equiv, firstKindError, ftvNormal, kinding, operatorHint, whnf } from './kinds';
+import { printKind } from './print';
 
 export type Ctx = readonly (readonly [string, Type])[];
 
 /**
  * In a context, a type variable X bound by ΛX (chapter 9) is the entry [X, KIND]: read it
- * as "X is a type". Compared by identity, so it can't be confused with a term's type.
+ * as "X is a type", X :: *. In Fω (chapter 12), a type variable can have another kind K: [X, kindEntry(K)].
  */
-export const KIND: Type = { tag: 'Var', name: '*' };
-const typeVarsOf = (ctx: Ctx) => new Set(ctx.filter(([, T]) => T === KIND).map(([x]) => x));
+export const KIND: Type = { tag: 'Kind', kind: STAR };
+export const kindEntry = (K: Kind = STAR): Type => K.tag === 'Star' ? KIND : { tag: 'Kind', kind: K };
+const typeVarsOf = (ctx: Ctx) => new Set(ctx.filter(([, T]) => T.tag === 'Kind').map(([x]) => x));
+/** The kinds of the type variables of a context. */
+export const kindCtx = (ctx: Ctx): KCtx => ctx.flatMap(([x, T]) => T.tag === 'Kind' ? [[x, T.kind] as const] : []);
 
 export interface CheckOptions {
   /** System F: every type variable in a type must be bound, by ∀ or by an enclosing Λ. */
   closedTypes?: boolean;
+  /**
+   * Fω (chapter 12): the program's type definitions. Types are kind-checked, compared up to
+   * equivalence (≡), and unfolded when the checker needs to see their shape.
+   */
+  typeDefs?: TypeDefs;
 }
 
 export interface Derivation {
@@ -36,6 +46,10 @@ export interface Derivation {
   error?: string;
   /** A side condition, e.g. "x:Nat ∈ Γ". */
   side?: string;
+  /** Fω: the kinding premises of the rule, Γ ⊢ T :: K. */
+  kinding?: KDerivation[];
+  /** Fω: the type equivalences S ≡ T the rule used, between types that are not written the same. */
+  conv?: [Type, Type][];
   /** How to show the context, when it holds more than types (chapter 8: type schemes). */
   ctxText?: string;
 }
@@ -50,9 +64,11 @@ export const EQ_TYPE: Type = { tag: 'Forall', name: 'X', body: arrow(tvar('X'), 
 
 /** Build the derivation of Γ ⊢ t : T. `bugs` enables deliberately wrong rules (see bugs.ts). */
 export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bugs: Bugs = NO_BUGS, opts: CheckOptions = {}): Derivation {
+  const defs = opts.typeDefs;
   const go = (t: Term, ctx: Ctx): Derivation => {
+    const kinds: KDerivation[] = [], convs: [Type, Type][] = [];
     const node = (rule: string, type: Type | null, premises: Derivation[] = [], extra: Partial<Derivation> = {}): Derivation =>
-      ({ rule, ctx, term: t, type, premises, ...extra });
+      ({ rule, ctx, term: t, type, premises, ...(kinds.length ? { kinding: kinds } : {}), ...(convs.length ? { conv: convs } : {}), ...extra });
     const fail = (rule: string, error: string, premises: Derivation[] = []) => node(rule, null, premises, { error });
     /** An annotation's type variables must be in scope (System F). */
     const unbound = (T: Type): string | null => {
@@ -62,6 +78,36 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
       return null;
     };
     const notInScope = (x: string) => `the type variable ${x} is not in scope: bind it with ΛX. … or ∀X. …`;
+    /**
+     * Fω: Γ ⊢ T :: K, recorded as a premise of the rule. Returns the error, or null.
+     * Without type definitions (System F), only checks that T's variables are in scope.
+     */
+    const kindCheck = (T: Type, want: Kind = STAR, what?: string): string | null => {
+      if (!defs) { const x = unbound(T); return x && notInScope(x); }
+      const d = kinding(T, kindCtx(ctx), defs);
+      kinds.push(d);
+      if (!d.kind) return firstKindError(d)?.error ?? 'kind error';
+      if (kindEq(d.kind, want)) return null;
+      if (want.tag === 'Star') return `${show(T)} has kind ${printKind(d.kind)}: ${operatorHint(T, d.kind)}`;
+      return `${what ?? 'this'} needs a type of kind ${printKind(want)}, but ${show(T)} has kind ${printKind(d.kind)}`;
+    };
+    /** Type equality: in Fω, equivalence ≡, recorded when the two types are written differently. */
+    const eq = (a: Type, b: Type): boolean => {
+      if (typeEq(a, b)) return true;
+      if (!defs || !equiv(a, b, defs)) return false;
+      convs.push([a, b]);
+      return true;
+    };
+    /** The shape of a type: in Fω, unfold definitions and reduce at the head first. */
+    const hd = (T: Type): Type => {
+      if (!defs) return T;
+      try { return whnf(T, defs); } catch (e) { if (e instanceof TypeLoop) return T; throw e; }
+    };
+    /** In Fω, reduce the type operators applied to arguments that substitution creates. */
+    const beta = (T: Type): Type => {
+      if (!defs) return T;
+      try { return betaNormal(T); } catch (e) { if (e instanceof TypeLoop) return T; throw e; }
+    };
 
     switch (t.tag) {
       case 'True': return node('T-True', Bool);
@@ -76,21 +122,21 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         if (!p.type) return node(rule, null, [p]);
         const kw = t.tag === 'Succ' ? 'succ' : t.tag === 'Pred' ? 'pred' : 'iszero';
         const lax = t.tag === 'Pred' && bugs.has('pred-any');
-        if (!lax && !typeEq(p.type, Nat)) return fail(rule, `the argument of ${kw} has type ${show(p.type)}, but must be Nat`, [p]);
+        if (!lax && !eq(p.type, Nat)) return fail(rule, `the argument of ${kw} has type ${show(p.type)}, but must be Nat`, [p]);
         return node(rule, t.tag === 'IsZero' ? Bool : Nat, [p]);
       }
 
       case 'If': {
         const ps = [go(t.cond, ctx), go(t.then, ctx), go(t.else, ctx)];
         const [c, a, b] = ps.map((p) => p.type);
-        if (c && !typeEq(c, Bool)) return fail('T-If', `the condition has type ${show(c)}, but must be Bool`, ps);
-        if (a && b && !typeEq(a, b) && !bugs.has('if-then-type')) return fail('T-If', `the two branches must have the same type, but one is ${show(a)} and the other ${show(b)}`, ps);
+        if (c && !eq(c, Bool)) return fail('T-If', `the condition has type ${show(c)}, but must be Bool`, ps);
+        if (a && b && !eq(a, b) && !bugs.has('if-then-type')) return fail('T-If', `the two branches must have the same type, but one is ${show(a)} and the other ${show(b)}`, ps);
         return node('T-If', c && a && b ? a : null, ps);
       }
 
       case 'Var': {
         for (let i = ctx.length - 1; i >= 0; i--) {
-          if (ctx[i][0] === t.name && ctx[i][1] !== KIND) return node('T-Var', ctx[i][1], [], { side: `${t.name}:${show(ctx[i][1])} ∈ Γ` });
+          if (ctx[i][0] === t.name && ctx[i][1].tag !== 'Kind') return node('T-Var', ctx[i][1], [], { side: `${t.name}:${show(ctx[i][1])} ∈ Γ` });
         }
         if (globals.has(t.name)) {
           const ty = globals.get(t.name)!;
@@ -102,20 +148,21 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
 
       case 'Lam': {
         if (!t.ann) return fail('T-Abs', `the parameter ${t.param} has no type annotation (write λ${t.param}:T. …)`);
-        const x = unbound(t.ann);
-        if (x) return fail('T-Abs', notInScope(x));
+        const x = kindCheck(t.ann);
+        if (x) return fail('T-Abs', x);
         const p = go(t.body, [...ctx, [t.param, t.ann]]);
         return node('T-Abs', p.type && arrow(t.ann, p.type), [p]);
       }
 
       case 'App': {
         const ps = [go(t.fn, ctx), go(t.arg, ctx)];
-        const [f, a] = ps.map((p) => p.type);
-        if (!f) return node('T-App', null, ps);
+        const [f0, a] = ps.map((p) => p.type);
+        if (!f0) return node('T-App', null, ps);
+        const f = hd(f0);
         if (f.tag === 'Forall') return fail('T-App', `this has the polymorphic type ${show(f)}: apply it to a type first, t [T], then to a value`, ps);
         if (f.tag !== 'Arrow') return fail('T-App', `this applies something of type ${show(f)}, which is not a function`, ps);
         if (!a) return node('T-App', null, ps);
-        if (!typeEq(f.from, a) && !bugs.has('app-unchecked')) return fail('T-App', `the function expects an argument of type ${show(f.from)}, but the argument has type ${show(a)}`, ps);
+        if (!eq(a, f.from) && !bugs.has('app-unchecked')) return fail('T-App', `the function expects an argument of type ${show(f.from)}, but the argument has type ${show(a)}`, ps);
         return node('T-App', f.to, ps);
       }
 
@@ -129,31 +176,34 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         const rule = t.tag === 'Fst' ? 'T-Proj1' : 'T-Proj2';
         const p = go(t.arg, ctx);
         if (!p.type) return node(rule, null, [p]);
-        if (p.type.tag !== 'Prod') return fail(rule, `${t.tag.toLowerCase()} needs a pair, but its argument has type ${show(p.type)}`, [p]);
-        return node(rule, t.tag === 'Fst' ? p.type.left : p.type.right, [p]);
+        const P = hd(p.type);
+        if (P.tag !== 'Prod') return fail(rule, `${t.tag.toLowerCase()} needs a pair, but its argument has type ${show(p.type)}`, [p]);
+        return node(rule, t.tag === 'Fst' ? P.left : P.right, [p]);
       }
 
       case 'Inl': case 'Inr': {
         const rule = t.tag === 'Inl' ? 'T-Inl' : 'T-Inr', kw = t.tag.toLowerCase();
         const p = go(t.arg, ctx);
         if (!t.ann) return fail(rule, `${kw} needs its type: write ${kw} t as T + U`, [p]);
-        const ux = unbound(t.ann);
-        if (ux) return fail(rule, notInScope(ux), [p]);
-        if (t.ann.tag !== 'Sum') return fail(rule, `${kw} … as T needs a sum type T₁ + T₂, but ${show(t.ann)} is not one`, [p]);
+        const ux = kindCheck(t.ann);
+        if (ux) return fail(rule, ux, [p]);
+        const S = hd(t.ann);
+        if (S.tag !== 'Sum') return fail(rule, `${kw} … as T needs a sum type T₁ + T₂, but ${show(t.ann)} is not one`, [p]);
         if (!p.type) return node(rule, null, [p]);
-        const side = t.tag === 'Inl' ? t.ann.left : t.ann.right;
-        if (!typeEq(p.type, side)) return fail(rule, `${kw} of a ${show(p.type)}, but the ${t.tag === 'Inl' ? 'left' : 'right'} side of ${show(t.ann)} is ${show(side)}`, [p]);
+        const side = t.tag === 'Inl' ? S.left : S.right;
+        if (!eq(p.type, side)) return fail(rule, `${kw} of a ${show(p.type)}, but the ${t.tag === 'Inl' ? 'left' : 'right'} side of ${show(t.ann)} is ${show(side)}`, [p]);
         return node(rule, t.ann, [p]);
       }
 
       case 'Case': {
         const p0 = go(t.scrut, ctx);
         if (!p0.type) return node('T-Case', null, [p0]);
-        if (p0.type.tag !== 'Sum') return fail('T-Case', `case needs a value of a sum type, but this one has type ${show(p0.type)}`, [p0]);
-        const { left: T1, right: T2 } = p0.type;
+        const S = hd(p0.type);
+        if (S.tag !== 'Sum') return fail('T-Case', `case needs a value of a sum type, but this one has type ${show(p0.type)}`, [p0]);
+        const { left: T1, right: T2 } = S;
         const ps = [p0, go(t.left, [...ctx, [t.lx, T1]]), go(t.right, [...ctx, [t.rx, bugs.has('case-swap-binding') ? T1 : T2]])];
         const a = ps[1].type, b = ps[2].type;
-        if (a && b && !typeEq(a, b)) return fail('T-Case', `the two branches must have the same type, but one is ${show(a)} and the other ${show(b)}`, ps);
+        if (a && b && !eq(a, b)) return fail('T-Case', `the two branches must have the same type, but one is ${show(a)} and the other ${show(b)}`, ps);
         return node('T-Case', a && b ? a : null, ps);
       }
 
@@ -166,8 +216,9 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
       case 'Proj': {
         const p = go(t.arg, ctx);
         if (!p.type) return node('T-Proj', null, [p]);
-        if (p.type.tag !== 'Record') return fail('T-Proj', `.${t.label} needs a record, but this has type ${show(p.type)}`, [p]);
-        const f = p.type.fields.find((f) => f.label === t.label);
+        const R = hd(p.type);
+        if (R.tag !== 'Record') return fail('T-Proj', `.${t.label} needs a record, but this has type ${show(p.type)}`, [p]);
+        const f = R.fields.find((f) => f.label === t.label);
         if (!f) return fail('T-Proj', `the record type ${show(p.type)} has no field ${t.label}`, [p]);
         return node('T-Proj', f.type, [p]);
       }
@@ -210,36 +261,45 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
           body = substTyInTerm(body, param, tvar(Y));
           param = Y;
         }
-        const p = go(body, [...ctx, [param, KIND]]);
-        return node('T-TAbs', p.type && { tag: 'Forall', name: param, body: p.type }, [p], param !== t.param ? { side: `${t.param} renamed to ${param}` } : {});
+        const p = go(body, [...ctx, [param, kindEntry(t.kind)]]);
+        const all: Type | null = p.type && (t.kind && t.kind.tag !== 'Star' ? { tag: 'Forall', name: param, kind: t.kind, body: p.type } : { tag: 'Forall', name: param, body: p.type });
+        return node('T-TAbs', all, [p], param !== t.param ? { side: `${t.param} renamed to ${param}` } : {});
       }
 
       case 'TApp': {
         const p = go(t.fn, ctx);
         if (!p.type) return node('T-TApp', null, [p]);
-        const x = unbound(t.arg);
-        if (x) return fail('T-TApp', notInScope(x), [p]);
-        if (p.type.tag !== 'Forall') return fail('T-TApp', `this applies to a type something of type ${show(p.type)}, which is not polymorphic (a ∀ type)`, [p]);
-        return node('T-TApp', substTy(p.type.body, p.type.name, t.arg), [p]);
+        const A = hd(p.type);
+        if (A.tag !== 'Forall') {
+          kindCheck(t.arg, STAR);
+          return fail('T-TApp', `this applies to a type something of type ${show(p.type)}, which is not polymorphic (a ∀ type)`, [p]);
+        }
+        const x = kindCheck(t.arg, A.kind ?? STAR, `${show(p.type)} is for every ${A.name} :: ${printKind(A.kind ?? STAR)}: it`);
+        if (x) return fail('T-TApp', x, [p]);
+        return node('T-TApp', beta(substTy(A.body, A.name, t.arg)), [p]);
       }
 
       case 'Pack': {
         // {*T, t} as ∃X. U  has type ∃X. U  when  t : [X := T] U
         const p = go(t.arg, ctx);
-        const x = unbound(t.witness) ?? unbound(t.ann);
-        if (x) return fail('T-Pack', notInScope(x), [p]);
-        if (t.ann.tag !== 'Exists') return fail('T-Pack', `a package needs an existential type, {*T, t} as ∃X. U, but ${show(t.ann)} is not one`, [p]);
-        const want = substTy(t.ann.body, t.ann.name, t.witness);
+        const ex = kindCheck(t.ann);
+        if (ex) return fail('T-Pack', ex, [p]);
+        const E = hd(t.ann);
+        if (E.tag !== 'Exists') return fail('T-Pack', `a package needs an existential type, {*T, t} as ∃X. U, but ${show(t.ann)} is not one`, [p]);
+        const wx = kindCheck(t.witness, E.kind ?? STAR, `the witness for ${E.name} :: ${printKind(E.kind ?? STAR)}`);
+        if (wx) return fail('T-Pack', wx, [p]);
+        const want = beta(substTy(E.body, E.name, t.witness));
         if (!p.type) return node('T-Pack', null, [p]);
-        if (!typeEq(p.type, want)) return fail('T-Pack', `with ${t.ann.name} = ${show(t.witness)}, the implementation must have type ${show(want)}, but it has type ${show(p.type)}`, [p]);
-        return node('T-Pack', t.ann, [p], { side: `${t.ann.name} = ${show(t.witness)}` });
+        if (!eq(p.type, want)) return fail('T-Pack', `with ${E.name} = ${show(t.witness)}, the implementation must have type ${show(want)}, but it has type ${show(p.type)}`, [p]);
+        return node('T-Pack', t.ann, [p], { side: `${E.name} = ${show(t.witness)}` });
       }
 
       case 'Unpack': {
         // let {X, x} = t in u: X is a new type variable, x : U, and X must not escape in the type of u
         const p1 = go(t.value, ctx);
         if (!p1.type) return node('T-Unpack', null, [p1]);
-        if (p1.type.tag !== 'Exists') return fail('T-Unpack', `let {${t.tyName}, ${t.name}} = … opens a package, of an existential type ∃X. U, but this has type ${show(p1.type)}`, [p1]);
+        const E = hd(p1.type);
+        if (E.tag !== 'Exists') return fail('T-Unpack', `let {${t.tyName}, ${t.name}} = … opens a package, of an existential type ∃X. U, but this has type ${show(p1.type)}`, [p1]);
         let { tyName, body } = t;
         const inScope = typeVarsOf(ctx);
         if (inScope.has(tyName)) {
@@ -248,11 +308,11 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
           body = substTyInTerm(body, tyName, tvar(Y));
           tyName = Y;
         }
-        const U = substTy(p1.type.body, p1.type.name, tvar(tyName));
-        const p2 = go(body, [...ctx, [tyName, KIND], [t.name, U]]);
+        const U = substTy(E.body, E.name, tvar(tyName));
+        const p2 = go(body, [...ctx, [tyName, kindEntry(E.kind)], [t.name, U]]);
         const ps = [p1, p2];
         if (!p2.type) return node('T-Unpack', null, ps);
-        if (ftvType(p2.type).has(tyName)) {
+        if ((defs ? ftvNormal(p2.type, defs) : ftvType(p2.type)).has(tyName)) {
           return fail('T-Unpack', `the result has type ${show(p2.type)}, which mentions the abstract type ${tyName}: ${tyName} only exists inside this let, so it can't escape`, ps);
         }
         return node('T-Unpack', p2.type, ps, tyName !== t.tyName ? { side: `${t.tyName} renamed to ${tyName}` } : { side: `${tyName} ∉ ${show(p2.type)}` });

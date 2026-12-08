@@ -130,6 +130,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
 .j-turn { color: var(--muted); }
 .j-type { color: var(--ok); font-weight: 600; }
 .j-type.unknown { color: var(--muted); }
+.j-kind { color: var(--accent); font-weight: 600; }
+.j-kind.unknown { color: var(--muted); }
 
 /* Terms printed by the widgets, with the next redex highlighted. */
 .term { font-family: var(--mono); font-size: 0.9rem; font-variant-ligatures: none; white-space: pre-wrap; word-break: break-word; }
@@ -187,6 +189,9 @@ tt-lab .types-list { list-style: none; padding: 0; margin: 0.3em 0; }
 tt-lab .types-list li { padding: 0.2rem 0; }
 tt-lab .types-list .ln { color: var(--muted); font-size: 0.8rem; display: inline-block; min-width: 3.6rem; }
 tt-lab .types-list code { border: none; background: none; }
+tt-lab .types-list li.picked { background: var(--accent-soft); border-radius: 6px; padding-left: 0.3rem; }
+tt-lab .trace .redex { background: var(--warn-soft); color: var(--warn); border-radius: 3px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent); }
+tt-lab .trace.tysteps li { cursor: default; }
 .linkish { border: none !important; background: none !important; color: var(--accent) !important; padding: 0 !important; text-decoration: underline; text-underline-offset: 2px; font-size: 0.82rem !important; }
 [hidden] { display: none !important; }
 tt-lab .table-scroll { overflow-x: auto; }

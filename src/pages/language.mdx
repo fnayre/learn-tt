@@ -15,6 +15,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | control | 7 | everything in data and logic, plus `callcc` |
 | ml | 8 | everything in data except records; annotations are optional, and types are inferred |
 | systemf | 9 | everything in data except `fix`, plus `/\X. t`, `t [T]`, `forall X. T` and `type` abbreviations; `eq` (chapter 10); records and existential types (chapter 11) |
+| fomega | 12 | everything in systemf, plus type operators `\X. T`, their application `F T`, kinds on type variables (`X :: * -> *`), and `type` definitions with parameters |
 
 ## Programs
 
@@ -132,6 +133,20 @@ The systemf level is System F (chapter 9): the data level without `fix`, where e
 | `let {X, x} = t in u` | opens the package `t`: in `u`, `X` is a new type and `x` has type `U`; `X` can't appear in the type of `u` |
 
 Type variables are capitalized names (`X`, `A`, `R`…), and every type variable in a type must be bound by a `forall`, an `exists`, an enclosing `/\` or an enclosing `let {X, x} = …`.
+
+### The fomega level
+
+The fomega level is System Fω (chapter 12): the systemf level, where types can be functions of types.
+
+| Syntax | Meaning |
+|--------|---------|
+| `\A. T` or `λA. T` | a type operator, in a type: a function from types to types |
+| `F T` | the application of a type operator `F` to a type `T`; `F A B` is `(F A) B` |
+| `*`, `K -> K` | kinds: `*` is the kind of the types of values, `* -> *` (also written `* => *` or `* ⇒ *`) the kind of type operators like `List` |
+| `X :: K` | gives a kind to a type variable, in `\X :: K. T`, `forall X :: K. T`, `exists X :: K. T` and `/\X :: K. t`; `\X Y :: K. T` gives it to both, and `\(F :: * -> *) A. T` mixes kinds. Without a kind, a type variable has kind `*` |
+| `type N A B = T` | a type definition with parameters, the same as `type N = \A B. T`; parameters can have kinds, `type N (F :: * -> *) = T` |
+
+A type definition doesn't have to be a type of kind `*`, and its name stays in the program: the type checker unfolds it when it needs to. Two types are the same when they have the same normal form, after unfolding definitions and applying type operators.
 
 ## Evaluation strategies
 

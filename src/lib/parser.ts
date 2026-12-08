@@ -30,11 +30,19 @@
 //   {*T, t} as exists X. U      a package: the witness type T, and t : [X := T] U
 //   let {X, x} = t in u         open a package: X is an abstract type, x : U
 //
+// The `fomega` level of chapter 12 is the systemf level, plus type operators and kinds:
+//   \A. T  or  λA. T          a type operator (in a type), A :: *
+//   \F :: * -> *. T            a parameter of another kind; also (F :: * => *) in a list of binders
+//   F T                        the application of a type operator
+//   forall F :: * -> *. T,  /\F :: * -> *. t,  exists F :: * -> *. T     kinds on the other binders
+//   type Pair A B = T          a type definition with parameters: Pair = λA B. T
+// Kinds are * and K -> K (or K => K, K ⇒ K). Type definitions stay names in the program.
+//
 // The `ml` level of chapter 8 is the data level without records, where annotations are
 // optional: `\x. t`, and `inl t`, `inr t` without `as`. Annotations may name type
 // variables 'a, 'b, …, which stand for unknown types to infer.
 
-import { type Level, type Term, type Type, ftvType, Bool, Empty, Nat, Unit, tvar, arrow, app, churchNumeral, freeVars, lam, nat, prod, sum, v } from './syntax';
+import { type Kind, type Level, type Term, type Type, STAR, karrow, ftvType, Bool, Empty, Nat, Unit, tvar, arrow, app, churchNumeral, freeVars, lam, nat, prod, sum, v } from './syntax';
 
 export class ParseError extends Error {
   constructor(message: string, readonly line: number, readonly col: number) { super(message); }
@@ -53,7 +61,11 @@ const KEYWORDS: Record<Level, Set<string>> = {
   control: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix', 'absurd', 'callcc']),
   ml: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix']),
   systemf: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'forall', 'exists', 'type', 'eq']),
+  fomega: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'forall', 'exists', 'type', 'eq']),
 };
+
+/** System F and Fω. */
+const isF = (level: Level) => level === 'systemf' || level === 'fomega';
 
 /** The keywords of a level (for syntax highlighting). */
 export const keywordsOf = (level: Level): ReadonlySet<string> => KEYWORDS[level];
@@ -76,9 +88,10 @@ function tokenize(src: string, level: Level): Token[] {
       const num = /^[0-9]+/.exec(s.slice(i));
       if (num) { tok('num', num[0]); continue; }
       if (s.startsWith('->', i)) { tok('sym', '->'); continue; }
-      if (level === 'systemf' && (s.startsWith('/\\', i) || c === 'Λ')) { toks.push({ kind: 'sym', text: 'Λ', line: ln + 1, col: i }); i += c === 'Λ' ? 1 : 2; continue; }
-      if (level === 'systemf' && c === '∀') { toks.push({ kind: 'kw', text: 'forall', line: ln + 1, col: i }); i++; continue; }
-      if (level === 'systemf' && c === '∃') { toks.push({ kind: 'kw', text: 'exists', line: ln + 1, col: i }); i++; continue; }
+      if (level === 'fomega' && s.startsWith('::', i)) { tok('sym', '::'); continue; }
+      if (isF(level) && (s.startsWith('/\\', i) || c === 'Λ')) { toks.push({ kind: 'sym', text: 'Λ', line: ln + 1, col: i }); i += c === 'Λ' ? 1 : 2; continue; }
+      if (isF(level) && c === '∀') { toks.push({ kind: 'kw', text: 'forall', line: ln + 1, col: i }); i++; continue; }
+      if (isF(level) && c === '∃') { toks.push({ kind: 'kw', text: 'exists', line: ln + 1, col: i }); i++; continue; }
       if (s.startsWith('/\\', i)) { toks.push({ kind: 'sym', text: '*', line: ln + 1, col: i }); i += 2; continue; }
       if (s.startsWith('\\/', i)) { toks.push({ kind: 'sym', text: '+', line: ln + 1, col: i }); i += 2; continue; }
       if (c === '⊥' || c === '⊤') { toks.push({ kind: 'ident', text: c === '⊥' ? 'Empty' : 'Unit', line: ln + 1, col: i }); i++; continue; }
@@ -100,6 +113,11 @@ class Parser {
 
   peek(): Token { return this.toks[this.i] ?? this.end; }
   next(): Token { return this.toks[this.i++] ?? this.end; }
+  isNext(text: string): boolean { return this.is(text); }
+  withBound<T>(names: string[], f: () => T): T {
+    this.tbound.push(...names);
+    try { return f(); } finally { this.tbound.length -= names.length; }
+  }
   private is(text: string): boolean { const t = this.peek(); return (t.kind === 'sym' || t.kind === 'kw') && t.text === text; }
   fail(msg: string, t = this.peek()): never { throw new ParseError(msg, t.line, t.col); }
   expect(text: string, what = `'${text}'`): Token {
@@ -116,14 +134,25 @@ class Parser {
   }
 
   /** Pairs, sums, unit and let. */
-  private get data() { return this.level === 'data' || this.level === 'logic' || this.level === 'control' || this.level === 'ml' || this.level === 'systemf'; }
+  private get data() { return this.level === 'data' || this.level === 'logic' || this.level === 'control' || this.level === 'ml' || isF(this.level); }
   /** Records (fix is in the unary keywords of each level). */
-  private get records() { return this.level === 'data' || this.level === 'control' || this.level === 'systemf'; }
+  private get records() { return this.level === 'data' || this.level === 'control' || isF(this.level); }
   /** Propositions: type variables, ~, Empty and absurd. */
   private get logic() { return this.level === 'logic' || this.level === 'control'; }
 
   // type := sumtype ('->' type)?    sumtype := prodtype ('+' sumtype)?    prodtype := atype ('*' prodtype)?
   type(): Type {
+    if (this.level === 'fomega' && (this.is('forall') || this.is('exists') || this.is('\\'))) {
+      const tag = this.is('\\') ? 'TyLam' : this.is('forall') ? 'Forall' : 'Exists';
+      this.next();
+      const bs = this.binders();
+      this.expect('.', `'.' after the ${tag === 'TyLam' ? 'parameters' : 'type variables'}`);
+      this.tbound.push(...bs.map((b) => b.name));
+      const body = this.type();
+      this.tbound.length -= bs.length;
+      return bs.reduceRight<Type>((body, { name, kind }) => tag === 'TyLam' ? { tag, name, kind, body }
+        : kind.tag === 'Star' ? { tag, name, body } : { tag, name, kind, body }, body);
+    }
     if (this.level === 'systemf' && (this.is('forall') || this.is('exists'))) {
       const tag = this.next().text === 'forall' ? 'Forall' : 'Exists';
       const names = [this.typeVarName()];
@@ -144,10 +173,63 @@ class Parser {
     return left;
   }
   private prodType(): Type {
-    const left = this.atype();
+    const left = this.level === 'fomega' ? this.appType() : this.atype();
     if (this.data && this.is('*')) { this.next(); return prod(left, this.prodType()); }
     return left;
   }
+  /** Fω: a type operator applied to arguments, F A B. */
+  private appType(): Type {
+    let T = this.atype();
+    while (this.startsTypeAtom()) T = { tag: 'TyApp', fn: T, arg: this.atype() };
+    return T;
+  }
+  private startsTypeAtom(): boolean {
+    const t = this.peek();
+    if (t.kind === 'ident') return /^[A-Z]/.test(t.text);
+    return this.is('(') || (this.is('{') && this.toks[this.i + 1]?.text !== '*');
+  }
+
+  /** Fω: kind := * | kind -> kind | (kind). Also written =>, ⇒. */
+  kind(): Kind {
+    let from: Kind;
+    if (this.is('*')) { this.next(); from = STAR; }
+    else if (this.is('(')) { this.next(); from = this.kind(); this.expect(')'); }
+    else return this.fail(`expected a kind (*, * -> *, …), found ${describe(this.peek())}`);
+    if (this.is('->') || this.is('=>')) { this.next(); return karrow(from, this.kind()); }
+    return from;
+  }
+
+  /**
+   * Fω: the binders of λ, ∀, ∃ and Λ: X Y, X Y :: K (the kind is for all of them),
+   * or groups (F :: K) X. A variable without a kind has kind *.
+   */
+  binders(): { name: string; kind: Kind }[] {
+    const out: { name: string; kind: Kind }[] = [];
+    let bare: { name: string; kind: Kind }[] = [];
+    for (;;) {
+      if (this.is('(')) {
+        this.next();
+        const names = [this.typeVarName()];
+        while (this.peek().kind === 'ident') names.push(this.typeVarName());
+        this.expect('::', "'::' and a kind");
+        const kind = this.kind();
+        this.expect(')');
+        out.push(...names.map((name) => ({ name, kind })));
+      } else if (this.peek().kind === 'ident') {
+        const b = { name: this.typeVarName(), kind: STAR };
+        out.push(b); bare.push(b);
+      } else break;
+      if (this.is('::')) {
+        this.next();
+        const kind = this.kind();
+        for (const b of bare) b.kind = kind;
+        bare = [];
+      }
+    }
+    if (!out.length) this.fail(`expected a type variable, found ${describe(this.peek())}`);
+    return out;
+  }
+
   private atype(): Type {
     const t = this.peek();
     if (this.is('(')) { this.next(); const ty = this.type(); this.expect(')'); return ty; }
@@ -155,6 +237,11 @@ class Parser {
     if (t.kind === 'ident' && t.text === 'Nat') { this.next(); return Nat; }
     if (this.data && t.kind === 'ident' && t.text === 'Unit') { this.next(); return Unit; }
     if (this.level === 'ml' && t.kind === 'ident' && t.text.startsWith("'")) { this.next(); return tvar(t.text); }
+    if (this.level === 'fomega' && t.kind === 'ident' && /^[A-Z]/.test(t.text) && !['Bool', 'Nat', 'Unit'].includes(t.text)) {
+      this.next();
+      return this.aliases.has(t.text) && !this.tbound.includes(t.text) ? { tag: 'Alias', name: t.text } : tvar(t.text);
+    }
+    if (this.level === 'fomega' && (this.is('forall') || this.is('exists') || this.is('\\'))) return this.type();
     if (this.level === 'systemf' && t.kind === 'ident' && /^[A-Z]/.test(t.text) && !['Bool', 'Nat', 'Unit'].includes(t.text)) {
       this.next();
       const alias = this.aliases.get(t.text);
@@ -182,7 +269,8 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const all = this.level === 'systemf' ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, …, forall X. T and exists X. T'
+    const all = this.level === 'fomega' ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, …, forall X. T, exists X. T, type operators \\X. T and their applications F T'
+      : this.level === 'systemf' ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, …, forall X. T and exists X. T'
       : this.records ? 'Bool, Nat, Unit, T -> U, T * U, T + U and records {x: T, …}'
       : this.level === 'ml' ? "Bool, Nat, Unit, T -> U, T * U, T + U and type variables 'a, 'b, …"
       : 'Bool, Nat and T -> U';
@@ -203,7 +291,7 @@ class Parser {
     if (this.is('\\')) return this.lambda();
     if (this.is('Λ')) return this.typeLambda();
     if (this.is('if')) return this.ifThenElse();
-    if (this.level === 'systemf' && this.is('{') && this.toks[this.i + 1]?.text === '*') return this.pack();
+    if (isF(this.level) && this.is('{') && this.toks[this.i + 1]?.text === '*') return this.pack();
     if (this.data) {
       if (this.is('let')) return this.letIn();
       if (this.is('case')) return this.caseOf();
@@ -214,7 +302,7 @@ class Parser {
 
   /** Terms that extend as far to the right as possible; allowed as the last argument of an application. */
   private startsOpenTerm(): boolean {
-    if (this.level === 'systemf' && this.is('{') && this.toks[this.i + 1]?.text === '*') return true;
+    if (isF(this.level) && this.is('{') && this.toks[this.i + 1]?.text === '*') return true;
     return this.is('\\') || this.is('Λ') || this.is('if') || (this.data && ['let', 'case', 'inl', 'inr', 'absurd'].some((k) => this.is(k)));
   }
 
@@ -231,7 +319,7 @@ class Parser {
 
   private letIn(): Term {
     this.next();
-    if (this.level === 'systemf' && this.is('{')) {
+    if (isF(this.level) && this.is('{')) {
       // let {X, x} = t in u
       this.next();
       const tyName = this.typeVarName();
@@ -316,6 +404,14 @@ class Parser {
 
   private typeLambda(): Term {
     this.next();
+    if (this.level === 'fomega') {
+      const bs = this.binders();
+      this.expect('.', "'.' after the type variables");
+      this.tbound.push(...bs.map((b) => b.name));
+      const body = this.term();
+      this.tbound.length -= bs.length;
+      return bs.reduceRight<Term>((b, { name, kind }) => kind.tag === 'Star' ? { tag: 'TAbs', param: name, body: b } : { tag: 'TAbs', param: name, kind, body: b }, body);
+    }
     const names = [this.typeVarName()];
     while (this.peek().kind === 'ident') names.push(this.typeVarName());
     this.expect('.', "'.' after the type variables");
@@ -338,7 +434,7 @@ class Parser {
   private application(): Term {
     let t = this.atom();
     for (;;) {
-      if (this.level === 'systemf' && this.is('[')) {
+      if (isF(this.level) && this.is('[')) {
         this.next();
         const T = this.type();
         this.expect(']', "']' after the type argument");
@@ -353,7 +449,7 @@ class Parser {
     const t = this.peek();
     if (this.is('{') && this.toks[this.i + 1]?.text === '*') return false; // a package, which extends to the right
     if (t.kind === 'ident' || t.kind === 'num') return true;
-    const kws = this.level === 'control' ? ATOM_KEYWORDS_CONTROL : this.level === 'ml' ? ATOM_KEYWORDS_ML : this.level === 'systemf' ? ATOM_KEYWORDS_F : this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
+    const kws = this.level === 'control' ? ATOM_KEYWORDS_CONTROL : this.level === 'ml' ? ATOM_KEYWORDS_ML : isF(this.level) ? ATOM_KEYWORDS_F : this.records ? ATOM_KEYWORDS_DATA : this.data ? ATOM_KEYWORDS_LOGIC : ATOM_KEYWORDS;
     return kws.some((k) => this.is(k));
   }
 
@@ -395,7 +491,7 @@ class Parser {
     if (this.is('true')) { this.next(); return { tag: 'True' }; }
     if (this.is('false')) { this.next(); return { tag: 'False' }; }
     if (this.data && this.is('unit')) { this.next(); return { tag: 'Unit' }; }
-    if (this.level === 'systemf' && this.is('eq')) { this.next(); return { tag: 'PolyEq' }; }
+    if (isF(this.level) && this.is('eq')) { this.next(); return { tag: 'PolyEq' }; }
     if (this.records && this.is('{')) {
       this.next();
       const fields: { label: string; term: Term }[] = [];
@@ -410,7 +506,7 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const unary = this.level === 'control' ? UNARY_CONTROL : this.level === 'systemf' ? UNARY_F : this.records || this.level === 'ml' ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
+    const unary = this.level === 'control' ? UNARY_CONTROL : isF(this.level) ? UNARY_F : this.records || this.level === 'ml' ? UNARY_DATA : this.data ? UNARY_LOGIC : UNARY;
     for (const [kw, tag] of unary) {
       if (this.is(kw)) {
         this.next();
@@ -472,13 +568,17 @@ export function parseProgram(src: string, level: Level, opts: { open?: boolean }
       const nt = p.peek();
       const name = p.typeVarName();
       if (aliases.has(name)) throw new ParseError(`the type '${name}' is already defined`, nt.line, nt.col);
-      p.expect('=', "'='");
-      const type = p.type();
+      // Fω: type Pair A B = T  is  type Pair = λA B. T
+      const params = level === 'fomega' && !p.isNext('=') ? p.binders() : [];
+      p.expect('=', params.length ? "'='" : "'=' (type definitions with parameters come in chapter 12)");
+      const type = params.length ? p.withBound(params.map((b) => b.name), () => p.type()) : p.type();
       if (!p.atEnd()) p.fail(`unexpected ${describe(p.peek())}`);
       const free = [...ftvType(type)];
-      if (free.length) throw new ParseError(`a type abbreviation must be closed, but ${free[0]} is not bound (write forall ${free[0]}. …)`, nt.line, nt.col);
-      aliases.set(name, type);
-      (prog.types ??= []).push({ name, type, line: first.line });
+      // (in Fω, the kind checker reports unbound variables)
+      if (free.length && level !== 'fomega') throw new ParseError(`a type abbreviation must be closed, but ${free[0]} is not bound (write forall ${free[0]}. …)`, nt.line, nt.col);
+      const full = params.reduceRight<Type>((body, { name, kind }) => ({ tag: 'TyLam', name, kind, body }), type);
+      aliases.set(name, full);
+      (prog.types ??= []).push({ name, type: full, line: first.line });
       continue;
     }
     if (first.kind === 'kw' && first.text === 'let' && !isLetIn(item, level)) {
@@ -509,7 +609,7 @@ export function parseProgram(src: string, level: Level, opts: { open?: boolean }
 
 /** Is this item, which starts with `let`, a `let x = t in u` expression rather than a definition? */
 function isLetIn(item: Token[], level: Level): boolean {
-  if (level !== 'data' && level !== 'logic' && level !== 'control' && level !== 'ml' && level !== 'systemf') return false;
+  if (level !== 'data' && level !== 'logic' && level !== 'control' && level !== 'ml' && !isF(level)) return false;
   // A definition's `let` is matched by no `in`: count lets and ins at the item's top level.
   let depth = 0;
   for (const t of item) {

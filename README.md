@@ -24,7 +24,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 9 | System F | ✅ |
 | 10 | Parametricity | ✅ |
 | 11 | Existential types | ✅ |
-| 12–26 | Type operators and kinds … beyond | planned (see PLAN.md) |
+| 12 | Type operators and kinds | ✅ |
+| 13–26 | Subtyping … beyond | planned (see PLAN.md) |
 
 ## Development
 
@@ -45,7 +46,7 @@ Pushing to `main` deploys to GitHub Pages (`.github/workflows/deploy.yml`).
 ```
 src/lib/              the languages, framework-free TypeScript with tests
   syntax.ts           terms and types, free variables, capture-avoiding substitution, α-equivalence
-  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic / control / ml / systemf
+  parser.ts           lexer + parser; language levels arith / untyped / stlc / data / logic / control / ml / systemf / fomega
   print.ts            pretty-printer with minimal parentheses
   eval.ts             small-step evaluation with named rules, four strategies, δ-steps
   church.ts           reading back Church numerals and booleans, de Bruijn indices
@@ -57,9 +58,13 @@ src/lib/              the languages, framework-free TypeScript with tests
   prover.ts           proofs with holes, tactics, truth tables, G4ip provability, automatic proofs (also classical)
   cps.ts              the typed CPS transform (the double-negation translation)
   infer.ts            Hindley–Milner: equations, unification step by step, algorithm W, type schemes
+  param.ts            free theorems and inhabitants of polymorphic types (chapter 10)
+  exists.ts           encoding ∃ with ∀, and testing representation independence (chapter 11)
+  kinds.ts            kinding, type normalization and equivalence, type steps (chapter 12)
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
-  lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify / Erase tabs
+  lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify / Erase /
+                      Free theorem / Inhabitants / Encode ∃ / Observe / Kinds / Type steps tabs
   safety.ts           the soundness grid of chapter 1
   rules.ts            the rule game of chapter 3
   breakit.ts          the "break it" game of chapter 4
