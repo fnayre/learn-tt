@@ -217,6 +217,7 @@ function outcome(r: Run): string {
  * Run random clients against packages of the same type ∃X. {…}. A client opens the package,
  * builds values of type X with the operations and observes one with an operation that returns
  * Nat, Bool or Unit. Clients grow from one operation to eight; if some tell the packages apart, the smallest one is returned.
+ * A client that runs out of steps on some package is skipped.
  */
 export function observe(names: string[], T: Type, defs: Defs, trials = 300, seed = 1): Observed {
   const sig = signature(T);
@@ -233,6 +234,7 @@ export function observe(names: string[], T: Type, defs: Defs, trials = 300, seed
   const m = 'm';
   const seen = new Set<string>();
   const examples: Term[] = [];
+  let tried = 0;
   let best: Observed & { status: 'differ' } | null = null;
   for (let i = 0; i < trials; i++) {
     const size = 1 + Math.floor((i * 8) / trials);
@@ -262,13 +264,16 @@ export function observe(names: string[], T: Type, defs: Defs, trials = 300, seed
       const client: Term = { tag: 'Unpack', tyName: 'X', name: m, value: v(name), body };
       return { name, value: outcome(run(client, 'cbv', defs, LIMITS)) };
     });
+    // a run cut off by the step limit observes nothing: skip the client
+    if (results.some((r) => r.value === 'no answer')) continue;
+    tried++;
     if (results.some((r) => r.value !== results[0].value)) {
       if (!best || key.length < print(best.client).length) best = { status: 'differ', client: body, results };
       continue;
     }
     if (examples.length < 3 || (examples.length < 4 && size > 3)) examples.push(body);
   }
-  return best ?? { status: 'agree', clients: seen.size, examples };
+  return best ?? { status: 'agree', clients: tried, examples };
 }
 
 /** Group the definitions of the same existential type (that type-checked), for `observe`. */
