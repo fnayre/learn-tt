@@ -18,6 +18,7 @@ The widgets of this course run small languages that share one syntax. Each chapt
 | fomega | 12 | everything in systemf, plus type operators `\X. T`, their application `F T`, kinds on type variables (`X :: * -> *`), and `type` definitions with parameters |
 | sub | 13 | the stlc level with unit, records, `let … in …` and `fix`, plus `Top`, ascription `t as T`, references (`ref t`, `!t`, `t := u`), bounded quantification and `type` abbreviations |
 | rec | 14 | everything in data, plus recursive types `mu X. T`, `fold t as T`, `unfold t` and `type` abbreviations |
+| bidi | 15 | everything in data, where λs and injections may leave out their annotations, plus ascription `(t : T)`, signatures `let f : T = t`, `type` abbreviations and the unknown type `?` |
 
 ## Programs
 
@@ -180,6 +181,21 @@ The rec level adds recursive types (chapter 14) to the data level. Its Lab has a
 | `type N = T` | names a closed type, as at the systemf level; a type can't mention its own name: write `type N = mu X. …` |
 
 For example, `type NatList = mu L. Unit + Nat * L`, with `nil = fold (inl unit as Unit + Nat * NatList) as NatList`, and `case unfold l of …` to take a list apart.
+
+### The bidi level
+
+The bidi level is the data level checked bidirectionally (chapter 15). A type can come from the program (a signature, an ascription, an annotated λ) or from the context: a λ checked against a function type, or an injection checked against a sum type, needs no annotation of its own.
+
+| Syntax | Meaning |
+|--------|---------|
+| `\x. t` | a λ without annotation: allowed where the checker knows the function type it is checked against |
+| `inl t`, `inr t` | injections without `as`: allowed where the checker knows the sum type |
+| `(t : T)` | ascription: check `t` against `T`; the result has type `T` |
+| `let f : T = t` | a definition with a signature: `t` is checked against `T` |
+| `?` | the unknown type of gradual typing, consistent with every type; the checker inserts casts, checked at run time |
+| `type N = T` | names a closed type |
+
+For example, `let twice : (Nat -> Nat) -> Nat -> Nat = \f. \x. f (f x)`. A program that uses `?` runs with its casts, and stops with *blame* when one fails.
 
 ## Evaluation strategies
 

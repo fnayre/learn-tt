@@ -53,6 +53,7 @@ function renderType(t: Type, ascii: boolean, mark?: number[]): string {
       case 'Record': return `{${t.fields.map((f, i) => `${f.label}: ${go(f.type, 0, [...path, i])}`).join(', ')}}`;
       case 'Var': case 'Alias': return t.name;
       case 'Kind': return printKind(t.kind, ascii);
+      case 'Dyn': return '?';
       // chapter 14: μX. T extends as far right as possible, like ∀
       case 'Mu': s = `${ascii ? 'mu ' : 'μ'}${t.name}. ${go(t.body, 0, [...path, 0])}`; p = 0; break;
       case 'Forall': case 'Exists': case 'TyLam': {
@@ -229,6 +230,7 @@ function render(t: Term, opts: PrintOptions): string {
       }
       // chapter 13: ascription and references. := and as extend to the right, like λ.
       case 'Ascribe': {
+        if (t.colon) return `(${go(t.arg, 0, [...path, 0])} : ${printType(t.ann, opts.ascii)})`;
         const s = `${go(t.arg, 1, [...path, 0])} as ${printType(t.ann, opts.ascii)}`;
         return prec > 0 ? `(${s})` : s;
       }
@@ -251,6 +253,13 @@ function render(t: Term, opts: PrintOptions): string {
         return prec > 1 ? `(${s})` : s;
       }
       case 'Loc': return `l${toSub(t.n)}`;
+      // chapter 15: casts, inserted by elaboration
+      case 'Cast': {
+        // parenthesized even as the function of an application: ⟨…⟩ f a would read as a cast of f a
+        const s = `⟨${printType(t.to, opts.ascii)} ⇐ ${printType(t.from, opts.ascii)}⟩ ${go(t.arg, 2, [...path, 0])}`;
+        return prec > 0 ? `(${s})` : s;
+      }
+      case 'Blame': return prec > 1 ? `(blame ${t.label})` : `blame ${t.label}`;
       case 'Succ': case 'Pred': case 'IsZero': {
         const n = numeralValue(t);
         if (n !== null) return String(n);

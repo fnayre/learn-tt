@@ -12,6 +12,7 @@ import { audit } from '../lib/soundness';
 import { inlineDefs, redexes } from '../lib/normalize';
 import { derive } from '../lib/typecheck';
 import { equiRec, equivalences, eraseFolds, mapAnnotations, unroll } from '../lib/recursive';
+import { type CastInfo, annotationVerdicts, checkProgramBidi, elaborate, minimize, printProgram, siteText } from '../lib/bidi';
 import { CpsError, cps, runnable, substType, withIdentity } from '../lib/cps';
 import { type Constraint, type Constraints, type MLItem, type Solution, canonicalScheme, ftv, generate, globalSchemes, inferProgram, printScheme, solve, solvedType } from '../lib/infer';
 import { type Level, type Path, type Term, type Type, Empty, erase, replaceAt, typeEq } from '../lib/syntax';
@@ -22,12 +23,13 @@ import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, kindingView, renderTree, stepView, subView } from './tree';
 
-type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe' | 'kinds' | 'tysteps' | 'subtype' | 'equiv';
-const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe', kinds: 'Kinds', tysteps: 'Type steps', subtype: 'Subtyping', equiv: 'Equivalence' };
+type Tab = 'run' | 'strategies' | 'types' | 'tree' | 'debruijn' | 'safety' | 'proof' | 'cps' | 'unify' | 'erase' | 'theorem' | 'inhabit' | 'encode' | 'observe' | 'kinds' | 'tysteps' | 'subtype' | 'equiv' | 'annots' | 'elab';
+const TAB_NAMES: Record<Tab, string> = { run: 'Run', strategies: 'Strategies', types: 'Types', tree: 'Derivation', debruijn: 'de Bruijn', safety: 'Safety', proof: 'Normalize', cps: 'CPS', unify: 'Unify', erase: 'Erase', theorem: 'Free theorem', inhabit: 'Inhabitants', encode: 'Encode ∃', observe: 'Observe', kinds: 'Kinds', tysteps: 'Type steps', subtype: 'Subtyping', equiv: 'Equivalence', annots: 'Annotations', elab: 'Elaborate' };
 const DEFAULT_TABS: Record<Level, Tab[]> = {
   arith: ['run', 'types', 'tree'], untyped: ['run', 'strategies'], stlc: ['run', 'types', 'tree'], data: ['run', 'types', 'tree', 'safety'],
   logic: ['types', 'tree', 'proof'], control: ['run', 'types', 'cps'], ml: ['types', 'unify', 'tree', 'run'],
   systemf: ['run', 'types', 'tree', 'erase'], fomega: ['run', 'types', 'tree', 'kinds'], sub: ['run', 'types', 'tree', 'subtype'], rec: ['run', 'types', 'tree', 'equiv'],
+  bidi: ['types', 'tree', 'annots', 'elab', 'run'],
 };
 
 /** How each kind of detour looks in logic, for the Normalize tab. */
@@ -48,6 +50,7 @@ const CANONICAL: Record<Type['tag'], string> = {
   TyLam: 'nothing: a type operator is not a type of values', TyApp: 'whatever the type computes to', Alias: 'whatever its definition says', Kind: 'nothing: a kind is not a type',
   Top: 'any value at all', Ref: 'a location l',
   Mu: 'fold v as the type, for a value v of its unfolding',
+  Dyn: 'a value of some ground type G, tagged with it: ⟨? ⇐ G⟩ v',
 };
 
 const LIMITS = { maxSteps: 20000, maxSize: 20000, maxWork: 1_500_000 };
@@ -67,6 +70,7 @@ const OUTCOME_TEXT: Record<Run['outcome'], string> = {
   stuck: 'stuck',
   diverged: 'no answer: the evaluator gave up',
   'too-big': 'the term grew too large',
+  blame: 'blame: a cast failed',
 };
 
 const clip = (s: string) => s.length > 90 ? s.slice(0, 87) + '…' : s;
@@ -107,6 +111,9 @@ class Lab extends HTMLElement {
   private recMode: 'iso' | 'equi' = 'iso';
   private eqPick = -1;
   private eqQuery = { S: 'mu H. Nat -> H', T: 'mu H. Nat -> Nat -> H' };
+  /** Chapter 15: the casts elaboration inserted, and the elaborated program (null if the program doesn't check). */
+  private casts: CastInfo[] = [];
+  private elab: Program | null = null;
   private timer: number | undefined;
   private tabBar!: HTMLElement;
   private controls!: HTMLElement;
@@ -169,15 +176,24 @@ class Lab extends HTMLElement {
     this.analyze();
   }
 
+  /**
+   * The program the Run tab runs: the program itself, except for a gradually typed program
+   * (chapter 15), whose elaboration has the casts that check the ? types at run time.
+   */
+  private get runnable(): Program | null {
+    return this.level === 'bidi' && this.elab && this.casts.length ? this.elab : this.program;
+  }
+
   private get defs(): Defs {
-    return new Map(this.program?.defs.map((d) => [d.name, d.term]) ?? []);
+    return new Map(this.runnable?.defs.map((d) => [d.name, d.term]) ?? []);
   }
 
   private runWith(s: Strategy): Run | null {
-    if (!this.program?.main) return null;
+    const prog = this.runnable;
+    if (!prog?.main) return null;
     let r = this.runs.get(s);
     if (!r) {
-      r = run(this.program.main.term, s, this.defs, LIMITS);
+      r = run(prog.main.term, s, this.defs, LIMITS);
       this.runs.set(s, r);
     }
     return r;
@@ -204,6 +220,7 @@ class Lab extends HTMLElement {
       this.checked = !typed ? [] : this.level === 'ml' ? inferProgram(res.program)
         : this.level === 'sub' ? checkProgramSub(res.program)
         : this.level === 'rec' ? checkProgram(res.program, undefined, { closedTypes: true, recursive: this.recMode, aliases: res.program.types })
+        : this.level === 'bidi' ? this.checkBidi(res.program)
         : this.level === 'fomega' ? checkProgram(res.program, undefined, { closedTypes: true, typeDefs: defsMap(this.typeDefs) })
         : checkProgram(res.program, undefined, { closedTypes: this.level === 'systemf' });
       const ann = new Map<number, Annotation>();
@@ -267,6 +284,8 @@ class Lab extends HTMLElement {
       case 'tysteps': return this.renderTypeSteps();
       case 'subtype': return this.renderSubtype();
       case 'equiv': return this.renderEquiv();
+      case 'annots': return this.renderAnnotations();
+      case 'elab': return this.renderElaborate();
     }
   }
 
@@ -303,7 +322,10 @@ class Lab extends HTMLElement {
       this.panel.append(h('p', { class: 'hint warn-note' }, '⚠ The type checker rejects this program. Evaluation ignores types, so you can run it anyway.'));
     }
 
-    const cur = this.pos === 0 ? this.program!.main!.term : r.steps[this.pos - 1].after;
+    if (this.runnable !== this.program) {
+      this.panel.append(h('p', { class: 'hint' }, `This runs the elaborated program (see the Elaborate tab): its ${this.casts.length} cast${this.casts.length === 1 ? '' : 's'} check the ? types as the program runs.`));
+    }
+    const cur = this.pos === 0 ? this.runnable!.main!.term : r.steps[this.pos - 1].after;
     const next = r.steps[this.pos];
     const store = this.pos === 0 ? undefined : r.steps[this.pos - 1].store;
     const storeLine = () => this.level === 'sub' && h('p', { class: 'store' }, h('span', { class: 'muted' }, 'store μ: '), store?.length ? h('code', {}, printStore(store)) : h('span', { class: 'muted' }, 'empty'));
@@ -331,7 +353,7 @@ class Lab extends HTMLElement {
     const list = h('ol', { class: 'trace', start: '0' });
     const shown = Math.min(n, TRACE_SHOWN);
     for (let k = 0; k <= shown; k++) {
-      const t = k === 0 ? this.program!.main!.term : r.steps[k - 1].after;
+      const t = k === 0 ? this.runnable!.main!.term : r.steps[k - 1].after;
       const text = print(t);
       const li = h('li', { class: k === this.pos ? 'current' : '' },
         h('span', { class: 'arrow' }, k === 0 ? ' ' : '⟶'), h('code', {}, text.length > 160 ? text.slice(0, 157) + '…' : text),
@@ -355,7 +377,11 @@ class Lab extends HTMLElement {
     const p = h('div', { class: 'outcome' });
     const good = r.outcome === 'value' || r.outcome === 'normal';
     p.append(h('p', { class: `status ${good ? 'good' : 'bad'}` }, `Result: ${OUTCOME_TEXT[r.outcome]}`));
-    if (r.outcome === 'stuck') {
+    if (r.outcome === 'blame' && r.final.tag === 'Blame') {
+      const label = r.final.label, c = this.casts.find((c) => c.label === label);
+      p.append(h('p', { class: 'hint' }, `The cast ${label}`, c ? ` ⟨${printType(this.fold(c.to))} ⇐ ${printType(this.fold(c.from))}⟩, on ${clip(print(c.term))},` : '',
+        ' received a value of another type, so the program stopped: a well-typed gradual program can fail, but only at a cast, never by getting stuck. The cast says where the ? hid the error.'));
+    } else if (r.outcome === 'stuck') {
       p.append(h('p', { class: 'hint' }, 'No rule applies, but this is not a value: the program went wrong. The highlighted part is where it is stuck.'));
     } else if (r.outcome === 'diverged') {
       p.append(h('p', { class: 'hint' }, 'The evaluator gave up. This program may run forever.'));
@@ -472,6 +498,10 @@ class Lab extends HTMLElement {
     }
     if (this.level === 'sub') {
       this.panel.append(h('p', { class: 'hint' }, 'T-Sub marks each place where a term is used at a supertype of its type: an argument passed to a function, the branches of an if (at their join), a variable promoted to its bound. Its subtyping premise S <: T is folded: click ⋯ to see its derivation. Γ lists the type variables with their bounds, and the variables bound by λ. Click a judgment to fold it.'));
+      return;
+    }
+    if (this.level === 'bidi') {
+      this.panel.append(h('p', { class: 'hint' }, 'Each judgment has a mode. Γ ⊢ t ⇒ T: the checker found T (synthesis, the type is an output). Γ ⊢ t ⇐ T: T was known before, and the checker checked t against it (the type is an input). Sub⇐ switches from checking to synthesis, then compares the two types; with ?, it asks only for consistency (~), and the elaborated program gets a cast. Click a judgment to fold it.'));
       return;
     }
     if (this.level === 'rec') {
@@ -1083,6 +1113,79 @@ class Lab extends HTMLElement {
       h('div', { class: 'subq' }, h('label', {}, 'S ', inS), h('span', { class: 'j-turn' }, '≡'), h('label', {}, 'T ', inT)), out,
       h('p', { class: 'hint' }, 'The rules: Q-Refl (a type written the same way on both sides), Q-MuL and Q-MuR (unfold a μ on the left or the right, and assume the goal while proving the unfolding), Q-Assume (the goal is one of the assumptions: the proof has come back to where it started, which closes a cycle), Q-Arrow, Q-Prod, Q-Sum, Q-Rcd (compare the parts). You can use the program’s type abbreviations, and write μ as mu.'));
     update();
+  }
+
+  // ---------- Chapter 15: bidirectional checking ----------
+
+  private checkBidi(prog: Program): ItemResult[] {
+    const r = checkProgramBidi(prog, { aliases: prog.types });
+    this.casts = r.casts;
+    this.elab = elaborate(prog, r.items);
+    return r.items;
+  }
+
+  private loadButton(label: string, prog: Program): HTMLElement {
+    const b = h('button', {}, label);
+    b.addEventListener('click', () => { this.editor.setDoc(printProgram(prog, { ascii: true })); this.analyze(); });
+    return b;
+  }
+
+  private renderAnnotations() {
+    const prog = this.program!;
+    const show = (T: Type) => printType(this.fold(T));
+    const verdicts = annotationVerdicts(prog, { aliases: prog.types });
+    if (!verdicts) {
+      this.panel.append(h('p', { class: 'status bad' }, 'Ill typed'), h('p', { class: 'hint' }, 'Fix the type errors first: the question is which annotations a well-typed program can do without.'));
+      return;
+    }
+    if (!verdicts.length) {
+      this.panel.append(h('p', { class: 'status good' }, 'No annotations at all'), h('p', { class: 'hint' }, 'The checker needs no help with this program: every type is synthesized or pushed in from outside.'));
+      return;
+    }
+    const needed = verdicts.filter((v) => v.needed).length;
+    this.panel.append(h('p', { class: 'termhead' }, `${verdicts.length} annotation${verdicts.length === 1 ? '' : 's'}, ${needed} needed`));
+    const list = h('ul', { class: 'types-list' });
+    for (const v of verdicts) {
+      list.append(h('li', {}, h('span', { class: 'ln' }, `line ${v.site.line}`), ' ', h('code', {}, siteText(prog, v.site, show)), ' ',
+        v.needed ? h('span', { class: 'bad' }, 'needed') : h('span', { class: 'good' }, 'redundant'),
+        v.error ? h('span', { class: 'muted small' }, ` — without it: ${v.error}`) : h('span', { class: 'muted small' }, ' — the checker finds this type in the context')));
+    }
+    this.panel.append(list);
+    const m = minimize(prog, { aliases: prog.types });
+    if (m && m.removed) {
+      const kept = verdicts.length - m.removed;
+      this.panel.append(h('p', { class: 'termhead' }, `With as few annotations as possible (${kept} left)`),
+        h('pre', { class: 'term' }, printProgram(m.program)),
+        h('div', { class: 'controls' }, this.loadButton('Put it in the editor', m.program)));
+      if (m.removed < verdicts.length - needed) {
+        this.panel.append(h('p', { class: 'hint' }, `Not every redundant annotation can go: ${verdicts.length - needed} are redundant one at a time, but only ${m.removed} together. An annotation is redundant because another one says the same thing; remove both, and nothing does.`));
+      }
+    }
+    this.panel.append(h('p', { class: 'hint' }, 'An annotation is redundant when the program still checks, with the same types, without it. Signatures and ascriptions push types inward, through the checking rules: a λ checked against a function type, or an injection checked against a sum type, needs no annotation of its own.'));
+  }
+
+  private renderElaborate() {
+    const prog = this.program!;
+    if (!this.elab) {
+      this.panel.append(h('p', { class: 'status bad' }, 'Ill typed'), h('p', { class: 'hint' }, 'Only a well-typed program elaborates: fix the type errors first.'));
+      return;
+    }
+    this.panel.append(h('p', {}, 'While it checks, the checker writes down the program it has understood: every λ and every injection annotated, the signatures and ascriptions gone, since every type is now in the term.'),
+      h('pre', { class: 'term' }, printProgram(this.elab)));
+    const core = checkProgram(this.elab);
+    const ok = core.every((it, i) => it.type && this.checked[i].type && typeEq(it.type, this.checked[i].type!));
+    this.panel.append(h('p', { class: ok ? 'good' : 'bad' }, ok
+      ? `✓ The checker of chapters 3 and 4, which only synthesizes and needs every annotation, accepts it, with the same types${this.casts.length ? ' (and one more rule, for casts)' : ''}.`
+      : '✗ The plain checker rejects the elaborated program (a bug in the elaboration).'));
+    if (this.casts.length) {
+      this.panel.append(h('p', { class: 'termhead' }, `Casts (${this.casts.length})`));
+      const list = h('ul', { class: 'types-list' });
+      for (const c of this.casts) list.append(h('li', {}, h('strong', {}, c.label), ' ', h('code', {}, `⟨${printType(this.fold(c.to))} ⇐ ${printType(this.fold(c.from))}⟩`), ' on ', h('code', {}, clip(print(c.term)))));
+      this.panel.append(list, h('p', { class: 'hint' }, 'Each cast marks a place where the checker accepted a ? as consistent with a known type, without being able to check it: ⟨B ⇐ A⟩ t checks at run time that the value of t, of type A, fits B. The Run tab runs this program, casts included.'));
+    }
+    if (prog.defs.some((d) => d.ann) || JSON.stringify(prog).includes('"colon":true')) {
+      this.panel.append(h('p', { class: 'hint' }, 'The signatures and ascriptions were only there to tell the checker what to check against: once the types are written on the binders, nothing needs them.'));
+    }
   }
 
   // ---------- Safety: preservation and progress along the run ----------

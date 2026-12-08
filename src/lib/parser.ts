@@ -51,6 +51,15 @@
 //   unfold t                   the other way
 //   type NatList = mu L. Unit + Nat * L     an abbreviation for a closed type
 //
+// The `bidi` level of chapter 15 is the data level, where the checker can find the missing
+// annotations in the context:
+//   \x. t                       a λ without annotation, checked against a known function type
+//   inl t   inr t               injections without `as`, checked against a known sum type
+//   (t : T)                     ascription: check t against T
+//   let f : T = t               a definition with a signature
+//   ?                           the unknown type of gradual typing
+//   type Point = {x: Nat}       an abbreviation for a closed type
+//
 // The `ml` level of chapter 8 is the data level without records, where annotations are
 // optional: `\x. t`, and `inl t`, `inr t` without `as`. Annotations may name type
 // variables 'a, 'b, …, which stand for unknown types to infer.
@@ -77,6 +86,7 @@ const KEYWORDS: Record<Level, Set<string>> = {
   fomega: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'forall', 'exists', 'type', 'eq']),
   sub: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'in', 'fix', 'ref', 'as', 'forall', 'type']),
   rec: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix', 'fold', 'unfold', 'mu', 'type']),
+  bidi: new Set(['let', ...CONSTANT_KEYWORDS, 'unit', 'fst', 'snd', 'inl', 'inr', 'as', 'case', 'of', 'in', 'fix', 'type']),
 };
 
 /** System F and Fω. */
@@ -122,6 +132,7 @@ function tokenize(src: string, level: Level): Token[] {
       if (s.startsWith('=>', i)) { tok('sym', '=>'); continue; }
       const SYMS: Record<string, string> = { 'λ': '\\', '→': '->', '⇒': '=>', '×': '*', '∧': '*', '∨': '+', '¬': '~' };
       if (SYMS[c]) { toks.push({ kind: 'sym', text: SYMS[c], line: ln + 1, col: i }); i++; continue; }
+      if (level === 'bidi' && c === '?') { tok('sym', '?'); continue; }
       if ('\\.():=,{}*+|~[]'.includes(c)) { tok('sym', c); continue; }
       throw new ParseError(`unexpected character '${c}'`, ln + 1, i);
     }
@@ -158,13 +169,15 @@ class Parser {
   }
 
   /** Pairs, sums, unit and let. */
-  private get data() { return this.level === 'data' || this.level === 'rec' || this.level === 'logic' || this.level === 'control' || this.level === 'ml' || isF(this.level); }
+  private get data() { return this.level === 'data' || this.level === 'rec' || this.level === 'bidi' || this.level === 'logic' || this.level === 'control' || this.level === 'ml' || isF(this.level); }
   /** Records (fix is in the unary keywords of each level). */
-  private get records() { return this.level === 'data' || this.level === 'rec' || this.level === 'control' || isF(this.level) || this.level === 'sub'; }
+  private get records() { return this.level === 'data' || this.level === 'rec' || this.level === 'bidi' || this.level === 'control' || isF(this.level) || this.level === 'sub'; }
   /** Chapter 13: let, unit and fix without pairs and sums; ascription, references and bounded ∀. */
   private get sub() { return this.level === 'sub'; }
   /** Chapter 14: μ-types, fold and unfold. */
   private get rec() { return this.level === 'rec'; }
+  /** Chapter 15: optional annotations, (t : T), and the unknown type ?. */
+  get bidi() { return this.level === 'bidi'; }
   /** Propositions: type variables, ~, Empty and absurd. */
   private get logic() { return this.level === 'logic' || this.level === 'control'; }
 
@@ -303,6 +316,8 @@ class Parser {
     }
     if (this.sub && this.is('forall')) return this.type();
     if (this.rec && this.is('mu')) return this.type();
+    if (this.bidi && this.is('?')) { this.next(); return { tag: 'Dyn' }; }
+    if (this.bidi && t.kind === 'ident' && this.aliases.has(t.text)) { this.next(); return this.aliases.get(t.text)!; }
     if ((this.level === 'systemf' || this.sub || this.rec) && t.kind === 'ident' && /^[A-Z]/.test(t.text) && !['Bool', 'Nat', 'Unit'].includes(t.text)) {
       this.next();
       const alias = this.aliases.get(t.text);
@@ -330,7 +345,8 @@ class Parser {
       this.next();
       return { tag: 'Record', fields };
     }
-    const all = this.rec ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, … and mu X. T'
+    const all = this.bidi ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, the unknown type ? and the abbreviations defined with type'
+      : this.rec ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, … and mu X. T'
       : this.sub ? 'Bool, Nat, Unit, Top, T -> U, records {x: T, …}, Ref T, type variables X, Y, … and forall X <: T. U'
       : this.level === 'fomega' ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, …, forall X. T, exists X. T, type operators \\X. T and their applications F T'
       : this.level === 'systemf' ? 'Bool, Nat, Unit, T -> U, T * U, T + U, records {x: T, …}, type variables X, Y, …, forall X. T and exists X. T'
@@ -449,7 +465,7 @@ class Parser {
       this.expect('as', "'as' and the type of the result (absurd t as T)");
       return { tag: 'Absurd', arg, ann: this.type() };
     }
-    if (this.level === 'ml' && !this.is('as')) return { tag: kw.text === 'inl' ? 'Inl' : 'Inr', arg, ann: null };
+    if ((this.level === 'ml' || this.bidi) && !this.is('as')) return { tag: kw.text === 'inl' ? 'Inl' : 'Inr', arg, ann: null };
     this.expect('as', `'as' and the sum type (${kw.text} t as T + U)`);
     const ann = this.type();
     return { tag: kw.text === 'inl' ? 'Inl' : 'Inr', arg, ann };
@@ -577,7 +593,13 @@ class Parser {
         this.expect(')');
         return { tag: 'Pair', fst: e, snd };
       }
-      this.expect(')', this.data ? "')' or ','" : "')'");
+      if (this.bidi && this.is(':')) {
+        this.next();
+        const ann = this.type();
+        this.expect(')', "')' after the type");
+        return { tag: 'Ascribe', arg: e, ann, colon: true };
+      }
+      this.expect(')', this.bidi ? "')', ',' or ':'" : this.data ? "')' or ','" : "')'");
       return e;
     }
     if (this.is('true')) { this.next(); return { tag: 'True' }; }
@@ -635,7 +657,11 @@ function describe(t: Token): string {
   return t.kind === 'eof' ? 'the end of the input' : `'${t.text}'`;
 }
 
-export interface Def { name: string; term: Term; line: number }
+export interface Def {
+  name: string; term: Term; line: number;
+  /** Chapter 15: the signature, in let f : T = t. */
+  ann?: Type;
+}
 export interface Program {
   defs: Def[];
   /** Type abbreviations `type N = T` (System F), already expanded in the terms. */
@@ -686,12 +712,14 @@ export function parseProgram(src: string, level: Level, opts: { open?: boolean }
     if (first.kind === 'kw' && first.text === 'let' && !isLetIn(item, level)) {
       p.next();
       const name = p.ident('a name to define');
-      p.expect('=', "'='");
+      let ann: Type | undefined;
+      if (level === 'bidi' && p.isNext(':')) { p.next(); ann = p.type(); }
+      p.expect('=', level === 'bidi' ? "':' and a type, or '='" : "'='");
       const term = p.term();
       if (!p.atEnd()) p.fail(`unexpected ${describe(p.peek())}`);
       if (defined.has(name)) throw new ParseError(`'${name}' is already defined`, first.line, first.col);
       checkScope(term, defined, first.line);
-      prog.defs.push({ name, term, line: first.line });
+      prog.defs.push({ name, term, line: first.line, ...(ann ? { ann } : {}) });
       defined.add(name);
     } else {
       if (level !== 'arith' && k !== items.length - 1) {
@@ -711,7 +739,7 @@ export function parseProgram(src: string, level: Level, opts: { open?: boolean }
 
 /** Is this item, which starts with `let`, a `let x = t in u` expression rather than a definition? */
 function isLetIn(item: Token[], level: Level): boolean {
-  if (level !== 'data' && level !== 'logic' && level !== 'control' && level !== 'ml' && level !== 'sub' && level !== 'rec' && !isF(level)) return false;
+  if (level !== 'data' && level !== 'logic' && level !== 'control' && level !== 'ml' && level !== 'sub' && level !== 'rec' && level !== 'bidi' && !isF(level)) return false;
   // A definition's `let` is matched by no `in`: count lets and ins at the item's top level.
   let depth = 0;
   for (const t of item) {

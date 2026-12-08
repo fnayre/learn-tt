@@ -27,7 +27,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 12 | Type operators and kinds | ✅ |
 | 13 | Subtyping | ✅ |
 | 14 | Recursive types | ✅ |
-| 15–26 | Bidirectional type checking … beyond | planned (see PLAN.md) |
+| 15 | Bidirectional type checking | ✅ |
+| 16–26 | Types that depend on values … beyond | planned (see PLAN.md) |
 
 ## Development
 
@@ -65,10 +66,13 @@ src/lib/              the languages, framework-free TypeScript with tests
   kinds.ts            kinding, type normalization and equivalence, type steps (chapter 12)
   subtype.ts          subtyping derivations (kernel and full F<:), joins and meets, checking with subsumption (chapter 13)
   recursive.ts        μ-types: unfolding, contractiveness, equality of infinite trees by coinduction (chapter 14)
+  bidi.ts             bidirectional checking with elaboration, and which annotations a program needs (chapter 15)
+  consistency.ts      gradual typing: consistency and ground types (chapter 15)
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
   lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify / Erase /
-                      Free theorem / Inhabitants / Encode ∃ / Observe / Kinds / Type steps / Subtyping / Equivalence tabs
+                      Free theorem / Inhabitants / Encode ∃ / Observe / Kinds / Type steps / Subtyping / Equivalence /
+                      Annotations / Elaborate tabs
   safety.ts           the soundness grid of chapter 1
   rules.ts            the rule game of chapter 3
   breakit.ts          the "break it" game of chapters 4 and 13

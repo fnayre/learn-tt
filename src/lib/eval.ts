@@ -6,7 +6,8 @@
 // that justify it, outermost first, e.g. [E-App1, E-AppAbs].
 
 import { type Bugs, NO_BUGS } from './bugs';
-import { type Path, type Renaming, type Term, type Type, allNames, alphaEq, erase, children, numeralValue, replaceAt, size, subst, substTyInTerm, subtermAt } from './syntax';
+import { DYN, ground, isGround } from './consistency';
+import { type Path, type Renaming, type Term, type Type, typeEq, allNames, alphaEq, erase, children, numeralValue, replaceAt, size, subst, substTyInTerm, subtermAt } from './syntax';
 
 /**
  * - `cbv`: call-by-value. Arguments are evaluated before the call; no evaluation under λ.
@@ -55,6 +56,8 @@ export function isValue(t: Term): boolean {
     case 'Pair': return isValue(t.fst) && isValue(t.snd);
     case 'Inl': case 'Inr': case 'Pack': case 'Fold': return isValue(t.arg);
     case 'Record': return t.fields.every((f) => isValue(f.term));
+    // chapter 15: a value of type ? is a value tagged with its ground type; a function cast is a wrapped function
+    case 'Cast': return isValue(t.arg) && ((t.to.tag === 'Dyn' && isGround(t.from)) || (t.from.tag === 'Arrow' && t.to.tag === 'Arrow' && !typeEq(t.from, t.to)));
     default: return false;
   }
 }
@@ -121,6 +124,11 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
           if (bugs.has('app-by-name') && fn.tag === 'Lam') return contract();
           if (!isValue(arg)) return under('E-App2', 1);
           if (fn.tag === 'App' && isEqFn(fn.fn)) return here('E-Eq', sameValue(fn.arg, arg) ? { tag: 'True' } : { tag: 'False' });
+          // chapter 15: (⟨A' → B' ⇐ A → B⟩ f) v → ⟨B' ⇐ B⟩ (f (⟨A ⇐ A'⟩ v))
+          if (fn.tag === 'Cast' && fn.from.tag === 'Arrow' && fn.to.tag === 'Arrow') {
+            const { from: F, to: G, label } = fn;
+            return here('E-AppCast', { tag: 'Cast', from: F.to, to: G.to, label, arg: { tag: 'App', fn: fn.arg, arg: { tag: 'Cast', from: G.from, to: F.from, label, arg } } });
+          }
           return fn.tag === 'Lam' ? contract() : null;
         case 'cbn':
           if (fn.tag === 'App' && isEqFn(fn.fn)) {
@@ -242,6 +250,11 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
     case 'Unfold':
       if (t.arg.tag === 'Fold' && isValue(t.arg)) return here('E-UnfoldFold', t.arg.arg);
       return under('E-Unfold', 0);
+    // chapter 15: casts (Siek, Wadler and others' cast calculus)
+    case 'Cast': return castStep(t, here, under);
+    case 'Blame':
+      // E[blame ℓ] → blame ℓ: the whole program stops
+      return path ? { ...here('E-Blame', t), control: 'abort' } : null;
     case 'Fix': {
       const f = t.arg;
       if (f.tag === 'Lam') {
@@ -251,6 +264,40 @@ function find(t: Term, strategy: Strategy, defs: Defs, path: PathList, bound: Bo
       return under('E-Fix', 0);
     }
   }
+}
+
+/** One step of a cast ⟨B ⇐ A⟩ v. */
+function castStep(t: Term & { tag: 'Cast' }, here: (rule: string, reduct: Term) => Found, under: (rule: string, i: number) => Found | null): Found | null {
+  const { arg: v, from: A, to: B, label } = t;
+  if (!isValue(v)) return under('E-Cast', 0);
+  const cast = (arg: Term, from: Type, to: Type): Term => typeEq(from, to) ? arg : { tag: 'Cast', arg, from, to, label };
+  if (typeEq(A, B)) return here('E-CastId', v);
+  if (B.tag === 'Dyn') {
+    if (isGround(A)) return null; // a value of type ?
+    // ⟨? ⇐ A⟩ v → ⟨? ⇐ G⟩ ⟨G ⇐ A⟩ v, where G is A's ground type
+    const G = ground(A);
+    return here('E-Ground', cast(cast(v, A, G), G, DYN));
+  }
+  if (A.tag === 'Dyn') {
+    // v is ⟨? ⇐ G⟩ w, a value tagged with its ground type G
+    if (v.tag !== 'Cast' || v.to.tag !== 'Dyn') return null;
+    const G = v.from, H = ground(B);
+    if (!typeEq(G, H)) return here('E-CastFail', { tag: 'Blame', label, ann: B });
+    // the tags agree: take the tag off, then cast to B if B is more than its ground type
+    return here(typeEq(H, B) ? 'E-Collapse' : 'E-Expand', cast(v.arg, G, B));
+  }
+  if (A.tag === 'Arrow' && B.tag === 'Arrow') return null; // a wrapped function, waiting for an argument
+  if (A.tag === 'Prod' && B.tag === 'Prod' && v.tag === 'Pair') {
+    return here('E-CastPair', { tag: 'Pair', fst: cast(v.fst, A.left, B.left), snd: cast(v.snd, A.right, B.right) });
+  }
+  if (A.tag === 'Sum' && B.tag === 'Sum' && (v.tag === 'Inl' || v.tag === 'Inr')) {
+    const left = v.tag === 'Inl';
+    return here('E-CastSum', { tag: v.tag, arg: cast(v.arg, left ? A.left : A.right, left ? B.left : B.right), ann: B });
+  }
+  if (A.tag === 'Record' && B.tag === 'Record' && v.tag === 'Record') {
+    return here('E-CastRcd', { tag: 'Record', fields: v.fields.map((f, i) => ({ label: f.label, term: cast(f.term, A.fields[i].type, B.fields[i].type) })) });
+  }
+  return null;
 }
 
 /** One step of evaluation, or null if no rule applies (a value, a normal form, or a stuck term). */
@@ -285,8 +332,9 @@ export function step(t: Term, strategy: Strategy, defs: Defs = new Map(), bugs: 
  * - `stuck`: no rule applies, but this is not an answer: the program went wrong.
  * - `diverged`: still running after the step limit.
  * - `too-big`: the term grew past the size limit.
+ * - `blame`: a cast failed (chapter 15): the program stopped, and says which cast is to blame.
  */
-export type Outcome = 'value' | 'normal' | 'stuck' | 'diverged' | 'too-big';
+export type Outcome = 'value' | 'normal' | 'stuck' | 'diverged' | 'too-big' | 'blame';
 
 export interface Run {
   steps: Step[];
@@ -329,6 +377,7 @@ export function run(t: Term, strategy: Strategy, defs: Defs = new Map(), opts: R
     const stuckAt = findStuck(cur, [], opts.bugs);
     return stuckAt ? { steps, final: cur, outcome: 'stuck', stuckAt, ...mu() } : { steps, final: cur, outcome: 'normal', ...mu() };
   }
+  if (cur.tag === 'Blame') return { steps, final: cur, outcome: 'blame', ...mu() };
   // Weak strategies don't look under λ: a value is an answer, whatever its body contains.
   if (isValue(cur)) return { steps, final: cur, outcome: 'value', ...mu() };
   return { steps, final: cur, outcome: 'stuck', stuckAt: findStuck(cur, [], opts.bugs) ?? [], ...mu() };
@@ -349,7 +398,7 @@ export function findStuck(t: Term, path: Path = [], bugs: Bugs = NO_BUGS): Path 
       if (t.tag === 'Pred' && t.arg.tag === 'Zero' && bugs.has('no-pred-zero')) return path;
       break;
     case 'App':
-      if (isValue(t.fn) && t.fn.tag !== 'Lam' && !isEqFn(t.fn) && !(t.fn.tag === 'App' && isEqFn(t.fn.fn))) return path;
+      if (isValue(t.fn) && t.fn.tag !== 'Lam' && t.fn.tag !== 'Cast' && !isEqFn(t.fn) && !(t.fn.tag === 'App' && isEqFn(t.fn.fn))) return path;
       break;
     case 'TApp':
       if (isValue(t.fn) && t.fn.tag !== 'TAbs' && t.fn.tag !== 'PolyEq') return path;

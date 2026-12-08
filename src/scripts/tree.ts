@@ -35,6 +35,8 @@ export interface JudgmentOptions {
   logic?: boolean;
   /** Applied to every type before printing (e.g. to fold type abbreviations). */
   fold?: (T: Type) => Type;
+  /** Chapter 15: show t ⇒ T (synthesis) or t ⇐ T (checking) instead of t : T. */
+  mode?: '⇒' | '⇐';
 }
 
 export function judgment(ctx: Ctx | string, term: Term, type: Type | null | string, opts: JudgmentOptions = {}): HTMLElement {
@@ -59,7 +61,7 @@ export function judgment(ctx: Ctx | string, term: Term, type: Type | null | stri
     parts.push(h('span', { class: 'j-turn' }, '⊢'), ' ');
   }
   parts.push(h('span', { class: 'j-term' }, print(term)));
-  parts.push(h('span', { class: 'j-colon' }, ' : '));
+  parts.push(h('span', { class: opts.mode ? 'j-mode' : 'j-colon', ...(opts.mode ? { title: opts.mode === '⇒' ? 'synthesis: the type is found' : 'checking: the type is given' } : {}) }, opts.mode ? ` ${opts.mode} ` : ' : '));
   const ty = type === null ? '?' : typeof type === 'string' ? type : printType(type);
   parts.push(h('span', { class: type === null ? 'j-type unknown' : 'j-type' }, ty));
   return h('span', { class: 'judgment' }, ...parts);
@@ -157,8 +159,9 @@ export function derivationView(d: Derivation, opts: JudgmentOptions & { foldBelo
     ...(d.subs ?? []).map((s) => subView(s, true, opts.showCtx !== false, opts.fold)),
   ];
   return {
-    conclusion: judgment(d.ctxText ?? d.ctx, d.term, d.type, opts),
-    rule: opts.logic ? LOGIC_RULES[d.rule] ?? d.rule : d.rule,
+    conclusion: judgment(d.ctxText ?? d.ctx, d.term, d.mode === '⇐' ? d.goal ?? d.type : d.type, { ...opts, mode: d.mode }),
+    // chapter 15: Sub⇐ says which comparison it made, even with a premise above it
+    rule: opts.logic ? LOGIC_RULES[d.rule] ?? d.rule : d.mode && d.side && d.premises.length ? `${d.rule}  ${d.side}` : d.rule,
     side: opts.logic && d.rule === 'T-Var' && d.term.tag === 'Var' ? d.term.name : d.side,
     premises: [...d.premises.map((p) => derivationView(p, opts, depth + 1)), ...extra],
     state: d.error ? 'error' : d.type ? 'ok' : 'blocked',

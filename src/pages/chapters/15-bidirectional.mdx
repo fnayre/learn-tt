@@ -1,0 +1,187 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 15-bidirectional
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Lab from '../../components/Lab.astro';
+
+The checker of chapters 3 and 4 needs every λ annotated: `\f:Nat -> Nat. \x:Nat. f (f x)`. Chapter 8 went to the other extreme: Hindley–Milner inference needs no annotation at all, but only works for ML's types. Chapters 9 to 14 added polymorphism, type operators, subtyping and recursive types, and for most of them full inference is undecidable or gives no useful answers. Their checkers went back to annotating everything.
+
+Real languages sit in between. In Scala, TypeScript, Rust, Swift, Kotlin, C#, and for higher-rank types in Haskell, you write the type of a top-level function, and its insides need few or no annotations:
+
+```
+let twice : (Nat -> Nat) -> Nat -> Nat = \f. \x. f (f x)
+```
+
+The signature says what `f` and `x` are. The checker reads it, then pushes it inward. This chapter shows how. The technique is **bidirectional type checking**, and it is how most type checkers are written today, from TypeScript's to Lean's and Agda's. It also changes the error messages, shows what elaboration does, and opens a door to gradual typing.
+
+## Two judgments
+
+The checker of chapter 3 has one judgment, $\Gamma \vdash t : A$, read as a function that takes $\Gamma$ and $t$ and returns $A$. A bidirectional checker splits it in two:
+
+- $\Gamma \vdash t \Rightarrow A$: $t$ **synthesizes** $A$. The checker finds the type. $A$ is an output.
+- $\Gamma \vdash t \Leftarrow A$: $t$ **checks against** $A$. The type is known before the rule runs, and the checker only confirms it. $A$ is an input.
+
+In code they are two mutually recursive functions, `synth(ctx, t)` returning a type and `check(ctx, t, A)` returning yes or no. Here are the rules for the λ-calculus:
+
+$$
+\textsf{Var}{\Rightarrow}\ \dfrac{x : A \in \Gamma}{\Gamma \vdash x \Rightarrow A}
+\qquad
+\textsf{Abs}{\Leftarrow}\ \dfrac{\Gamma, x : A \vdash t \Leftarrow B}{\Gamma \vdash \lambda x.\ t \Leftarrow A \to B}
+\qquad
+\textsf{App}{\Rightarrow}\ \dfrac{\Gamma \vdash t \Rightarrow A \to B \quad \Gamma \vdash u \Leftarrow A}{\Gamma \vdash t\ u \Rightarrow B}
+$$
+
+$$
+\textsf{Anno}{\Rightarrow}\ \dfrac{\Gamma \vdash t \Leftarrow A}{\Gamma \vdash (t : A) \Rightarrow A}
+\qquad
+\textsf{Sub}{\Leftarrow}\ \dfrac{\Gamma \vdash t \Rightarrow A \quad A = B}{\Gamma \vdash t \Leftarrow B}
+$$
+
+Read each one as code, with inputs flowing in from below and outputs flowing out.
+
+- **Abs⇐** is the one that removes annotations. A λ with no annotation can't synthesize its type, since nothing says what $x$ is. But checking against $A \to B$ provides $A$ for free.
+- **App⇒** synthesizes the function's type first. Then the argument has a known type to be checked against.
+- **Anno⇒** is the way back. An ascription $(t : A)$ is the program saying a type, so the checker checks $t$ against it and then knows it.
+- **Sub⇐** switches modes. To check a term that has no checking rule, like a variable or an application, synthesize its type and compare. (The name comes from subtyping. With chapter 13's types, the comparison is $A <: B$, and this is subsumption.)
+
+A rule is **mode-correct** when each premise's inputs are known: from the conclusion's inputs, or from the outputs of the premises before it. That's what makes the rules an algorithm, with nothing to guess. Here is `twice` again. In the Derivation tab, every judgment shows its mode. Pick `twice` in the menu to see ⇐ all the way through the signature's λs, then ⇒ at the applications, with Sub⇐ where the two meet.
+
+<Lab level="bidi" tabs="tree,types,run" example="bd-twice" examples="bd-twice,bd-records" />
+
+The rest of the data level follows the same pattern. Pairs, injections and records are **introductions**: they build values, and they check. With a sum type known, `inl t` needs no `as`. `fst`, `snd`, `case` and projections are **eliminations**: they take values apart, and they synthesize. An `if` or `case` checked against $A$ checks both branches against $A$. When nothing gives the type, the first branch synthesizes it and the second is checked against it. A `let` synthesizes the type of its definition, then checks or synthesizes its body.
+
+## Where annotations are needed
+
+Pfenning's recipe sums it up: **introductions check, eliminations synthesize**. More precisely, the rule that takes apart a value, the elimination, synthesizes the type of the value it takes apart, its **principal** premise. The rule that builds a value checks against the type of that value.
+
+So consider a term where an introduction meets an elimination directly: a λ in function position, $(\lambda x.\ t)\ u$. App⇒ needs to synthesize the λ's type, and an unannotated λ can't. Every **redex** needs an annotation. Everywhere else, types flow on their own. Inside a term with no redex (a normal form), checking pushes types down into the introductions and synthesis pulls types up out of the eliminations, and the two meet at Sub⇐. The only annotations such a term needs are at the top, the signatures.
+
+That is the right place for them. They are documentation that the compiler checks, and the programs people write are mostly free of redexes. When you do apply a λ on the spot, you can write `let x = u in t` instead, which needs no annotation.
+
+<Lab level="bidi" tabs="types,tree" example="bd-redex-bad" examples="bd-redex-bad,bd-ascribe,bd-sums" />
+
+*One ascription, two λs* puts the annotation on the function. Its type then tells both λs their parameter's type. The error message of *A λ applied on the spot* says where the λ was. When synthesis fails, the checker knows why it was synthesizing. The λ was the function of an application, the result of the program, or a definition without a signature.
+
+Which annotations does a program need? The Annotations tab answers by experiment. It removes each annotation alone, and checks whether the program still has the same types without it. Below is a program written for chapter 4's checker, with every λ annotated. Two of its seven annotations are redundant. The λs passed to `compose` are checked against `Nat -> Nat`, the type of compose's parameters, so their own annotations say nothing new. With signatures, as in *Signatures push types in*, no λ needs an annotation at all.
+
+<Lab level="bidi" tabs="annots,types,tree" example="bd-chapter4" examples="bd-chapter4,bd-twice,bd-sums" />
+
+Redundancy is not something one annotation has on its own. In `let f : Nat -> Nat = (\x:Nat. x : Nat -> Nat)`, each of the three annotations is redundant: the other two say the same thing. You can drop any one, but not all three. The tab removes them one at a time, and stops when every annotation left is needed.
+
+<Insight title="Bidirectional checking is local">
+Hindley–Milner inference is global. It collects equations from the whole program, and solves them together, so information flows in every direction, across definitions. Bidirectional checking is **local**: information flows only between a node and its neighbours, down through checking and up through synthesis. It is less powerful, since some programs that HM accepts need annotations here. But it never needs unification, so it scales to type systems where unification is undecidable: polymorphism of any rank, subtyping, dependent types. And its errors are local too.
+</Insight>
+
+## Errors where they are
+
+When the checker knows what type a term should have, it can report the error at the term that is wrong, not where two inferred types finally collide. In this program the signature says that `pick` returns a `Nat`, so both branches of the `if` are checked against `Nat`. The error is at `true` itself.
+
+<Lab level="bidi" tabs="types,tree" example="bd-error-bad" />
+
+With chapter 4's checker (both λs annotated), the same mistake is reported at the `if`: "the two branches must have the same type, but one is Nat and the other Bool". That message can't say which branch is wrong, because the checker doesn't know. It synthesized two types and found them different. Chapter 8's inference is worse. Its error appears wherever unification first fails, which can be far from the mistake.
+
+## How real checkers are written
+
+A bidirectional checker can do more than say yes. While it checks, it knows everything the program left out: the type of every λ parameter, the sum type of every injection. So it can write them down. **Elaboration** produces the fully annotated term that the program means, in a small **core language** with no shortcuts.
+
+The Elaborate tab shows it. Each λ gets its annotation, and each injection its `as`. The ascriptions and signatures are gone: they were there to guide the checker, and the elaborated term already carries the types. The checker of chapter 4, which only synthesizes, accepts the result with the same types.
+
+<Lab level="bidi" tabs="elab,types" example="bd-sums" examples="bd-sums,bd-records,bd-ascribe" />
+
+This is the architecture of real implementations. GHC elaborates Haskell into Core, a typed λ-calculus with explicit type abstractions and applications. Lean and Agda elaborate their surface syntax into a small kernel language, and the kernel checks it again. The kernel is the only part that must be trusted. Elaboration also fills in more than annotations:
+
+- the type arguments of polymorphic functions (`id 3` becomes `id [Nat] 3`),
+- type class dictionaries,
+- implicit arguments,
+- coercions (chapter 13's subsumptions, made into functions),
+- the casts of the next section.
+
+The bidirectional rules extend to the type systems of the previous chapters:
+
+- **Subtyping**: Sub⇐ compares with $<:$.
+- **System F**: if the type expected is $\forall X.\ A$, check the term against $A$ with $X$ abstract. This handles polymorphism of any rank, given enough signatures.
+- **Type arguments**: they are filled in by local constraint solving, as in Pierce and Turner's *local type inference*, which Scala and C# use, or by Dunfield and Krishnaswami's algorithm for higher-rank polymorphism.
+- **Dependent types** (chapter 18): the checker compares types by evaluating them, but the modes stay the same.
+
+## Teaser: gradual typing
+
+Sub⇐ is the one place where the checker compares two types. Change the comparison, and you change the type system. **Gradual typing** (Siek and Taha, 2006) adds a type `?`, the **unknown type**, and compares with **consistency** instead of equality:
+
+$$
+? \sim A \qquad A \sim\ ? \qquad \dfrac{A_1 \sim B_1 \quad A_2 \sim B_2}{A_1 \to A_2 \sim B_1 \to B_2} \qquad \mathsf{Nat} \sim \mathsf{Nat} \qquad \ldots
+$$
+
+Two types are consistent when they agree wherever both are known. A parameter `x : ?` can be used as a number, as a boolean or as a function. Where a function's type is unknown, App⇒ treats `?` as `? → ?`. But consistency is not transitive: `Nat ~ ?` and `? ~ Bool`, and yet not `Nat ~ Bool`. So the parts of a program with known types are still checked as before, and `succ true` is still an error.
+
+What happens to a `?` the checker let through? Where Sub⇐ accepts $A \sim B$ with $A \neq B$, elaboration inserts a **cast** $\langle B \Leftarrow A \rangle\, t$. The cast checks, at run time, the part that the checker could not check. A value that enters `?` is tagged with its type. A value that leaves `?` has its tag checked, and when the tag is wrong, the program stops with **blame** on that cast. A function cast to another function type is wrapped: each call casts its argument in and its result out.
+
+<Lab level="bidi" tabs="types,elab,run,tree" example="bd-gradual" examples="bd-gradual,bd-blame,bd-wrap" />
+
+In *Blame*, the program is well typed, and still fails: the cast `⟨Nat ⇐ ?⟩` on `x` finds a `Bool`. That is the price of `?`. But it fails in a controlled way, at a cast, with a label pointing at the source of the problem, and never by getting stuck. Safety becomes: a well-typed gradual program either computes a value, runs forever, or stops with blame. Wadler and Findler's **blame theorem** adds that blame always falls on the less precisely typed side of a cast. The statically typed parts of a program can't be blamed.
+
+Gradual typing is how types are added to dynamic languages one module at a time. Typed Racket and Reticulated Python insert casts like these. C#'s `dynamic` checks at run time too. TypeScript's `any` and Python's type hints are consistent with everything, like `?`, but insert no casts: an `any` that lies is never caught, and the program goes wrong later, far from the mistake. Sound gradual typing has a run-time cost, and making casts fast is an active research area.
+
+<Exercise n="1" title="Modes">
+Write the derivation of `let twice : (Nat -> Nat) -> Nat -> Nat = \f. \x. f (f x)` by hand, with the mode of every judgment. Which rules switch from checking to synthesis, and where? Compare with the Derivation tab.
+
+<Fragment slot="solution">
+The signature makes the whole term checked: Abs⇐ against $(\mathsf{Nat} \to \mathsf{Nat}) \to \mathsf{Nat} \to \mathsf{Nat}$ gives $f : \mathsf{Nat} \to \mathsf{Nat}$. Abs⇐ against $\mathsf{Nat} \to \mathsf{Nat}$ gives $x : \mathsf{Nat}$, and the body $f\ (f\ x)$ is checked against $\mathsf{Nat}$. It is an application, which has no checking rule, so Sub⇐ synthesizes its type with App⇒. That synthesizes $f \Rightarrow \mathsf{Nat} \to \mathsf{Nat}$ (Var⇒) and checks the argument $f\ x \Leftarrow \mathsf{Nat}$, again through Sub⇐ and App⇒: $f \Rightarrow \mathsf{Nat} \to \mathsf{Nat}$ and $x \Leftarrow \mathsf{Nat}$ through Sub⇐ and Var⇒. There are three switches, one at each place where a checked position holds a term that only synthesizes: two applications and one variable.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Fewer annotations">
+The program `(\f:Nat -> Nat. \x:Nat. f x) (\y:Nat. succ y) 1` has three annotations. The Annotations tab says one of them is redundant. Can you do with fewer annotations than the tab finds, if you may also add an ascription? What is the least number of annotations this program needs, and why can't it be zero?
+
+<Fragment slot="solution">
+`(\f. \x. f x : (Nat -> Nat) -> Nat -> Nat) (\y. succ y) 1` needs a single annotation. The ascription gives both λs their types, and App⇒ checks `\y. succ y` against `Nat -> Nat`. The tab only removes annotations, so it finds `(\f:Nat -> Nat. \x:Nat. f x) (\y. succ y) 1`, with two. Zero is impossible because the program is a redex: a λ in function position must synthesize its type, and an unannotated λ can't. Rewriting it without the redex, as `let apply = … in …`, doesn't help either: `let` synthesizes the type of its definition.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="An annotated λ, checked">
+The Lab's checker has no checking rule for an annotated λ. `\x:A. t` checked against a type goes through Sub⇐, which synthesizes the λ's type. Find a program this rejects, though it makes sense: try `let f : Nat -> Nat + Bool = \x:Nat. inl x`. Write a rule Abs-Anno⇐ that fixes it.
+
+<Fragment slot="solution">
+The program is rejected: Sub⇐ synthesizes the type of `\x:Nat. inl x`, so it synthesizes the body `inl x`, which has no annotation. The checking rule passes the expected result type on to the body:
+$$
+\textsf{Abs-Anno}{\Leftarrow}\ \dfrac{A = A' \quad \Gamma, x : A \vdash t \Leftarrow B}{\Gamma \vdash \lambda x{:}A.\ t \Leftarrow A' \to B}
+$$
+With subtyping, the premise becomes $A' <: A$: a function that accepts more arguments than required is fine. Real checkers have both rules, the checking one and Abs⇒.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Which branch decides?">
+When an `if` synthesizes, the Lab's checker synthesizes the first branch and checks the second against it. So `if b then (inl 0 : Nat + Bool) else inr true` is accepted, but `if b then inl 0 else (inr true : Nat + Bool)` is not. How would you fix that? What would you do with subtyping, where the two branches can synthesize different types?
+
+<Fragment slot="solution">
+Try the first branch, and if it can't synthesize, synthesize the second and check the first against it. That's a little backtracking, limited to one level. With subtyping, synthesize both branches and take their join $A \vee B$ (chapter 13), which is what the sub level's checker does. Some languages refuse to guess, and ask for an annotation on the whole `if` when its type is not known from the context. That is the bidirectional spirit: when information is missing, ask for it where it is missing.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Static or dynamic?">
+Predict, for each program, whether the checker rejects it, the run ends with blame, or the run gives a value. Then check in the Lab. (a) `(\x:?. succ x) true`. (b) `(\x:?. x) (succ true)`. (c) `let f : ? -> ? = \x. x` then `succ (f 0)`. (d) In *Functions through ?*, `apply (\b:Bool. b) 3`. In (d), which cast is blamed?
+
+<Fragment slot="solution">
+(a) Blame: `true` enters `?` and the cast to `Nat` in `succ x` rejects it. (b) Rejected: `succ true` has nothing unknown in it, and `Bool` is not consistent with `Nat`. (c) The value `1`: `f 0` has type `?`, consistent with `Nat`, and the cast finds a number. (d) Blame. The function `\b:Bool. b` is cast to `?`, and `apply` casts it back to `? → ?` and calls it with `3`. The function wrapper then casts the argument `3`, tagged `Nat`, to `Bool`, and fails. The cast blamed is the one on `\b:Bool. b`, where the function entered `?`. Its type promised to accept booleans only, and it was passed somewhere that sends numbers.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Jana Dunfield and Neel Krishnaswami, *Bidirectional Typing* (ACM Computing Surveys, 2021): a survey of the whole design space, with the recipe, mode-correctness, and its history.
+- David Raymond Christiansen, *Bidirectional Typing Rules: A Tutorial* (2013): a short introduction.
+- Benjamin Pierce and David Turner, *Local Type Inference* (TOPLAS, 2000): bidirectional checking with subtyping and polymorphism, and the inference of type arguments, as in Scala.
+- Jana Dunfield and Neel Krishnaswami, *Complete and Easy Bidirectional Typechecking for Higher-Rank Polymorphism* (ICFP 2013).
+- Simon Peyton Jones, Dimitrios Vytiniotis, Stephanie Weirich and Mark Shields, *Practical Type Inference for Arbitrary-Rank Types* (JFP, 2007): how GHC checks higher-rank types.
+- Jeremy Siek and Walid Taha, *Gradual Typing for Functional Languages* (2006), and Jeremy Siek, Michael Vitousek, Matteo Cimini and John Tang Boyland, *Refined Criteria for Gradual Typing* (SNAPL 2015).
+- Philip Wadler and Robert Bruce Findler, *Well-Typed Programs Can't Be Blamed* (ESOP 2009).
+</Deeper>
+
+<InTheCode>
+- `src/lib/bidi.ts`: `checkProgramBidi`, with its two mutually recursive functions `synth` and `check`, each node carrying its elaborated term. Also `elaborate`, the annotation analysis (`annotationVerdicts`, `minimize`), and `printProgram`.
+- `src/lib/consistency.ts`: consistency $\sim$, and the ground types of gradual typing.
+- `src/lib/eval.ts`: the cast rules: E-Ground, E-Collapse, E-Expand, E-CastFail, E-AppCast, E-Blame.
+- `src/lib/typecheck.ts`: T-Cast, so that the plain checker accepts elaborated programs. Derivation nodes carry their mode, ⇒ or ⇐.
+</InTheCode>

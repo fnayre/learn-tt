@@ -1084,6 +1084,88 @@ type Loop = mu X. X
 
 let f = \\x:Loop. x
 `),
+
+  // ---------- chapter 15: bidirectional type checking ----------
+  ex('bidi', 'bd-twice', 'Signatures push types in', `
+-- The signatures are the only annotations: the checker pushes
+-- each one into its λs, which then need none of their own.
+let twice : (Nat -> Nat) -> Nat -> Nat = \\f. \\x. f (f x)
+
+let plus : Nat -> Nat -> Nat = fix (\\plus. \\m. \\n.
+  if iszero m then n else succ (plus (pred m) n))
+
+-- the argument of twice is checked against Nat -> Nat
+twice (\\n. plus n 3) 1
+`),
+  ex('bidi', 'bd-chapter4', 'A program from chapter 4', `
+-- Written for the checker of chapter 4: every λ is annotated.
+-- Which annotations does a bidirectional checker need?
+let twice = \\f:Nat -> Nat. \\x:Nat. f (f x)
+let compose = \\f:Nat -> Nat. \\g:Nat -> Nat. \\x:Nat. f (g x)
+
+twice (compose (\\n:Nat. succ n) (\\n:Nat. succ (succ n))) 0
+`),
+  ex('bidi', 'bd-redex-bad', 'A λ applied on the spot', `
+-- The function of an application must synthesize its type,
+-- and a λ without an annotation can't.
+(\\x. succ x) 41
+`),
+  ex('bidi', 'bd-ascribe', 'One ascription, two λs', `
+-- An ascription (t : T) says the type of t. Here it is a
+-- function type, which tells both λs their parameter's type.
+(\\f. f 0 : (Nat -> Bool) -> Bool) (\\n. iszero n)
+`),
+  ex('bidi', 'bd-sums', 'Sums without "as"', `
+-- inl and inr need no "as" here: the signature says which
+-- sum they build, and case passes it on to its branches.
+let half : Nat -> Unit + Nat = fix (\\half. \\n.
+  if iszero n then inr 0
+  else if iszero (pred n) then inl unit
+  else case half (pred (pred n)) of
+    inl u => inl u
+  | inr m => inr (succ m))
+
+case half 10 of
+    inl u => 0
+  | inr m => m
+`),
+  ex('bidi', 'bd-records', 'Records and pairs', `
+type Point = {x: Nat, y: Nat}
+
+let swap : Point -> Point = \\p. {x = p.y, y = p.x}
+let test : Point -> Nat * Bool = \\p. (p.x, iszero p.y)
+
+-- the record is checked against Point, the argument type of swap
+test (swap {x = 1, y = 0})
+`),
+  ex('bidi', 'bd-error-bad', 'Errors where they are', `
+-- The signature says the result is a Nat, so each branch of the
+-- if is checked against Nat: the error is reported at true itself.
+let pick : Nat -> Nat -> Nat = \\x. \\y.
+  if iszero x then y else true
+`),
+  ex('bidi', 'bd-gradual', 'The unknown type ?', `
+-- x : ? can be used as anything: the checker trusts it, and the
+-- elaborated program checks at run time what it couldn't check.
+let inc = \\x:?. succ x
+let neg = \\b:?. if b then false else true
+
+(inc 41, neg true)
+`),
+  ex('bidi', 'bd-blame', 'Blame', `
+-- Fine for the checker: true is a Bool, which is consistent with ?.
+-- At run time, the cast of x to Nat finds a Bool, and fails.
+let inc = \\x:?. succ x
+
+inc true
+`),
+  ex('bidi', 'bd-wrap', 'Functions through ?', `
+-- f : ? is called as a function: the checker casts it to ? → ?,
+-- and the call casts the argument in and the result out.
+let apply : ? -> Nat -> Nat = \\f. \\n. f n
+
+apply (\\n:Nat. succ (succ n)) 3
+`),
 ];
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

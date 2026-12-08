@@ -74,7 +74,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 |---|---------|----------|-----------|--------|
 | 13 | Subtyping | STLC + records + <: | subsumption, width/depth subtyping, variance, arrays and mutability, why TypeScript is deliberately unsound, bounded quantification | ✅ |
 | 14 | Recursive types | STLC + μ | lists and trees, iso- vs equi-recursive types, typing the Y combinator again, coinduction in one page | ✅ |
-| 15 | Bidirectional type checking | STLC + annotations | checking vs synthesis, where annotations are needed, how real checkers are written; teaser: gradual typing | ⬜ |
+| 15 | Bidirectional type checking | STLC + annotations | checking vs synthesis, where annotations are needed, how real checkers are written; teaser: gradual typing | ✅ |
 
 ### Part V · Dependent types
 
@@ -139,6 +139,9 @@ enables a set of constructs and a set of typing rules.
 - `recursive.ts`: recursive types (chapter 14): unfolding, contractiveness, and equality of
   equi-recursive types as infinite trees (a coinductive derivation, with assumptions that close
   cycles). `typecheck.ts` gains T-Fold and T-Unfold, and an iso- or equi-recursive mode.
+- `bidi.ts`: bidirectional checking (chapter 15): `synth` and `check`, each derivation node with
+  its mode and its elaborated term; which annotations a program needs; gradual typing with `?`,
+  consistency (`consistency.ts`) and casts. `eval.ts` gains the cast rules and blame.
 
 Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 `nbe.ts`, `linear.ts`, `seplogic.ts`…) rather than growing one checker.
@@ -147,7 +150,7 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 
 | Widget | Chapters | What it does |
 |--------|----------|--------------|
-| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10), **Encode ∃** (chapter 11: the program with ∃ encoded by ∀) and **Observe** (chapter 11: random clients try to tell packages apart), **Kinds** (chapter 12: the kind of each type definition, and its kinding derivation) and **Type steps** (chapter 12: types normalized one δ- or β-step at a time), **Subtyping** (chapter 13: every use of subsumption with its derivation, and any question S <: T, with the kernel or full F<: rule, plus joins and meets), **Equivalence** and **Erase fold** (chapter 14: the equivalences of equi-recursive types with their coinductive derivations, any question S ≡ T with both types unrolled, and the program without fold and unfold; a menu switches between iso- and equi-recursive types) |
+| Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10), **Encode ∃** (chapter 11: the program with ∃ encoded by ∀) and **Observe** (chapter 11: random clients try to tell packages apart), **Kinds** (chapter 12: the kind of each type definition, and its kinding derivation) and **Type steps** (chapter 12: types normalized one δ- or β-step at a time), **Subtyping** (chapter 13: every use of subsumption with its derivation, and any question S <: T, with the kernel or full F<: rule, plus joins and meets), **Equivalence** and **Erase fold** (chapter 14: the equivalences of equi-recursive types with their coinductive derivations, any question S ≡ T with both types unrolled, and the program without fold and unfold; a menu switches between iso- and equi-recursive types), **Annotations** and **Elaborate** (chapter 15: which annotations are needed, a program with as few as possible, and the fully annotated program the checker elaborates, with its casts) |
 | SafetyGrid | 1 | sorts programs into "goes wrong?" × "accepted?", showing soundness and false alarms |
 | RuleGame | 3 | build a typing derivation goal-first by picking rules |
 | ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |

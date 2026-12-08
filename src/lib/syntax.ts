@@ -31,6 +31,8 @@ export type Type =
   | { tag: 'Alias'; name: string }
   /** chapter 14: the recursive type μX. T, which binds X in T and stands for its own unfolding [X := μX. T] T */
   | { tag: 'Mu'; name: string; body: Type }
+  /** chapter 15: the unknown type ? of gradual typing, consistent with every type */
+  | { tag: 'Dyn' }
   /** chapter 12: not a type. The entry X::K of a type variable in a context; chapter 13: X <: bound. */
   | { tag: 'Kind'; kind: Kind; bound?: Type };
 
@@ -84,7 +86,8 @@ export type Term =
   | { tag: 'Unpack'; tyName: string; name: string; value: Term; body: Term }
   // chapter 13: ascription t as T, and references. A location only appears during evaluation;
   // it carries the type of its cell (the store typing Σ(l)), so that intermediate terms can be typed.
-  | { tag: 'Ascribe'; arg: Term; ann: Type }
+  // `colon`: written (t : T), as in chapter 15, rather than t as T.
+  | { tag: 'Ascribe'; arg: Term; ann: Type; colon?: boolean }
   // `ann` on ref t is the type of the new cell, which the type checker can fill in (see subtype.ts).
   | { tag: 'Ref'; arg: Term; ann?: Type }
   | { tag: 'Deref'; arg: Term }
@@ -92,7 +95,11 @@ export type Term =
   | { tag: 'Loc'; n: number; ann?: Type }
   // chapter 14: iso-recursive types. fold t as μX. T turns a [X := μX. T] T into a μX. T; unfold undoes it.
   | { tag: 'Fold'; arg: Term; ann: Type }
-  | { tag: 'Unfold'; arg: Term };
+  | { tag: 'Unfold'; arg: Term }
+  // chapter 15: gradual typing. A cast ⟨to ⇐ from⟩ t checks at run time that t, of type `from`, fits `to`;
+  // when it doesn't, the program stops with blame on the cast's label. Both only come from elaboration.
+  | { tag: 'Cast'; arg: Term; from: Type; to: Type; label: string }
+  | { tag: 'Blame'; label: string; ann: Type };
 
 /**
  * - `arith`: booleans and natural numbers only (chapter 1).
@@ -113,10 +120,13 @@ export type Term =
  *   quantification: ΛX <: T. t, t [T] and ∀X <: T. U (kernel F<:).
  * - `rec`: recursive types (chapter 14): the `data` level, plus type variables, the types μX. T,
  *   `fold t as T` and `unfold t`, and type abbreviations `type N = T`.
+ * - `bidi`: bidirectional type checking (chapter 15): the `data` level, where λ parameters and
+ *   injections need no annotation when the type is known from the context, plus ascription
+ *   `(t : T)`, signatures `let f : T = t`, type abbreviations, and the unknown type `?` (gradual typing).
  * - `ml`: the core of ML (chapter 8): `data` without records, where type annotations are
  *   optional and types are inferred; annotations may use type variables 'a, 'b, ….
  */
-export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf' | 'fomega' | 'sub' | 'rec';
+export type Level = 'arith' | 'untyped' | 'stlc' | 'data' | 'logic' | 'control' | 'ml' | 'systemf' | 'fomega' | 'sub' | 'rec' | 'bidi';
 
 // ---------- constructors ----------
 
@@ -316,7 +326,7 @@ export function children(t: Term): Term[] {
     case 'App': return [t.fn, t.arg];
     case 'If': return [t.cond, t.then, t.else];
     case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Inl': case 'Inr': case 'Proj': case 'Fix': case 'Absurd': case 'CallCC': case 'Abort': case 'Pack':
-    case 'Ascribe': case 'Ref': case 'Deref': case 'Fold': case 'Unfold': return [t.arg];
+    case 'Ascribe': case 'Ref': case 'Deref': case 'Fold': case 'Unfold': case 'Cast': return [t.arg];
     case 'Assign': return [t.target, t.value];
     case 'TAbs': return [t.body];
     case 'TApp': return [t.fn];
@@ -335,7 +345,7 @@ export function withChildren(t: Term, kids: Term[]): Term {
     case 'App': return { tag: 'App', fn: kids[0], arg: kids[1] };
     case 'If': return { tag: 'If', cond: kids[0], then: kids[1], else: kids[2] };
     case 'Succ': case 'Pred': case 'IsZero': case 'Fst': case 'Snd': case 'Fix': case 'CallCC': case 'Deref': case 'Unfold': return { tag: t.tag, arg: kids[0] };
-    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': case 'Pack': case 'Ascribe': case 'Ref': case 'Fold': return { ...t, arg: kids[0] };
+    case 'Inl': case 'Inr': case 'Proj': case 'Absurd': case 'Abort': case 'Pack': case 'Ascribe': case 'Ref': case 'Fold': case 'Cast': return { ...t, arg: kids[0] };
     case 'Assign': return { tag: 'Assign', target: kids[0], value: kids[1] };
     case 'Pair': return { tag: 'Pair', fst: kids[0], snd: kids[1] };
     case 'Case': return { ...t, scrut: kids[0], left: kids[1], right: kids[2] };
@@ -506,6 +516,8 @@ function sameNode(a: Term, b: Term): boolean {
     case 'TAbs': return a.param === (b as typeof a).param;
     case 'Ascribe': case 'Fold': return typeEq(a.ann, (b as typeof a).ann);
     case 'Loc': return a.n === (b as typeof a).n;
+    case 'Cast': return typeEq(a.from, (b as typeof a).from) && typeEq(a.to, (b as typeof a).to);
+    case 'Blame': return a.label === (b as typeof a).label;
     case 'Pack': return typeEq(a.witness, (b as typeof a).witness) && typeEq(a.ann, (b as typeof a).ann);
     case 'Unpack': return a.tyName === (b as typeof a).tyName;
     case 'Record': {
@@ -535,6 +547,7 @@ export function erase(t: Term): Term {
     case 'Ascribe': return erase(t.arg);
     // chapter 14: fold and unfold do nothing at run time
     case 'Fold': case 'Unfold': return erase(t.arg);
+    case 'Cast': return erase(t.arg);
     case 'Unpack': return { tag: 'Let', name: t.name, value: erase(t.value), body: erase(t.body) };
     default: return withChildren(t, children(t).map(erase));
   }

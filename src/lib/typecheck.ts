@@ -12,6 +12,7 @@ import { type KCtx, type KDerivation, type TypeDefs, TypeLoop, betaNormal, equiv
 import { printKind } from './print';
 import type { SubDerivation } from './subtype';
 import { contractiveError, equiRec, unfoldHead, unfoldMu } from './recursive';
+import { consistent } from './consistency';
 
 export type Ctx = readonly (readonly [string, Type])[];
 
@@ -63,6 +64,14 @@ export interface Derivation {
   subs?: SubDerivation[];
   /** How to show the context, when it holds more than types (chapter 8: type schemes). */
   ctxText?: string;
+  /**
+   * Chapter 15, bidirectional checking: ⇒ when the rule synthesizes the type (it is an output),
+   * ⇐ when it checks the term against `goal` (an input, known before the rule runs).
+   */
+  mode?: '⇒' | '⇐';
+  goal?: Type;
+  /** Chapter 15: the fully annotated term this derivation elaborates t to. */
+  elab?: Term;
 }
 
 /** Types of the top-level definitions; null for a definition that failed to type-check. */
@@ -377,6 +386,15 @@ export function derive(t: Term, ctx: Ctx = [], globals: Globals = new Map(), bug
         if (M.tag !== 'Mu') return fail('T-Unfold', `unfold needs a term of a recursive type μX. U, but this one has type ${show(M)}`, [p]);
         return node('T-Unfold', unfoldMu(M), [p]);
       }
+      // chapter 15: a cast ⟨B ⇐ A⟩ t, inserted by elaboration, has type B when t has type A and A ~ B
+      case 'Cast': {
+        const p = go(t.arg, ctx);
+        if (!p.type) return node('T-Cast', null, [p]);
+        if (!eq(p.type, t.from)) return fail('T-Cast', `the cast expects a ${show(t.from)}, but this has type ${show(p.type)}`, [p]);
+        if (!consistent(t.from, t.to)) return fail('T-Cast', `${show(t.from)} and ${show(t.to)} are not consistent: this cast would always fail`, [p]);
+        return node('T-Cast', t.to, [p], { side: `${show(t.from)} ~ ${show(t.to)}` });
+      }
+      case 'Blame': return node('T-Blame', t.ann);
       default:
         return fail('—', 'this construct is not part of this language');
     }
