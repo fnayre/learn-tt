@@ -131,26 +131,82 @@ export interface PrintOptions {
   mark?: Path;
   /** Several subterms to mark, by their path joined with commas; the value is the mark's id. */
   marks?: ReadonlyMap<string, number>;
+  /** Lay the term out on several indented lines, to fit in this many columns. Default: one line. */
+  width?: number;
 }
 
 const OPEN = '\u0001', CLOSE = '\u0002', MOPEN = '\u0003', MSEP = '\u0004', MCLOSE = '\u0005';
 
+// ---------- Layout (Wadler's "prettier printer") ----------
+// A document is text with possible line breaks. A group is printed on one line if it fits in the
+// width, else each of its own breaks becomes a newline, indented by the nesting around it.
+
+export type Doc = string | Doc[] | { nest: number; doc: Doc } | { group: Doc } | { br: string };
+/** A break: `flat` (a space by default) when its group fits on the line, a newline otherwise. */
+export const br = (flat = ' '): Doc => ({ br: flat });
+export const nest = (n: number, ...doc: Doc[]): Doc => ({ nest: n, doc });
+export const group = (...doc: Doc[]): Doc => ({ group: doc });
+
+/** The width of printed text, not counting the invisible mark characters. */
+const visible = (s: string) => s.replace(/[\u0001-\u0005]/g, '').length;
+
+export function layout(doc: Doc, width = Infinity): string {
+  type Cmd = [indent: number, flat: boolean, doc: Doc];
+  let out = '', col = 0;
+  // does the rest of the line (until the first break that will be a newline) fit in w columns?
+  const fits = (w: number, cmds: Cmd[], rest: Cmd[]): boolean => {
+    const stack = [...cmds];
+    let ri = rest.length - 1;
+    while (w >= 0) {
+      let cmd = stack.pop();
+      if (!cmd) { if (ri < 0) return true; cmd = rest[ri--]; }
+      const [i, flat, d] = cmd;
+      if (typeof d === 'string') w -= visible(d);
+      else if (Array.isArray(d)) for (let k = d.length - 1; k >= 0; k--) stack.push([i, flat, d[k]]);
+      else if ('nest' in d) stack.push([i + d.nest, flat, d.doc]);
+      else if ('group' in d) stack.push([i, flat, d.group]);
+      else if (flat) w -= d.br.length;
+      else return true;
+    }
+    return false;
+  };
+  const stack: Cmd[] = [[0, false, doc]];
+  while (stack.length) {
+    const [i, flat, d] = stack.pop()!;
+    if (typeof d === 'string') { out += d; col += visible(d); }
+    else if (Array.isArray(d)) for (let k = d.length - 1; k >= 0; k--) stack.push([i, flat, d[k]]);
+    else if ('nest' in d) stack.push([i + d.nest, flat, d.doc]);
+    else if ('group' in d) {
+      const f = flat || width === Infinity || fits(width - col, [[i, true, d.group]], stack);
+      stack.push([i, f, d.group]);
+    } else if (flat) { out += d.br; col += d.br.length; }
+    else { out = out.replace(/ +$/, '') + '\n' + ' '.repeat(i); col = i; }
+  }
+  return out;
+}
+
 // Precedence: 0 = λ and if (they extend to the right), 1 = application, 2 = atom.
 function render(t: Term, opts: PrintOptions): string {
+  return layout(renderDoc(t, opts), opts.width);
+}
+
+function renderDoc(t: Term, opts: PrintOptions): Doc {
   const lambda = opts.ascii ? '\\' : 'λ';
   const mark = opts.mark;
   const isOne = (path: Path) => !!mark && mark.length === path.length && mark.every((x, i) => x === path[i]);
   const multi = (path: Path) => opts.marks?.get(path.join(','));
   const isMark = (path: Path) => isOne(path) || multi(path) !== undefined;
+  const ty = (T: Type) => printType(T, opts.ascii);
+  const paren = (cond: boolean, d: Doc): Doc => cond ? ['(', d, ')'] : d;
 
-  const go = (t: Term, prec: number, path: Path): string => {
+  const go = (t: Term, prec: number, path: Path): Doc => {
     const s = raw(t, prec, path);
     const id = multi(path);
-    const m = id === undefined ? s : MOPEN + id + MSEP + s + MCLOSE;
-    return isOne(path) ? OPEN + m + CLOSE : m;
+    const m: Doc = id === undefined ? s : [MOPEN + id + MSEP, s, MCLOSE];
+    return isOne(path) ? [OPEN, m, CLOSE] : m;
   };
 
-  const raw = (t: Term, prec: number, path: Path): string => {
+  const raw = (t: Term, prec: number, path: Path): Doc => {
     switch (t.tag) {
       case 'Var': return t.name;
       case 'True': return 'true';
@@ -158,118 +214,106 @@ function render(t: Term, opts: PrintOptions): string {
       case 'Zero': return '0';
       case 'PolyEq': return 'eq';
       case 'Lam': {
-        let s: string;
-        if (t.ann) {
-          s = `${lambda}${t.param}:${printType(t.ann, opts.ascii)}. ${go(t.body, 0, [...path, 0])}`;
-        } else {
-          // λx. λy. b is printed λx y. b (unless the inner λ is the marked subterm)
-          const params = [t.param];
-          let body = t.body, bodyPath = [...path, 0];
-          while (body.tag === 'Lam' && !body.ann && !isMark(bodyPath)) {
-            params.push(body.param);
-            body = body.body;
-            bodyPath = [...bodyPath, 0];
+        // λx. λy. b is printed λx y. b (unless the inner λ is the marked subterm); a chain of λs stays on one line
+        const heads: string[] = [];
+        let cur: Term = t, curPath = path;
+        for (;;) {
+          if (cur.tag !== 'Lam') break;
+          if (cur.ann) heads.push(`${lambda}${cur.param}:${ty(cur.ann)}.`);
+          else {
+            const params = [cur.param];
+            let body: Term = cur.body, bodyPath = [...curPath, 0];
+            while (body.tag === 'Lam' && !body.ann && !isMark(bodyPath)) { params.push(body.param); body = body.body; bodyPath = [...bodyPath, 0]; }
+            heads.push(`${lambda}${params.join(' ')}.`);
+            cur = body; curPath = bodyPath;
+            if (cur.tag !== 'Lam' || isMark(curPath)) break;
+            continue;
           }
-          s = `${lambda}${params.join(' ')}. ${go(body, 0, bodyPath)}`;
+          cur = cur.body; curPath = [...curPath, 0];
+          if (cur.tag !== 'Lam' || isMark(curPath)) break;
         }
-        return prec > 0 ? `(${s})` : s;
+        // the inner λs were printed here, so go() won't see their paths: only chain unmarked ones (checked above)
+        return paren(prec > 0, group(heads.join(' '), nest(2, br(), go(cur, 0, curPath))));
       }
       case 'If': {
-        const s = `if ${go(t.cond, 0, [...path, 0])} then ${go(t.then, 0, [...path, 1])} else ${go(t.else, 0, [...path, 2])}`;
-        return prec > 0 ? `(${s})` : s;
+        // if c then t, on one line if it fits; else on the next line, so that else-if chains line up
+        const head = group('if ', go(t.cond, 0, [...path, 0]), nest(2, br(), 'then ', go(t.then, 0, [...path, 1])));
+        return paren(prec > 0, group(head, br(), 'else ', go(t.else, 0, [...path, 2])));
       }
-      case 'App': {
-        const s = `${go(t.fn, 1, [...path, 0])} ${go(t.arg, 2, [...path, 1])}`;
-        return prec > 1 ? `(${s})` : s;
-      }
+      case 'App': return paren(prec > 1, group(go(t.fn, 1, [...path, 0]), nest(2, br(), go(t.arg, 2, [...path, 1]))));
       case 'Unit': return 'unit';
-      case 'Pair': return `(${go(t.fst, 0, [...path, 0])}, ${go(t.snd, 0, [...path, 1])})`;
-      case 'Record': return `{${t.fields.map((f, i) => `${f.label} = ${go(f.term, 0, [...path, i])}`).join(', ')}}`;
+      case 'Pair': return group('(', nest(1, go(t.fst, 0, [...path, 0]), ',', br(), go(t.snd, 0, [...path, 1])), ')');
+      case 'Record': return group('{', nest(1, ...t.fields.flatMap((f, i): Doc[] => [i ? [',', br()] : '', `${f.label} = `, go(f.term, 0, [...path, i])])), '}');
       case 'Proj': {
         // (!r).x: without parentheses, !r.x would read the field x of r
         const a = go(t.arg, 2, [...path, 0]);
-        return t.arg.tag === 'Deref' ? `(${a}).${t.label}` : `${a}.${t.label}`;
+        return t.arg.tag === 'Deref' ? ['(', a, `).${t.label}`] : [a, `.${t.label}`];
       }
-      case 'Fst': case 'Snd': case 'Fix': case 'CallCC': case 'Abort': {
-        const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])}`;
-        return prec > 1 ? `(${s})` : s;
-      }
-      case 'Inl': case 'Inr': case 'Absurd': {
-        const s = `${t.tag.toLowerCase()} ${go(t.arg, 2, [...path, 0])}${t.ann ? ` as ${printType(t.ann, opts.ascii)}` : ''}`;
-        return prec > 0 ? `(${s})` : s;
-      }
+      case 'Fst': case 'Snd': case 'Fix': case 'CallCC': case 'Abort':
+        return paren(prec > 1, [`${t.tag.toLowerCase()} `, go(t.arg, 2, [...path, 0])]);
+      case 'Inl': case 'Inr': case 'Absurd':
+        return paren(prec > 0, [`${t.tag.toLowerCase()} `, go(t.arg, 2, [...path, 0]), t.ann ? ` as ${ty(t.ann)}` : '']);
       case 'Case': {
+        // on several lines, as in the editor: the branches under the scrutinee, | in front of the second
         const arrow = opts.ascii ? '=>' : '⇒';
-        const s = `case ${go(t.scrut, 0, [...path, 0])} of inl ${t.lx} ${arrow} ${go(t.left, 0, [...path, 1])} | inr ${t.rx} ${arrow} ${go(t.right, 0, [...path, 2])}`;
-        return prec > 0 ? `(${s})` : s;
+        return paren(prec > 0, group('case ', go(t.scrut, 0, [...path, 0]), ' of',
+          nest(4, br(), `inl ${t.lx} ${arrow} `, nest(2, go(t.left, 0, [...path, 1]))),
+          nest(2, br(), `| inr ${t.rx} ${arrow} `, nest(4, go(t.right, 0, [...path, 2])))));
       }
-      case 'Let': {
-        const s = `let ${t.name} = ${go(t.value, 0, [...path, 0])} in ${go(t.body, 0, [...path, 1])}`;
-        return prec > 0 ? `(${s})` : s;
-      }
+      case 'Let':
+        return paren(prec > 0, group(`let ${t.name} =`, nest(2, br(), go(t.value, 0, [...path, 0])), ' in', br(), go(t.body, 0, [...path, 1])));
       case 'TAbs': {
         // ΛX. ΛY. t is printed ΛX Y. t
         const params: { name: string; kind?: Kind }[] = [{ name: t.param, kind: t.kind }];
         let body = t.body, bodyPath = [...path, 0];
         while (body.tag === 'TAbs' && !t.bound && !body.bound && !isMark(bodyPath)) { params.push({ name: body.param, kind: body.kind }); body = body.body; bodyPath = [...bodyPath, 0]; }
-        const bound = t.bound ? ` <: ${printType(t.bound, opts.ascii)}` : '';
-        const s = `${opts.ascii ? '/\\' : 'Λ'}${binderList(params, !!opts.ascii)}${bound}. ${go(body, 0, bodyPath)}`;
-        return prec > 0 ? `(${s})` : s;
+        const bound = t.bound ? ` <: ${ty(t.bound)}` : '';
+        return paren(prec > 0, group(`${opts.ascii ? '/\\' : 'Λ'}${binderList(params, !!opts.ascii)}${bound}.`, nest(2, br(), go(body, 0, bodyPath))));
       }
-      case 'Pack': {
-        const s = `{*${printType(t.witness, opts.ascii)}, ${go(t.arg, 0, [...path, 0])}} as ${printType(t.ann, opts.ascii)}`;
-        return prec > 0 ? `(${s})` : s;
-      }
-      case 'Unpack': {
-        const s = `let {${t.tyName}, ${t.name}} = ${go(t.value, 0, [...path, 0])} in ${go(t.body, 0, [...path, 1])}`;
-        return prec > 0 ? `(${s})` : s;
-      }
-      case 'TApp': {
-        const s = `${go(t.fn, 1, [...path, 0])} [${printType(t.arg, opts.ascii)}]`;
-        return prec > 1 ? `(${s})` : s;
-      }
+      case 'Pack':
+        return paren(prec > 0, group(`{*${ty(t.witness)},`, nest(2, br(), go(t.arg, 0, [...path, 0])), `} as ${ty(t.ann)}`));
+      case 'Unpack':
+        return paren(prec > 0, group(`let {${t.tyName}, ${t.name}} =`, nest(2, br(), go(t.value, 0, [...path, 0])), ' in', br(), go(t.body, 0, [...path, 1])));
+      case 'TApp': return paren(prec > 1, [go(t.fn, 1, [...path, 0]), ` [${ty(t.arg)}]`]);
       // chapter 13: ascription and references. := and as extend to the right, like λ.
-      case 'Ascribe': {
-        if (t.colon) return `(${go(t.arg, 0, [...path, 0])} : ${printType(t.ann, opts.ascii)})`;
-        const s = `${go(t.arg, 1, [...path, 0])} as ${printType(t.ann, opts.ascii)}`;
-        return prec > 0 ? `(${s})` : s;
-      }
-      case 'Assign': {
-        const s = `${go(t.target, 1, [...path, 0])} := ${go(t.value, 0, [...path, 1])}`;
-        return prec > 0 ? `(${s})` : s;
-      }
-      case 'Ref': {
-        const s = `ref ${go(t.arg, 2, [...path, 0])}`;
-        return prec > 1 ? `(${s})` : s;
-      }
-      case 'Deref': return `!${go(t.arg, 2, [...path, 0])}`;
+      case 'Ascribe':
+        if (t.colon) return ['(', go(t.arg, 0, [...path, 0]), ` : ${ty(t.ann)})`];
+        return paren(prec > 0, [go(t.arg, 1, [...path, 0]), ` as ${ty(t.ann)}`]);
+      case 'Assign': return paren(prec > 0, group(go(t.target, 1, [...path, 0]), ' :=', nest(2, br(), go(t.value, 0, [...path, 1]))));
+      case 'Ref': return paren(prec > 1, ['ref ', go(t.arg, 2, [...path, 0])]);
+      case 'Deref': return ['!', go(t.arg, 2, [...path, 0])];
       // chapter 14
-      case 'Fold': {
-        const s = `fold ${go(t.arg, 2, [...path, 0])} as ${printType(t.ann, opts.ascii)}`;
-        return prec > 0 ? `(${s})` : s;
-      }
-      case 'Unfold': {
-        const s = `unfold ${go(t.arg, 2, [...path, 0])}`;
-        return prec > 1 ? `(${s})` : s;
-      }
+      case 'Fold': return paren(prec > 0, ['fold ', go(t.arg, 2, [...path, 0]), ` as ${ty(t.ann)}`]);
+      case 'Unfold': return paren(prec > 1, ['unfold ', go(t.arg, 2, [...path, 0])]);
       case 'Loc': return `l${toSub(t.n)}`;
       // chapter 15: casts, inserted by elaboration
-      case 'Cast': {
-        // parenthesized even as the function of an application: ⟨…⟩ f a would read as a cast of f a
-        const s = `⟨${printType(t.to, opts.ascii)} ⇐ ${printType(t.from, opts.ascii)}⟩ ${go(t.arg, 2, [...path, 0])}`;
-        return prec > 0 ? `(${s})` : s;
-      }
+      // parenthesized even as the function of an application: ⟨…⟩ f a would read as a cast of f a
+      case 'Cast': return paren(prec > 0, [`⟨${ty(t.to)} ⇐ ${ty(t.from)}⟩ `, go(t.arg, 2, [...path, 0])]);
       case 'Blame': return prec > 1 ? `(blame ${t.label})` : `blame ${t.label}`;
       case 'Succ': case 'Pred': case 'IsZero': {
         const n = numeralValue(t);
         if (n !== null) return String(n);
         const kw = t.tag === 'Succ' ? 'succ' : t.tag === 'Pred' ? 'pred' : 'iszero';
-        const s = `${kw} ${go(t.arg, 2, [...path, 0])}`;
-        return prec > 1 ? `(${s})` : s;
+        return paren(prec > 1, [`${kw} `, go(t.arg, 2, [...path, 0])]);
       }
     }
   };
   return go(t, 0, []);
+}
+
+/**
+ * A top-level item of a program, `head` followed by the term (e.g. `let f = `): every line after the first
+ * is indented, since a line that starts in the first column begins the next item. A λ indents its body itself.
+ */
+export function itemDoc(head: string, t: Term, opts: { ascii?: boolean } = {}): Doc {
+  const d = renderDoc(t, opts);
+  const hangs = t.tag === 'Lam' || t.tag === 'TAbs' || (t.tag === 'Fix' && t.arg.tag === 'Lam');
+  return [head, hangs ? d : nest(2, d)];
+}
+
+/** The layout document of a term, to be combined with others and printed by `layout`. */
+export function termDoc(t: Term, opts: { ascii?: boolean } = {}): Doc {
+  return renderDoc(t, opts);
 }
 
 export function print(t: Term, opts: PrintOptions = {}): string {

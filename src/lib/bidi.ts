@@ -21,7 +21,7 @@
 // ⟨B ⇐ A⟩ t, which checks at run time what the checker could not check before.
 
 import type { Program } from './parser';
-import { foldAliases, print, printType } from './print';
+import { foldAliases, itemDoc, layout, print, printType } from './print';
 import { type Path, type Term, type Type, Bool, Nat, Unit, arrow, children, prod, replaceAt, subtermAt, typeEq, withChildren } from './syntax';
 import type { Ctx, Derivation, Globals, ItemResult } from './typecheck';
 import { DYN, consistent } from './consistency';
@@ -419,7 +419,7 @@ export function mapTypes(t: Term, f: (T: Type) => Type): Term {
 }
 
 /** The program as source text. With `ascii`, it parses back at the bidi level. */
-export function printProgram(prog: Program, opts: { ascii?: boolean } = {}): string {
+export function printProgram(prog: Program, opts: { ascii?: boolean; width?: number } = {}): string {
   const lines: string[] = [];
   const aliases: { name: string; type: Type }[] = [];
   const fold = (T: Type) => foldAliases(T, aliases);
@@ -427,8 +427,9 @@ export function printProgram(prog: Program, opts: { ascii?: boolean } = {}): str
     lines.push(`type ${ty.name} = ${printType(fold(ty.type), opts.ascii)}`);
     aliases.push(ty);
   }
-  const term = (t: Term) => print(mapTypes(t, fold), { ascii: opts.ascii });
-  for (const d of prog.defs) lines.push(`let ${d.name}${d.ann ? ` : ${printType(fold(d.ann), opts.ascii)}` : ''} = ${term(d.term)}`);
-  if (prog.main) lines.push(term(prog.main.term));
-  return lines.join('\n');
+  const item = (head: string, t: Term) => layout(itemDoc(head, mapTypes(t, fold), { ascii: opts.ascii }), opts.width);
+  for (const d of prog.defs) lines.push(item(`let ${d.name}${d.ann ? ` : ${printType(fold(d.ann), opts.ascii)}` : ''} = `, d.term));
+  if (prog.main) lines.push(item('', prog.main.term));
+  // with a width, a blank line between definitions that take several lines
+  return lines.join(opts.width && lines.some((l) => l.includes('\n')) ? '\n\n' : '\n');
 }

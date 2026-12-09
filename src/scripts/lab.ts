@@ -5,7 +5,7 @@ import { deBruijn, readBack } from '../lib/church';
 import { type Defs, type Run, type Strategy, STRATEGIES, isFull, run } from '../lib/eval';
 import { EXAMPLES, exampleById, type Example } from '../lib/examples';
 import { ParseError, type Program, parseType, tryParse } from '../lib/parser';
-import { foldAliases, print, printKind, printMarked, printProp, printStore, printType, printTypeMarked } from '../lib/print';
+import { foldAliases, layout, print, printKind, printMarked, printProp, printStore, printType, itemDoc, printTypeMarked } from '../lib/print';
 import { type SubDerivation, checkProgramSub, isSubtype, join, meet, subsumptions, subtype } from '../lib/subtype';
 import { type TypeDef, type TypeStep, checkTypeDefs, defsMap, firstKindError, foldDefs, typeSteps } from '../lib/kinds';
 import { audit } from '../lib/soundness';
@@ -19,7 +19,7 @@ import { type Level, type Path, type Term, type Type, Empty, erase, replaceAt, t
 import { type ItemResult, checkProgram, firstError } from '../lib/typecheck';
 import { EncodeError, encodeProgram, hasExists, observe, packageGroups } from '../lib/exists';
 import { freeTheorem, inhabitants, printFormula, testTheorem, whichInhabitant } from '../lib/param';
-import { h } from './dom';
+import { fitColumns, h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { derivationView, kindingView, renderTree, stepView, subView } from './tree';
 
@@ -651,10 +651,12 @@ class Lab extends HTMLElement {
       return;
     }
     this.panel.append(h('p', {}, 'Every ∃X. T becomes ∀R. (∀X. T → R) → R. A package becomes a function that gives its witness type and its implementation to a client k, and opening a package applies it to the client:'));
-    const lines: string[] = [];
-    for (const a of enc.types) lines.push(`type ${a.name} = ${printType(a.type)}`);
-    for (const it of enc.items) lines.push(it.name ? `let ${it.name} = ${print(it.term)}` : print(it.term));
-    this.panel.append(h('pre', { class: 'term encoded' }, lines.join('\n')));
+    this.panel.append(fitColumns(h('pre', { class: 'term encoded' }), (w) => {
+      const lines: string[] = [];
+      for (const a of enc.types) lines.push(`type ${a.name} = ${printType(a.type)}`);
+      for (const it of enc.items) lines.push(layout(itemDoc(it.name ? `let ${it.name} = ` : '', it.term), w));
+      return lines.join(lines.some((l) => l.includes('\n')) ? '\n\n' : '\n');
+    }));
     const rows = h('tbody');
     for (const it of enc.items) {
       const ok = !!it.checkedType && typeEq(it.checkedType, it.encodedType);
@@ -1036,12 +1038,15 @@ class Lab extends HTMLElement {
   private renderEraseFolds() {
     const prog = this.program!;
     const stripped: Program = { ...prog, defs: prog.defs.map((d) => ({ ...d, term: eraseFolds(d.term) })), main: prog.main && { ...prog.main, term: eraseFolds(prog.main.term) } };
-    const lines: string[] = [];
     const types = prog.types ?? [];
-    const show = (t: Term) => print(mapAnnotations(t, this.fold));
-    for (const a of types) lines.push(`type ${a.name} = ${printType(foldAliases(a.type, types.filter((b) => b.name !== a.name)))}`);
-    for (const d of stripped.defs) lines.push(`let ${d.name} = ${show(d.term)}`);
-    lines.push(show(stripped.main!.term));
+    const show = (t: Term) => mapAnnotations(t, this.fold);
+    const text = (w: number) => {
+      const lines: string[] = [];
+      for (const a of types) lines.push(`type ${a.name} = ${printType(foldAliases(a.type, types.filter((b) => b.name !== a.name)))}`);
+      for (const d of stripped.defs) lines.push(layout(itemDoc(`let ${d.name} = `, show(d.term)), w));
+      lines.push(layout(itemDoc('', show(stripped.main!.term)), w));
+      return lines.join(lines.some((l) => l.includes('\n')) ? '\n\n' : '\n');
+    };
     const checked = checkProgram(stripped, undefined, { closedTypes: true, recursive: 'equi', aliases: prog.types });
     const bad = checked.find((it) => !it.type);
     const r1 = this.runWith('cbv')!, r2 = run(stripped.main!.term, 'cbv', new Map(stripped.defs.map((d) => [d.name, d.term])), LIMITS);
@@ -1049,7 +1054,7 @@ class Lab extends HTMLElement {
     const foldSteps = r1.steps.filter((s) => s.rules[s.rules.length - 1] === 'E-UnfoldFold').length;
     this.panel.append(
       h('p', {}, 'The same program without its folds and unfolds:'),
-      h('pre', { class: 'term encoded' }, lines.join('\n')),
+      fitColumns(h('pre', { class: 'term encoded' }), text),
       bad ? h('p', { class: 'bad' }, `✗ As an equi-recursive program, it is ill typed: ${firstError(bad.derivation)?.error ?? 'type error'}`)
         : h('p', { class: 'good' }, '✓ As an equi-recursive program, it is well typed, with the same types.'),
       h('table', { class: 'strategies' },
@@ -1126,7 +1131,7 @@ class Lab extends HTMLElement {
 
   private loadButton(label: string, prog: Program): HTMLElement {
     const b = h('button', {}, label);
-    b.addEventListener('click', () => { this.editor.setDoc(printProgram(prog, { ascii: true })); this.analyze(); });
+    b.addEventListener('click', () => { this.editor.setDoc(printProgram(prog, { ascii: true, width: 72 })); this.analyze(); });
     return b;
   }
 
@@ -1155,7 +1160,7 @@ class Lab extends HTMLElement {
     if (m && m.removed) {
       const kept = verdicts.length - m.removed;
       this.panel.append(h('p', { class: 'termhead' }, `With as few annotations as possible (${kept} left)`),
-        h('pre', { class: 'term' }, printProgram(m.program)),
+        fitColumns(h('pre', { class: 'term' }), (w) => printProgram(m.program, { width: w })),
         h('div', { class: 'controls' }, this.loadButton('Put it in the editor', m.program)));
       if (m.removed < verdicts.length - needed) {
         this.panel.append(h('p', { class: 'hint' }, `Not every redundant annotation can go: ${verdicts.length - needed} are redundant one at a time, but only ${m.removed} together. An annotation is redundant because another one says the same thing; remove both, and nothing does.`));
@@ -1171,7 +1176,7 @@ class Lab extends HTMLElement {
       return;
     }
     this.panel.append(h('p', {}, 'While it checks, the checker writes down the program it has understood: every λ and every injection annotated, the signatures and ascriptions gone, since every type is now in the term.'),
-      h('pre', { class: 'term' }, printProgram(this.elab)));
+      fitColumns(h('pre', { class: 'term' }), (w) => printProgram(this.elab!, { width: w })));
     const core = checkProgram(this.elab);
     const ok = core.every((it, i) => it.type && this.checked[i].type && typeEq(it.type, this.checked[i].type!));
     this.panel.append(h('p', { class: ok ? 'good' : 'bad' }, ok

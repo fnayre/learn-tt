@@ -3,7 +3,7 @@ import { annotationSites, annotationVerdicts, castsIn, checkProgramBidi, elabora
 import { consistent, ground } from './consistency';
 import { run } from './eval';
 import { EXAMPLES, exampleById } from './examples';
-import { parseProgram, parseTerm, parseType } from './parser';
+import { parseProgram, parseTerm, parseType, tryParse } from './parser';
 import { print, printType } from './print';
 import { type Derivation, checkProgram, firstError } from './typecheck';
 
@@ -116,5 +116,33 @@ describe('chapter 15: bidirectional type checking', () => {
     expect(out.outcome).toBe('blame');
     const blamed = r.casts.find((c) => out.final.tag === 'Blame' && c.label === out.final.label)!;
     expect(print(blamed.term)).toBe('λb:Bool. b');
+  });
+});
+
+describe('printing programs on several lines', () => {
+  it('lays a program out to a width, and the layout parses back to the same program', () => {
+    let multiline = 0;
+    for (const e of EXAMPLES) {
+      const r = tryParse(e.source, e.level);
+      if (!r.ok) continue;
+      const flat = printProgram(r.program, { ascii: true });
+      for (const width of [30, 60]) {
+        const text = printProgram(r.program, { ascii: true, width });
+        if (text.includes('\n  ')) multiline++;
+        const back = tryParse(text, e.level);
+        expect(back.ok, `${e.id} at ${width}:\n${text}`).toBe(true);
+        if (back.ok) expect(printProgram(back.program, { ascii: true }), e.id).toBe(flat);
+      }
+    }
+    expect(multiline).toBeGreaterThan(10);
+  });
+
+  it('breaks an if into an else-if chain, and a case into its branches', () => {
+    const p = parse(exampleById('bd-sums')!.source);
+    const r = checkProgramBidi(p);
+    const text = printProgram(elaborate(p, r.items)!, { width: 60 });
+    expect(text).toContain('\n  else if iszero (pred n)');
+    expect(text).toMatch(/ of\n( +)inl u ⇒ .*\n +\| inr m ⇒/);
+    expect(text.split('\n').filter((l) => /^ *(\| )?in[lr] /.test(l)).map((l) => l.indexOf('in'))).toEqual([6, 6]);
   });
 });
