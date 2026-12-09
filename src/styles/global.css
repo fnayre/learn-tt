@@ -108,11 +108,15 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
 .dt-bar { grid-column: 1; grid-row: 2; justify-self: stretch; border-top: 1.5px solid var(--text); margin: 0.15rem 0; min-width: 2rem; }
 .dt-rule {
   grid-column: 2; grid-row: 2; align-self: center; justify-self: start; margin-left: 0.3rem; white-space: nowrap; line-height: 1;
+  /* when a bar runs past the panel's right edge, its rule's name stays in view, at the edge, over the bar */
+  position: sticky; right: 0; z-index: 1; background: var(--surface); padding: 0.1rem 0.25rem; border-radius: 4px;
   font-family: var(--sans); font-size: 0.72rem; font-variant: small-caps; color: var(--muted);
 }
 .dt-concl { grid-column: 1; grid-row: 3; }
 .dt-msg { grid-column: 1; grid-row: 4; }
 .dt-concl { padding: 0.05rem 0.4rem; border-radius: 5px; white-space: nowrap; }
+/* a judgment under a wide bar slides into view (within its own subtree) when the panel is scrolled */
+.dt-scroll .dt > .dt-concl { position: sticky; left: 0; right: 0; }
 .dt-concl.toggle { cursor: zoom-in; }
 .dt-concl.clickable { cursor: pointer; }
 .dt-concl.toggle:hover, .dt-concl.clickable:hover { background: var(--accent-soft); }
@@ -140,7 +144,7 @@ button.dt-crumb { border: none !important; background: none !important; padding:
 .dt-seg button:last-child { border-radius: 0 6px 6px 0 !important; margin-left: -1px; }
 .dt-seg button[aria-pressed=true] { background: var(--accent) !important; border-color: var(--accent) !important; color: white !important; }
 .dt-body { display: inline-block; min-width: 100%; text-align: center; }
-button.dt-rule { border: none !important; background: none !important; padding: 0 0.15rem !important; border-radius: 4px !important; cursor: zoom-in; font-family: var(--sans) !important; font-size: 0.72rem !important; font-variant: small-caps !important; color: var(--muted) !important; }
+button.dt-rule { border: none !important; background: var(--surface) !important; padding: 0 0.15rem !important; border-radius: 4px !important; cursor: zoom-in; font-family: var(--sans) !important; font-size: 0.72rem !important; font-variant: small-caps !important; color: var(--muted) !important; }
 button.dt-rule:hover { color: var(--accent) !important; background: var(--accent-soft) !important; text-decoration: underline; }
 /* The outline layout: never wider than the panel. */
 .dt-body:has(> .dto) { display: block; text-align: left; }
