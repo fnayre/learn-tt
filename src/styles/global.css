@@ -117,7 +117,10 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
 .dt-concl.clickable { cursor: pointer; }
 .dt-concl.toggle:hover, .dt-concl.clickable:hover { background: var(--accent-soft); }
 .dt-side { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; white-space: nowrap; }
-.dt-more { font-family: var(--sans); color: var(--muted); padding: 0 0.6rem; }
+button.dt-more { font-family: var(--sans) !important; font-size: 0.75rem !important; color: var(--accent) !important; background: var(--accent-soft) !important; border: 1px dashed color-mix(in srgb, var(--accent) 50%, transparent) !important; border-radius: 999px !important; padding: 0 0.55rem !important; cursor: zoom-in; white-space: nowrap; }
+button.dt-more:hover { border-style: solid !important; }
+/* A judgment with premises folds them when clicked: say so on hover. */
+.dt-concl.toggle:hover { outline: 1px dashed color-mix(in srgb, var(--accent) 50%, transparent); }
 .dt-msg { max-width: 22rem; margin-top: 0.15rem; font-family: var(--sans); font-size: 0.78rem; line-height: 1.3; color: var(--err); text-align: center; white-space: normal; }
 .dt.error > .dt-concl { background: var(--err-soft); outline: 1px solid color-mix(in srgb, var(--err) 45%, transparent); }
 .dt.error > .dt-bar { border-color: var(--err); }
@@ -125,8 +128,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
 .dt.open > .dt-concl { outline: 1.5px dashed var(--accent); background: var(--surface); }
 .dt.selected > .dt-concl { outline: 2px solid var(--accent); background: var(--accent-soft); }
 /* Big trees: a bar to switch layout and to leave a focused subtree; it stays put while the tree scrolls. */
-.dt-view { display: block; }
-.dt-tools { position: sticky; left: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; font-family: var(--sans); font-size: 0.8rem; max-width: 100%; }
+.dt-scroll:has(> .dt-view) { container-type: inline-size; }
+.dt-view { display: block; width: max-content; min-width: 100%; }
+.dt-tools { position: sticky; left: 0; width: 100cqw; box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; font-family: var(--sans); font-size: 0.8rem; max-width: 100%; }
 .dt-crumbs { color: var(--muted); }
 .dt-crumb.here { color: var(--text); font-weight: 600; }
 button.dt-crumb { border: none !important; background: none !important; padding: 0 !important; color: var(--accent) !important; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font: inherit; }

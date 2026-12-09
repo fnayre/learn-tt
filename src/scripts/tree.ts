@@ -129,7 +129,12 @@ function renderGentzen(n: ViewNode, onFocus?: (n: ViewNode) => void, isTop = tru
   const prem = h('div', { class: 'dt-prem' });
   const fill = () => {
     prem.replaceChildren();
-    if (isFolded(n) && n.premises.length) prem.append(h('span', { class: 'dt-more', title: 'show the premises' }, '⋯'));
+    if (isFolded(n) && n.premises.length) {
+      const k = count(n) - 1;
+      const more = h('button', { class: 'dt-more', title: 'unfold: show the premises' }, `⋯ ${k} step${k === 1 ? '' : 's'}`);
+      more.addEventListener('click', (e) => { e.stopPropagation(); folded.set(n, false); fill(); });
+      prem.append(more);
+    }
     else if (n.premises.length) prem.append(...n.premises.map((p) => renderGentzen(p, onFocus, false)));
     else if (n.side) prem.append(h('span', { class: 'dt-side' }, n.side));
   };
