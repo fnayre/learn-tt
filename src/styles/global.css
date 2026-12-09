@@ -139,6 +139,8 @@ button.dt-more:hover { border-style: solid !important; }
 .dt-crumb.here { color: var(--text); font-weight: 600; }
 button.dt-crumb { border: none !important; background: none !important; padding: 0 !important; color: var(--accent) !important; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font: inherit; }
 .dt-seg { display: inline-flex; }
+.dt-tool-group { display: inline-flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; }
+.dt-seg button:not(:first-child):not(:last-child) { border-radius: 0 !important; margin-left: -1px; }
 .dt-seg button { font-size: 0.78rem !important; padding: 0.1rem 0.55rem !important; }
 .dt-seg button:first-child { border-radius: 6px 0 0 6px !important; }
 .dt-seg button:last-child { border-radius: 0 6px 6px 0 !important; margin-left: -1px; }
@@ -152,7 +154,7 @@ button.dt-rule:hover { color: var(--accent) !important; background: var(--accent
 .dto-row > .dt-concl { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.05rem 0.3rem; min-width: 0; }
 .dto-row .dt-rule { margin-left: 0; }
 .dto-by { font-family: var(--sans); font-size: 0.72rem; color: var(--muted); }
-.dto-row .dt-side { font-size: 0.75rem; }
+.dto-row .dt-side { font-size: 0.75rem; white-space: normal; overflow-wrap: anywhere; }
 .dto-row .dt-side::before { content: '('; } .dto-row .dt-side::after { content: ')'; }
 .dto-tog { flex: none; width: 1.2rem; border: none !important; background: none !important; padding: 0 !important; color: var(--muted) !important; cursor: pointer; font-size: 0.75rem !important; }
 .dto-tog:disabled { cursor: default; opacity: 1 !important; }

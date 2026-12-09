@@ -108,7 +108,20 @@ export function renderTree(n: ViewNode): HTMLElement {
       b.addEventListener('click', () => { layout = v; try { localStorage.setItem(LAYOUT_KEY, v); } catch {} draw(); });
       seg.append(b);
     }
-    tools.replaceChildren(crumbs, seg);
+    // read the proof from the goal up: fold everything, then reveal one rule per level
+    const setAll = (m: ViewNode, f: boolean) => { if (m.premises.length) folded.set(m, f); m.premises.forEach((p) => setAll(p, f)); };
+    const frontier = (m: ViewNode): ViewNode[] => !m.premises.length ? [] : isFolded(m) ? [m] : m.premises.flatMap(frontier);
+    const edge = frontier(top);
+    const btn = (label: string, title: string, act: () => void, disabled = false) => {
+      const b = h('button', { title, ...(disabled ? { disabled: '' } : {}) }, label);
+      b.addEventListener('click', () => { act(); draw(); });
+      return b;
+    };
+    const steps = h('span', { class: 'dt-seg', role: 'group', 'aria-label': 'Folding' },
+      btn('Fold all', 'show only the conclusion', () => setAll(top, true), isFolded(top)),
+      btn('Next level ▸', 'reveal the rules one level further up', () => edge.forEach((m) => { folded.set(m, false); m.premises.forEach((p) => p.premises.length && folded.set(p, true)); }), !edge.length),
+      btn('Unfold all', 'show the whole derivation', () => setAll(top, false), !edge.length));
+    tools.replaceChildren(crumbs, h('span', { class: 'dt-tool-group' }, steps, seg));
     body.replaceChildren(layout === 'tree' ? renderGentzen(top, focus) : renderOutline(top, focus, top !== n));
     view.parentElement?.scrollTo({ left: 0 });
   };
