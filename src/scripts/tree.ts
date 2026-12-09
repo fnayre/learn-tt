@@ -67,20 +67,74 @@ export function judgment(ctx: Ctx | string, term: Term, type: Type | null | stri
   return h('span', { class: 'judgment' }, ...parts);
 }
 
+/** Fold state, kept per node so it survives switching layouts or focusing. */
+const folded = new WeakMap<ViewNode, boolean>();
+const isFolded = (n: ViewNode) => folded.get(n) ?? !!n.collapsed;
+const count = (n: ViewNode): number => 1 + n.premises.reduce((s, p) => s + count(p), 0);
+const interactive = (n: ViewNode): boolean => !!n.onClick || n.premises.some(interactive);
+
+type Layout = 'tree' | 'outline';
+const LAYOUT_KEY = 'tt-derivation-layout';
+let layout: Layout = (() => { try { return localStorage.getItem(LAYOUT_KEY) === 'outline' ? 'outline' : 'tree'; } catch { return 'tree'; } })();
+
+/**
+ * Render a derivation. Big static trees get a small bar: switch between the usual tree and an indented
+ * outline (which never gets wider than the panel), and focus on a subtree by clicking its rule's name.
+ */
 export function renderTree(n: ViewNode): HTMLElement {
+  if (interactive(n) || count(n) < 8) return renderGentzen(n);
+  const view = h('div', { class: 'dt-view' });
+  const tools = h('div', { class: 'dt-tools' });
+  const body = h('div', { class: 'dt-body' });
+  view.append(tools, body);
+  let path: ViewNode[] = [n];
+  const focus = (m: ViewNode) => { path = [...path, m]; draw(); };
+  const draw = () => {
+    const top = path[path.length - 1];
+    const crumbs = h('span', { class: 'dt-crumbs' });
+    path.forEach((m, i) => {
+      if (i) crumbs.append(h('span', { class: 'dt-crumb-sep' }, ' › '));
+      const label = i === 0 ? 'whole derivation' : m.rule ?? '?';
+      if (i === path.length - 1) crumbs.append(h('span', { class: 'dt-crumb here' }, label));
+      else {
+        const b = h('button', { class: 'dt-crumb', title: 'go back to this judgment' }, label);
+        b.addEventListener('click', () => { path = path.slice(0, i + 1); draw(); });
+        crumbs.append(b);
+      }
+    });
+    const seg = h('span', { class: 'dt-seg', role: 'group', 'aria-label': 'Layout' });
+    for (const [v, label, title] of [['tree', 'Tree', 'premises above the bar, as in the rules'], ['outline', 'Outline', 'each judgment, with its premises indented below it']] as const) {
+      const b = h('button', { 'aria-pressed': String(layout === v), title }, label);
+      b.addEventListener('click', () => { layout = v; try { localStorage.setItem(LAYOUT_KEY, v); } catch {} draw(); });
+      seg.append(b);
+    }
+    tools.replaceChildren(crumbs, seg);
+    body.replaceChildren(layout === 'tree' ? renderGentzen(top, focus) : renderOutline(top, focus, top !== n));
+    view.parentElement?.scrollTo({ left: 0 });
+  };
+  draw();
+  return view;
+}
+
+function ruleLabel(n: ViewNode, onFocus: ((n: ViewNode) => void) | undefined, isTop: boolean): HTMLElement {
+  if (!onFocus || isTop || !n.premises.length) return h('span', { class: 'dt-rule' }, n.rule ?? '');
+  const b = h('button', { class: 'dt-rule focusable', title: 'show only this part of the derivation' }, n.rule ?? '');
+  b.addEventListener('click', (e) => { e.stopPropagation(); onFocus(n); });
+  return b;
+}
+
+/** The usual layout: premises above a bar, the conclusion below, the rule's name on the right. */
+function renderGentzen(n: ViewNode, onFocus?: (n: ViewNode) => void, isTop = true): HTMLElement {
   const el = h('div', { class: `dt ${n.state ?? ''}` });
-  let collapsed = !!n.collapsed;
   const prem = h('div', { class: 'dt-prem' });
   const fill = () => {
     prem.replaceChildren();
-    if (collapsed && n.premises.length) prem.append(h('span', { class: 'dt-more', title: 'show the premises' }, '⋯'));
-    else if (n.premises.length) prem.append(...n.premises.map(renderTree));
+    if (isFolded(n) && n.premises.length) prem.append(h('span', { class: 'dt-more', title: 'show the premises' }, '⋯'));
+    else if (n.premises.length) prem.append(...n.premises.map((p) => renderGentzen(p, onFocus, false)));
     else if (n.side) prem.append(h('span', { class: 'dt-side' }, n.side));
   };
   fill();
-  if (n.rule !== null) {
-    el.append(prem, h('div', { class: 'dt-bar' }), h('span', { class: 'dt-rule' }, n.rule));
-  }
+  if (n.rule !== null) el.append(prem, h('div', { class: 'dt-bar' }), ruleLabel(n, onFocus, isTop));
   const concl = h('div', { class: 'dt-concl' }, n.conclusion);
   if (n.onClick) {
     concl.classList.add('clickable');
@@ -88,10 +142,32 @@ export function renderTree(n: ViewNode): HTMLElement {
   } else if (n.premises.length) {
     concl.classList.add('toggle');
     concl.title = 'click to fold or unfold the premises';
-    concl.addEventListener('click', (e) => { e.stopPropagation(); collapsed = !collapsed; fill(); });
+    concl.addEventListener('click', (e) => { e.stopPropagation(); folded.set(n, !isFolded(n)); fill(); });
   }
   el.append(concl);
   if (n.message) el.append(h('div', { class: 'dt-msg' }, n.message));
+  return el;
+}
+
+/** The outline layout: each judgment on its own line, its premises indented below it. */
+function renderOutline(n: ViewNode, onFocus: (n: ViewNode) => void, isTop = true): HTMLElement {
+  const el = h('div', { class: `dto ${n.state ?? ''}` });
+  const kids = h('div', { class: 'dto-kids' });
+  const tog = h('button', { class: 'dto-tog', 'aria-label': 'fold or unfold the premises' });
+  const fill = () => {
+    const f = isFolded(n);
+    tog.textContent = n.premises.length ? (f ? '▸' : '▾') : '';
+    kids.replaceChildren(...(f ? [] : n.premises.map((p) => renderOutline(p, onFocus, false))));
+  };
+  if (n.premises.length) tog.addEventListener('click', () => { folded.set(n, !isFolded(n)); fill(); });
+  else tog.setAttribute('disabled', '');
+  fill();
+  const row = h('div', { class: 'dto-row' }, tog, h('span', { class: 'dt-concl' }, n.conclusion));
+  if (n.rule !== null) row.append(h('span', { class: 'dto-by' }, 'by '), ruleLabel(n, onFocus, isTop));
+  if (n.side && !n.rule?.includes(n.side)) row.append(h('span', { class: 'dt-side' }, n.side));
+  el.append(row);
+  if (n.message) el.append(h('div', { class: 'dt-msg' }, n.message));
+  el.append(kids);
   return el;
 }
 

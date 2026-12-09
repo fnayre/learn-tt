@@ -124,6 +124,34 @@ hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
 .dt.blocked > .dt-concl .j-type { color: var(--muted); }
 .dt.open > .dt-concl { outline: 1.5px dashed var(--accent); background: var(--surface); }
 .dt.selected > .dt-concl { outline: 2px solid var(--accent); background: var(--accent-soft); }
+/* Big trees: a bar to switch layout and to leave a focused subtree; it stays put while the tree scrolls. */
+.dt-view { display: block; }
+.dt-tools { position: sticky; left: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; font-family: var(--sans); font-size: 0.8rem; max-width: 100%; }
+.dt-crumbs { color: var(--muted); }
+.dt-crumb.here { color: var(--text); font-weight: 600; }
+button.dt-crumb { border: none !important; background: none !important; padding: 0 !important; color: var(--accent) !important; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font: inherit; }
+.dt-seg { display: inline-flex; }
+.dt-seg button { font-size: 0.78rem !important; padding: 0.1rem 0.55rem !important; }
+.dt-seg button:first-child { border-radius: 6px 0 0 6px !important; }
+.dt-seg button:last-child { border-radius: 0 6px 6px 0 !important; margin-left: -1px; }
+.dt-seg button[aria-pressed=true] { background: var(--accent) !important; border-color: var(--accent) !important; color: white !important; }
+.dt-body { display: inline-block; min-width: 100%; text-align: center; }
+button.dt-rule { border: none !important; background: none !important; padding: 0 0.15rem !important; border-radius: 4px !important; cursor: zoom-in; font-family: var(--sans) !important; font-size: 0.72rem !important; font-variant: small-caps !important; color: var(--muted) !important; }
+button.dt-rule:hover { color: var(--accent) !important; background: var(--accent-soft) !important; text-decoration: underline; }
+/* The outline layout: never wider than the panel. */
+.dt-body:has(> .dto) { display: block; text-align: left; }
+.dto-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.4rem; padding: 0.08rem 0; }
+.dto-row > .dt-concl { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.05rem 0.3rem; min-width: 0; }
+.dto-row .dt-rule { margin-left: 0; }
+.dto-by { font-family: var(--sans); font-size: 0.72rem; color: var(--muted); }
+.dto-row .dt-side { font-size: 0.75rem; }
+.dto-row .dt-side::before { content: '('; } .dto-row .dt-side::after { content: ')'; }
+.dto-tog { flex: none; width: 1.2rem; border: none !important; background: none !important; padding: 0 !important; color: var(--muted) !important; cursor: pointer; font-size: 0.75rem !important; }
+.dto-tog:disabled { cursor: default; opacity: 1 !important; }
+.dto-kids { margin-left: 0.55rem; padding-left: 0.9rem; border-left: 1px solid var(--border); }
+.dto > .dt-msg { text-align: left; margin-left: 1.6rem; max-width: none; }
+.dto.error > .dto-row > .dt-concl { background: var(--err-soft); outline: 1px solid color-mix(in srgb, var(--err) 45%, transparent); border-radius: 5px; }
+.dto.blocked > .dto-row .j-type { color: var(--muted); }
 
 .judgment { font-family: var(--mono); font-size: 0.84rem; font-variant-ligatures: none; }
 .j-ctx { color: var(--insight); }
