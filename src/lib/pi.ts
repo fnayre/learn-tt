@@ -26,12 +26,14 @@
 //   let two = succ one                        a definition whose type is synthesized
 //   Vec 2                                     the program's result
 //
-// The checker is λΠ (LF) with natural numbers, booleans, unit, the empty type and Σ:
-// a Π may only range over values (its domain has type Type), never over types; that is the
-// polymorphism of chapter 17. Recursion on numbers and `if` may return types (large
-// elimination), and their result type may depend on the number or boolean they look at when it
-// is a variable (dependent elimination, chapter 19). Types are compared by computing their
-// normal forms (the conversion rule, T-Conv).
+// The checker is a pure type system with natural numbers, booleans, unit, the empty type and Σ,
+// parameterized by a corner of the λ-cube (chapter 17): which of the four Π rules (s1, s2) it has.
+// By default it is λP (λΠ, LF, chapter 16): a Π may only range over values (its domain has type
+// Type), never over types. λC, the Calculus of Constructions, has all four rules; λ* collapses
+// Kind into Type (Type : Type). Recursion on numbers and `if` may return types (large
+// elimination) and their result type may depend on the number or boolean they look at when it is
+// a variable (dependent elimination, chapter 19), in the corners that have types depending on
+// terms. Types are compared by computing their normal forms (the conversion rule, T-Conv).
 
 import { ParseError } from './parser';
 
@@ -369,6 +371,10 @@ export function foldPatterns(defs: { name: string; term: DTerm; type: DTerm | nu
     let nf: DTerm;
     try { nf = normalize(body, env, new Set(params), { n: 20_000 }); } catch { continue; }
     if (nf.tag === 'Var' || nf.tag === 'Base' || nf.tag === 'Sort') continue;
+    // a body that applies a parameter, like f A, would match every application
+    let head: DTerm = nf;
+    while (head.tag === 'App') head = head.fn;
+    if (head.tag === 'Var' && params.includes(head.name)) continue;
     const fv = freeVars(nf);
     if (!params.every((p) => fv.has(p))) continue;
     const body2 = fold(nf, pats, new Set(params));
@@ -912,13 +918,77 @@ export function firstError(d: DDeriv | undefined): DDeriv | null {
 
 export const itemError = (it: DItem) => firstError(it.formation) ?? firstError(it.derivation);
 
-const LAMBDA_PI = 'λΠ only allows a Π over values: the type of its variable must be a type, of type Type. A Π over types or type families is polymorphism, which chapter 17 adds';
+// ---------- the corners of the λ-cube ----------
+
+type SortName = 'Type' | 'Kind';
+
+/** A corner of the λ-cube: which Π rules (s1, s2) the checker has, besides (Type, Type). */
+export interface Corner {
+  name: string;
+  /** (Kind, Type): terms that depend on types, polymorphism. */
+  poly: boolean;
+  /** (Kind, Kind): types that depend on types, type operators. */
+  ops: boolean;
+  /** (Type, Kind): types that depend on terms, type families. */
+  dep: boolean;
+  /** Type : Type, and no Kind: every Π rule, and the logic is inconsistent (λ*). */
+  typeInType?: boolean;
+}
+
+const corner = (name: string, poly: boolean, ops: boolean, dep: boolean, typeInType = false): Corner => ({ name, poly, ops, dep, ...(typeInType ? { typeInType } : {}) });
+/** The eight corners, in the usual order: λ→ λ2 λω̲ λω on the left face, then the same with P. */
+export const CORNERS: readonly Corner[] = [
+  corner('λ→', false, false, false), corner('λ2', true, false, false), corner('λω̲', false, true, false), corner('λω', true, true, false),
+  corner('λP', false, false, true), corner('λP2', true, false, true), corner('λPω̲', false, true, true), corner('λC', true, true, true),
+];
+/** Type : Type. */
+export const STAR: Corner = corner('λ*', true, true, true, true);
+export const LP = CORNERS[4], LC = CORNERS[7];
+export const cornerByName = (name: string): Corner | undefined => [...CORNERS, STAR].find((c) => c.name === name || c.name.normalize('NFD').replace(/\u0332/g, '_') === name);
+
+const RULES: Record<string, { key: 'poly' | 'ops' | 'dep'; what: string }> = {
+  'Kind,Type': { key: 'poly', what: 'polymorphism, a term that depends on a type' },
+  'Kind,Kind': { key: 'ops', what: 'a type operator, a type that depends on a type' },
+  'Type,Kind': { key: 'dep', what: 'a type family, a type that depends on a term' },
+};
+
+/** The corners that have a rule (s1, s2), as text. */
+function cornersWith(key: 'poly' | 'ops' | 'dep'): string {
+  return CORNERS.filter((c) => c[key]).map((c) => c.name).join(', ');
+}
 
 class Checker {
   convs: Conv[] = [];
   item = 0;
   patterns: FoldPattern[] = [];
-  constructor() {}
+  constructor(readonly corner: Corner = LP) {}
+
+  /** Why the corner has no rule (s1, s2), or null if it has it. */
+  private noRule(s1: SortName, s2: SortName): string | null {
+    if (this.corner.typeInType || (s1 === 'Type' && s2 === 'Type')) return null;
+    const r = RULES[`${s1},${s2}`];
+    if (this.corner[r.key]) return null;
+    return `${r.what} needs the rule (${s1}, ${s2}), which ${this.corner.name} doesn't have (${cornersWith(r.key)} do)`;
+  }
+
+  /** Is A a large type, one whose elements are types (A is Type, or a kind)? */
+  private large(ctx: Ctx, A: DTerm): boolean {
+    if (this.corner.typeInType) return false;
+    if (A.tag === 'Sort') return true;
+    return this.quietly(() => this.sortOf(ctx, A).sort) === 'Kind';
+  }
+
+  /** Run a side check whose conversions are not worth listing. */
+  private quietly<T>(f: () => T): T {
+    const n = this.convs.length;
+    try { return f(); } finally { this.convs.length = n; }
+  }
+
+  /** Large elimination computes a type from a term: it needs the rule (Type, Kind). */
+  private largeElim(ctx: Ctx, what: string, A: DTerm): string | null {
+    if (this.corner.dep || !this.large(ctx, A)) return null;
+    return `${what} computes a type from a value: ${RULES['Type,Kind'].what} needs the rule (Type, Kind), which ${this.corner.name} doesn't have (${cornersWith('dep')} do)`;
+  }
 
   show = (t: DTerm) => printD(fold(t, this.patterns));
 
@@ -994,6 +1064,7 @@ class Checker {
     switch (t.tag) {
       case 'Sort':
         if (t.sort === 'Kind') return this.fail(ctx, t, 'T-Type', [], 'Kind has no type');
+        if (this.corner.typeInType) return ok(TYPE, 'T-Type', [], 'Type : Type');
         return ok(KIND, 'T-Type');
       case 'Var': {
         const e = lookup(ctx, t.name);
@@ -1014,22 +1085,28 @@ class Checker {
         const u = this.bindFresh(ctx, t) as typeof t;
         const a = this.sortOf(ctx, u.dom);
         if (!a.sort) return this.fail(ctx, t, rule, [a.d], '');
-        if (a.sort === 'Kind') return this.fail(ctx, t, rule, [a.d], `${printD(u.dom)} is not a type of values (its type is Kind): ${LAMBDA_PI}`);
+        if (t.tag === 'Sigma' && a.sort === 'Kind' && !this.corner.typeInType)
+          return this.fail(ctx, t, rule, [a.d], `${printD(u.dom)} is not a type of values (its type is Kind): a Σ pairs two values. A pair of a type and a value, with fst to get the type back, can't be a Type without making the logic inconsistent: encode ∃ with ∀ instead (chapter 17)`);
         const ctx2 = [...ctx, { name: u.name, type: u.dom, kind: 'var' as const }];
         const b = this.sortOf(ctx2, u.cod);
         if (!b.sort) return this.fail(ctx, t, rule, [a.d, b.d], '');
         if (t.tag === 'Sigma' && b.sort === 'Kind') return this.fail(ctx, t, rule, [a.d, b.d], `${printD(u.cod)} is not a type of values: a Σ pairs two values`);
-        return ok(b.sort === 'Kind' ? KIND : TYPE, rule, [a.d, b.d]);
+        const no = t.tag === 'Pi' ? this.noRule(a.sort, b.sort) : null;
+        if (no) return this.fail(ctx, t, rule, [a.d, b.d], `${printD(t)}: ${no}`);
+        return ok(b.sort === 'Kind' ? KIND : TYPE, rule, [a.d, b.d], t.tag === 'Pi' && !this.corner.typeInType ? `(${a.sort}, ${b.sort})` : undefined);
       }
       case 'Lam': {
         if (!t.ann) return this.fail(ctx, t, 'T-Abs', [], `the type of ${t.name} is unknown: annotate it (\\${t.name}:A. …), or give the definition a type`);
         const u = this.bindFresh(ctx, t) as typeof t;
         const a = this.sortOf(ctx, u.ann!);
         if (!a.sort) return this.fail(ctx, t, 'T-Abs', [a.d], '');
-        if (a.sort === 'Kind') return this.fail(ctx, t, 'T-Abs', [a.d], `${printD(u.ann!)} is not a type of values (its type is Kind): ${LAMBDA_PI}`);
-        const b = this.synth([...ctx, { name: u.name, type: u.ann!, kind: 'var' }], u.body);
+        const ctx2: Ctx = [...ctx, { name: u.name, type: u.ann!, kind: 'var' }];
+        const b = this.synth(ctx2, u.body);
         if (!b.type) return this.fail(ctx, t, 'T-Abs', [a.d, b], '');
         if (b.type.tag === 'Sort' && b.type.sort === 'Kind') return this.fail(ctx, t, 'T-Abs', [a.d, b], `the body ${printD(u.body)} has type Kind, and Kind has no type: a function can't return Type itself`);
+        const s2 = this.quietly(() => this.sortOf(ctx2, b.type!).sort);
+        const no = s2 && this.noRule(a.sort, s2);
+        if (no) return this.fail(ctx, t, 'T-Abs', [a.d, b], `${printD(t)} has type ${this.show(pi(u.name, u.ann!, b.type))}: ${no}`);
         return { ctx, term: u, type: pi(u.name, u.ann!, b.type), rule: 'T-Abs', premises: [a.d, b] };
       }
       case 'App': {
@@ -1068,6 +1145,8 @@ class Checker {
         if (!a.type) return this.fail(ctx, t, 'T-If', [c, a], '');
         const b = this.check(ctx, t.else, a.type);
         if (!b.type) return this.fail(ctx, t, 'T-If', [c, a, b], '');
+        const le = this.largeElim(ctx, 'this if', a.type);
+        if (le) return this.fail(ctx, t, 'T-If', [c, a, b], le);
         return ok(a.type, 'T-If', [c, a, b]);
       }
       case 'NatRec': {
@@ -1080,6 +1159,8 @@ class Checker {
         const ctx2: Ctx = [...ctx, { name: u.k, type: NAT, kind: 'var' }, { name: u.r, type: A, kind: 'var' }];
         const b = this.check(ctx2, u.succ, A);
         if (!b.type) return this.fail(ctx, t, 'T-NatRec', [s, z, b], '');
+        const le = this.largeElim(ctx, 'this natrec', A);
+        if (le) return this.fail(ctx, t, 'T-NatRec', [s, z, b], le);
         return { ctx, term: u, type: A, rule: 'T-NatRec', premises: [s, z, b] };
       }
       case 'Absurd':
@@ -1110,7 +1191,9 @@ class Checker {
           const a = this.sortOf(ctx, u.ann);
           prem.push(a.d);
           if (!a.sort) return this.fail(ctx, t, 'T-Abs', prem, '');
-          if (!convertible(u.ann, P.dom, defsOf(ctx))) return this.fail(ctx, t, 'T-Abs', prem, `the parameter ${u.name} is annotated with ${this.show(u.ann)}, but the type says ${this.show(P.dom)}`);
+          let same = false;
+          try { same = convertible(u.ann, P.dom, defsOf(ctx)); } catch (e) { if (!(e instanceof NormalizeError)) throw e; }
+          if (!same) return this.fail(ctx, t, 'T-Abs', prem, `the parameter ${u.name} is annotated with ${this.show(u.ann)}, but the type says ${this.show(P.dom)}`);
         }
         const b = this.check([...ctx, { name: u.name, type: P.dom, kind: 'var' }], u.body, subst(P.cod, P.name, dv(u.name)));
         if (!b.type) return this.fail(ctx, u, 'T-Abs', [...prem, b], '');
@@ -1130,7 +1213,9 @@ class Checker {
         const c = this.check(ctx, t.cond, BOOL);
         if (!c.type) return this.fail(ctx, t, 'T-If', [c], '');
         // dependent: when the condition is a variable, each branch knows its value
-        const x = t.cond.tag === 'Var' && lookup(ctx, t.cond.name)?.kind === 'var' && occurs(t.cond.name, A) ? t.cond.name : null;
+        const le = this.largeElim(ctx, 'this if', A);
+        if (le) return this.fail(ctx, t, 'T-If', [c], le);
+        const x = this.corner.dep && t.cond.tag === 'Var' && lookup(ctx, t.cond.name)?.kind === 'var' && occurs(t.cond.name, A) ? t.cond.name : null;
         const rule = x ? 'T-IfDep' : 'T-If';
         const a = this.check(ctx, t.then, x ? subst(A, x, { tag: 'True' }) : A);
         if (!a.type) return this.fail(ctx, t, rule, [c, a], '');
@@ -1142,7 +1227,9 @@ class Checker {
         const s = this.check(ctx, t.scrut, NAT);
         if (!s.type) return this.fail(ctx, t, 'T-NatRec', [s], '');
         // dependent (induction): when the number is a variable n, the result type may mention it
-        const x = t.scrut.tag === 'Var' && lookup(ctx, t.scrut.name)?.kind === 'var' && occurs(t.scrut.name, A) ? t.scrut.name : null;
+        const le = this.largeElim(ctx, 'this natrec', A);
+        if (le) return this.fail(ctx, t, 'T-NatRec', [s], le);
+        const x = this.corner.dep && t.scrut.tag === 'Var' && lookup(ctx, t.scrut.name)?.kind === 'var' && occurs(t.scrut.name, A) ? t.scrut.name : null;
         const rule = x ? 'T-NatInd' : 'T-NatRec';
         const u = this.bindFresh(ctx, t, [A]) as typeof t;
         const at = (n: DTerm) => x ? subst(A, x, n) : A;
@@ -1166,9 +1253,9 @@ class Checker {
   }
 }
 
-/** Check a program, item by item. */
-export function checkPi(prog: DProgram): PiResult {
-  const c = new Checker();
+/** Check a program, item by item, in a corner of the λ-cube (λP by default). */
+export function checkPi(prog: DProgram, corner: Corner = LP): PiResult {
+  const c = new Checker(corner);
   const items: DItem[] = [];
   let ctx: Ctx = [];
   const defsSoFar: { name: string; term: DTerm; type: DTerm | null }[] = [];
@@ -1210,7 +1297,7 @@ export function checkPi(prog: DProgram): PiResult {
 }
 
 /** Parse and check; throws on a syntax error. */
-export const checkPiSource = (src: string) => checkPi(parsePi(src));
+export const checkPiSource = (src: string, corner: Corner = LP) => checkPi(parsePi(src), corner);
 
 /** The main expression's normal-order trace, in the context of the program's definitions. */
 export function runMain(prog: DProgram, res: PiResult, max = 3000) {

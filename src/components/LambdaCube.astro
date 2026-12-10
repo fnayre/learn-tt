@@ -4,8 +4,11 @@ interface Props {
   caption?: string;
   /** Chapter 16 on: also highlight λP, and the edge from λ→ to it. */
   dependent?: boolean;
+  /** Chapter 17 on: every corner is covered, up to λC. */
+  all?: boolean;
 }
-const { caption, dependent = false } = Astro.props;
+const { caption, all = false } = Astro.props;
+const dependent = all || Astro.props.dependent;
 
 // Front face at (x, y); the back face is shifted by (dx, dy).
 const dx = 110, dy = -80;
@@ -26,7 +29,9 @@ const edges: [K, K, 'seen' | 'hidden' | 'path'][] = [
   ['fw', 'coc', 'seen'], ['lpwu', 'coc', 'seen'], ['wu', 'lpwu', 'hidden'], ['wu', 'fw', 'hidden'],
   ['f', 'fw', 'path'], ['lp2', 'coc', 'seen'], ['lp', 'lpwu', 'seen'], ['stlc', 'wu', 'hidden'],
 ];
-const covered: K[] = dependent ? ['stlc', 'f', 'fw', 'lp'] : ['stlc', 'f', 'fw'];
+if (all) for (const e of edges) if (e[2] === 'seen') e[2] = 'path';
+const covered: K[] = all ? (Object.keys(P) as K[]) : dependent ? ['stlc', 'f', 'fw', 'lp'] : ['stlc', 'f', 'fw'];
+const on = (k: K) => covered.includes(k) ? 'on' : '';
 ---
 <figure class="pg-figure lambda-cube">
   <svg viewBox="0 0 600 420" role="img" aria-labelledby="lc-title lc-desc">
@@ -55,16 +60,16 @@ const covered: K[] = dependent ? ['stlc', 'f', 'fw', 'lp'] : ['stlc', 'f', 'fw']
       <text x={P.fw[0]} y={P.fw[1] - 30} text-anchor="middle" class="on">λω</text>
       <text x={P.fw[0]} y={P.fw[1] - 13} text-anchor="middle" class="sub">Fω · ch. 12</text>
 
-      <text x={P.wu[0] + 10} y={P.wu[1] - 10}>λ<tspan text-decoration="underline">ω</tspan></text>
+      <text x={P.wu[0] + 10} y={P.wu[1] - 10} class={on('wu')}>λ<tspan text-decoration="underline">ω</tspan></text>
 
       <text x={P.lp[0]} y={P.lp[1] + 26} text-anchor="middle" class={dependent ? 'on' : ''}>λP</text>
       <text x={P.lp[0]} y={P.lp[1] + 42} text-anchor="middle" class="sub">{dependent ? 'λΠ, LF · ch. 16' : 'LF · Part V'}</text>
 
-      <text x={P.lp2[0] - 12} y={P.lp2[1] + 22} text-anchor="end">λP2</text>
+      <text x={P.lp2[0] - 12} y={P.lp2[1] + 22} text-anchor="end" class={on('lp2')}>λP2</text>
 
-      <text x={P.lpwu[0] + 12} y={P.lpwu[1] + 6}>λP<tspan text-decoration="underline">ω</tspan></text>
+      <text x={P.lpwu[0] + 12} y={P.lpwu[1] + 6} class={on('lpwu')}>λP<tspan text-decoration="underline">ω</tspan></text>
 
-      <text x={P.coc[0]} y={P.coc[1] - 30} text-anchor="middle">λC</text>
+      <text x={P.coc[0]} y={P.coc[1] - 30} text-anchor="middle" class={on('coc')}>λC</text>
       <text x={P.coc[0]} y={P.coc[1] - 13} text-anchor="middle" class="sub">CoC · ch. 17</text>
     </g>
 

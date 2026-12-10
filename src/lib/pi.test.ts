@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEP_EXAMPLES, depExampleById } from './examples';
 import {
-  type DDeriv, checkPi, checkPiSource, convertible, fold, itemError, normalize, parsePi, parsePiTerm, printD, runMain,
+  type DDeriv, checkPi, checkPiSource, cornerByName, convertible, fold, itemError, normalize, parsePi, parsePiTerm, printD, runMain,
 } from './pi';
 
 const typeOf = (src: string) => {
@@ -88,7 +88,7 @@ describe('chapter 16: λΠ', () => {
 
   it('the examples check as intended, and compute', () => {
     for (const e of DEP_EXAMPLES) {
-      const r = checkPiSource(e.source);
+      const r = checkPiSource(e.source, cornerByName(e.corner ?? 'λP'));
       const ok = r.items.every((it) => it.type);
       expect(ok, `${e.id}: ${r.items.map((it) => itemError(it)?.error).filter(Boolean).join('; ')}`).toBe(!e.id.endsWith('-bad'));
     }
@@ -110,8 +110,8 @@ describe('chapter 16: λΠ', () => {
   });
 
   it('λΠ: no Π over types', () => {
-    expect(typeOf(depExampleById('pi-poly-bad')!.source)).toMatch(/^error: Type is not a type of values \(its type is Kind\): λΠ only allows a Π over values/);
-    expect(typeOf('postulate P : Nat -> Type\nlet f : (Q : Nat -> Type) -> Nat = \\Q. 0')).toMatch(/λΠ only allows/);
+    expect(typeOf(depExampleById('pi-poly-bad')!.source)).toMatch(/^error: \(A : Type\) → A → A: polymorphism, a term that depends on a type needs the rule \(Kind, Type\), which λP doesn.t have/);
+    expect(typeOf('postulate P : Nat -> Type\nlet f : (Q : Nat -> Type) -> Nat = \\Q. 0')).toMatch(/rule \(Kind, Type\), which λP/);
     expect(typeOf('let f (n : Nat) : Type = n')).toMatch(/^error: n has type Nat, but it should have type Type/);
     expect(typeOf('let x : 3 = 3')).toBe('error: 3 is not a type: it is a term of type Nat');
     expect(typeOf('\\x. x')).toMatch(/type of x is unknown/);

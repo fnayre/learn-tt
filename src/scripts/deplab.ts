@@ -4,15 +4,17 @@
 
 import { DEP_EXAMPLES, depExampleById, type DepExample } from '../lib/examples';
 import {
-  type Conv, type DDeriv, type DProgram, type DStep, type DTerm, type PiResult, PI_KEYWORDS, checkPi, defsOf, firstError,
-  fold, itemError, normalize, printCtx, printD, printMarked, runMain, stuckAt, trace, tryParsePi,
+  type Conv, type Corner, type DDeriv, type DProgram, type DStep, type DTerm, type PiResult, CORNERS, LP, PI_KEYWORDS, STAR, checkPi,
+  cornerByName, defsOf, firstError, fold, freeVars, itemError, normalize, printCtx, printD, printMarked, runMain, stuckAt, trace, tryParsePi,
 } from '../lib/pi';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { type ViewNode, renderTree } from './tree';
 
-type Tab = 'types' | 'tree' | 'conv' | 'run';
-const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run' };
+type Tab = 'types' | 'tree' | 'conv' | 'run' | 'cube';
+const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run', cube: 'Cube' };
+const ALL_CORNERS = [...CORNERS, STAR];
+const cornerOf = (e: DepExample) => cornerByName(e.corner ?? 'λP') ?? LP;
 const TYPE_WORDS = new Set(['Type', 'Nat', 'Bool', 'Unit', 'Empty']);
 const SPEC = { keywords: PI_KEYWORDS, isType: (w: string) => TYPE_WORDS.has(w) || /^[A-Z]/.test(w) };
 const SHOWN_STEPS = 400;
@@ -34,6 +36,8 @@ class DepLab extends HTMLElement {
   private res: PiResult | null = null;
   private treeItem = -1;
   private convPick = -1;
+  private corner: Corner = LP;
+  private cornerSelect: HTMLSelectElement | null = null;
   private timer: number | undefined;
   private tabBar!: HTMLElement;
   private controls!: HTMLElement;
@@ -51,7 +55,26 @@ class DepLab extends HTMLElement {
     for (const e of this.examples) select.append(h('option', { value: e.id }, e.title));
     if (this.examples.length < 2) select.hidden = true;
     select.value = first.id;
-    select.addEventListener('change', () => { this.editor.setDoc(depExampleById(select.value)!.source); this.treeItem = -1; this.analyze(); });
+    this.corner = cornerOf(first);
+    select.addEventListener('change', () => {
+      const e = depExampleById(select.value)!;
+      this.corner = cornerOf(e);
+      if (this.cornerSelect) this.cornerSelect.value = this.corner.name;
+      this.editor.setDoc(e.source);
+      this.treeItem = -1;
+      this.analyze();
+    });
+
+    // the corner of the λ-cube to check in (chapter 17 on)
+    const toolbar = h('div', { class: 'toolbar' }, select);
+    if (this.dataset.corners !== undefined || this.tabs.includes('cube') || this.examples.some((e) => e.corner)) {
+      const cs = h('select', { 'aria-label': 'Corner of the λ-cube' }) as HTMLSelectElement;
+      for (const c of ALL_CORNERS) cs.append(h('option', { value: c.name }, c.typeInType ? `${c.name} (Type : Type)` : c.name));
+      cs.value = this.corner.name;
+      cs.addEventListener('change', () => this.setCorner(cornerByName(cs.value)!));
+      this.cornerSelect = cs;
+      toolbar.append(h('label', { class: 'corner-pick' }, 'Check in ', cs));
+    }
 
     this.tabBar = h('div', { class: 'tabs', role: 'tablist' });
     for (const t of this.tabs) {
@@ -63,11 +86,18 @@ class DepLab extends HTMLElement {
     const editorBox = h('div', { class: 'editor' });
     this.controls = h('div', { class: 'controls' });
     this.panel = h('div', { class: 'panel' });
-    this.replaceChildren(h('div', { class: 'toolbar' }, select, this.tabBar), editorBox, this.controls, this.panel);
+    toolbar.append(this.tabBar);
+    this.replaceChildren(toolbar, editorBox, this.controls, this.panel);
     this.editor = createEditor(editorBox, first.source, () => {
       clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.analyze(), 350);
     }, { spec: SPEC });
+    this.analyze();
+  }
+
+  private setCorner(c: Corner) {
+    this.corner = c;
+    if (this.cornerSelect) this.cornerSelect.value = c.name;
     this.analyze();
   }
 
@@ -83,7 +113,7 @@ class DepLab extends HTMLElement {
       this.editor.decorate(new Map([[parsed.error.line, { text: parsed.error.message, cls: 'bad' }]]), new Map([[parsed.error.line, 'cm-line-error']]));
     } else {
       this.program = parsed.program;
-      this.res = checkPi(parsed.program);
+      this.res = checkPi(parsed.program, this.corner);
       const ann = new Map<number, Annotation>(), lines = new Map<number, string>();
       for (const it of this.res.items) {
         if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.show(it.type)}`, cls: 'good' });
@@ -111,6 +141,7 @@ class DepLab extends HTMLElement {
       case 'tree': return this.renderTree();
       case 'conv': return this.renderConv();
       case 'run': return this.renderRun();
+      case 'cube': return this.renderCube();
     }
   }
 
@@ -127,7 +158,8 @@ class DepLab extends HTMLElement {
   private renderTypes() {
     const res = this.res!;
     const ok = res.items.every((it) => it.type);
-    this.panel.append(h('p', { class: `status ${ok ? 'good' : 'bad'}` }, ok ? 'Well typed' : 'Ill typed'));
+    const where = this.cornerSelect ? ` in ${this.corner.name}` : '';
+    this.panel.append(h('p', { class: `status ${ok ? 'good' : 'bad'}` }, ok ? `Well typed${where}` : `Ill typed${where}`));
     const list = h('ul', { class: 'types-list' });
     for (const [i, it] of res.items.entries()) {
       const li = h('li', {}, h('span', { class: 'ln' }, `line ${it.line}`), ' ', h('strong', {}, it.name ?? 'the result'), ' ');
@@ -136,7 +168,7 @@ class DepLab extends HTMLElement {
         const c = this.computed(it.type);
         if (c) li.append(h('span', { class: 'muted' }, ', which computes to '), h('code', { class: 'j-type' }, c));
         if (it.kind === 'postulate') li.append(h('span', { class: 'muted' }, ' (postulated)'));
-        else if (it.type.tag === 'Sort' || (it.type.tag === 'Pi' && finalSort(it.type))) li.append(h('span', { class: 'muted' }, it.type.tag === 'Sort' ? ' (a type)' : ' (a type family)'));
+        else if (it.type.tag === 'Sort' || (it.type.tag === 'Pi' && finalSort(it.type))) li.append(h('span', { class: 'muted' }, ` (${whatReturnsType(it.type)})`));
       } else li.append(h('span', { class: 'bad' }, itemError(it)?.error ?? 'type error'));
       if (this.tabs.includes('tree') && (it.derivation || it.formation)) {
         const b = h('button', { class: 'linkish' }, 'derivation');
@@ -202,7 +234,7 @@ class DepLab extends HTMLElement {
       this.panel.append(box);
     }
     if (it.derivation) this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(this.view(it.derivation))));
-    this.panel.append(h('p', { class: 'hint' }, 'Γ lists the variables bound by λ and by natrec; definitions and postulates are part of the context too, but are not shown. T-Conv marks each place where a term is used at a type written differently from its own: the premise ≡ says the two types compute to the same normal form. With T-App, the side [x := u] is the substitution in the result type. Click a judgment to fold it.'));
+    this.panel.append(h('p', { class: 'hint' }, 'Γ lists the variables bound by λ and by natrec; definitions and postulates are part of the context too, but are not shown. T-Conv marks each place where a term is used at a type written differently from its own: the premise ≡ says the two types compute to the same normal form. With T-App, the side [x := u] is the substitution in the result type.' + (this.cornerSelect ? ' With T-Pi, the side (s₁, s₂) names the rule used: the sort of the domain, and the sort of the body.' : '') + ' Click a judgment to fold it.'));
   }
 
   // ---------- Conversion ----------
@@ -293,9 +325,62 @@ class DepLab extends HTMLElement {
       h('summary', {}, `Trace (${r.steps.length} step${r.steps.length === 1 ? '' : 's'})`), this.stepList(main, r.steps, r.done)));
     this.panel.append(h('p', { class: 'hint' }, 'Normal order: the leftmost, outermost redex first, inside λs too. δ unfolds a definition, β applies a λ, and E-NatRecS turns natrec (succ k) into the succ case, with r bound to the recursion on k.'));
   }
+  // ---------- Cube ----------
+
+  private renderCube() {
+    const prog = this.program!;
+    const results = ALL_CORNERS.map((c) => checkPi(prog, c));
+    const yes = (b: boolean | undefined) => b ? h('span', { class: 'good' }, '✓') : h('span', { class: 'muted' }, '·');
+    const table = h('table', { class: 'cube-table' });
+    const head = h('tr', {}, h('th', {}, ''));
+    for (const c of ALL_CORNERS) {
+      const b = h('button', { class: `linkish${c === this.corner ? ' on' : ''}`, title: `Check in ${c.name}` }, c.name);
+      b.addEventListener('click', () => this.setCorner(c));
+      head.append(h('th', { class: c === this.corner ? 'cur' : '' }, b));
+    }
+    table.append(h('thead', {}, head));
+    const body = h('tbody', {});
+    const rule = (label: string, f: (c: Corner) => boolean | undefined) => {
+      const tr = h('tr', { class: 'rules' }, h('th', {}, label));
+      for (const c of ALL_CORNERS) tr.append(h('td', { class: c === this.corner ? 'cur' : '' }, yes(f(c))));
+      body.append(tr);
+    };
+    rule('(Type, Type)', () => true);
+    rule('(Kind, Type)  terms on types', (c) => c.poly);
+    rule('(Kind, Kind)  types on types', (c) => c.ops);
+    rule('(Type, Kind)  types on terms', (c) => c.dep);
+    rule('Type : Type', (c) => c.typeInType);
+    for (const [i, it] of prog.items.entries()) {
+      const tr = h('tr', { class: i === 0 ? 'first-item' : '' }, h('th', {}, h('code', {}, it.name ?? 'the result')));
+      // the definitions an item uses: a ✗ there makes this one fail too
+      const src = prog.items[i];
+      const uses = new Set<string>();
+      for (const t of [src.type, src.term]) if (t) freeVars(t, uses);
+      for (const [k, c] of ALL_CORNERS.entries()) {
+        const r = results[k].items[i];
+        const failedDep = prog.items.slice(0, i).find((o, j) => o.name && uses.has(o.name) && !results[k].items[j].type);
+        let cell: HTMLElement;
+        if (r.type && !failedDep) cell = h('span', { class: 'good' }, '✓');
+        else if (failedDep) cell = h('span', { class: 'muted', title: `uses ${failedDep.name}, which ${c.name} rejects` }, '–');
+        else cell = h('span', { class: 'bad', title: itemError(r)?.error ?? 'type error' }, '✗');
+        tr.append(h('td', { class: c === this.corner ? 'cur' : '' }, cell));
+      }
+      body.append(tr);
+    }
+    table.append(body);
+    this.panel.append(h('div', { class: 'cube-scroll' }, table));
+    this.panel.append(h('p', { class: 'hint' }, 'The program checked in each corner of the λ-cube, and in λ*, where Type : Type. The first rows say which Π rules (s₁, s₂) each system has: a Π whose variable has sort s₁ and whose body has sort s₂. Then ✓: the item is accepted; ✗: it is rejected (hover to see why); –: it uses an item that this system rejects. Click a system\'s name to check the program in it.'));
+  }
 }
 
 const clip = (s: string) => s.length > 60 ? s.slice(0, 57) + '…' : s;
+/** A type, a type operator (from types to a type), or a type family (from values, and maybe types, to a type). */
+function whatReturnsType(T: DTerm): string {
+  if (T.tag === 'Sort') return 'a type';
+  const doms: DTerm[] = [];
+  while (T.tag === 'Pi') { doms.push(T.dom); T = T.cod; }
+  return doms.every((d) => d.tag === 'Sort' || finalSort(d)) ? 'a type operator' : 'a type family';
+}
 function finalSort(T: DTerm): boolean {
   while (T.tag === 'Pi') T = T.cod;
   return T.tag === 'Sort';

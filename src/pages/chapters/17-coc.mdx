@@ -1,0 +1,419 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 17-coc
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import DepLab from '../../components/DepLab.astro';
+import Proof from '../../components/Proof.astro';
+import LambdaCube from '../../components/LambdaCube.astro';
+
+Chapter 16 ended on a program it couldn't type:
+
+```
+let id (A : Type) (x : A) : A = x
+```
+
+The type of `id`, $(A : \mathsf{Type}) \to A \to A$, is a Π whose variable ranges over types. That's System F's polymorphism, written in the syntax of dependent types. λΠ forbids it with a single check in a single rule. Remove that check and you get more than polymorphism: type operators come back too (chapter 12), and they combine with type families and polymorphism in every possible way. The result is the **Calculus of Constructions** (CoC), introduced by Thierry Coquand and Gérard Huet in 1985. It is the top corner of the λ-cube, and the starting point of the Rocq prover (formerly called Coq) and of Lean.
+
+This chapter does four things:
+
+1. It shows that the eight systems of the λ-cube are **one type system with one parameter**: which kinds of Π types are allowed. The Lab can check a program in each of the eight.
+2. It walks up to the top corner, λC, and looks at what it can do that no lower corner can: name polymorphic data types, quantify over properties, define equality and induction as ordinary functions.
+3. It shows what λC still can't do. Its encodings of data have no induction principle. This limit explains why Rocq, Agda and Lean have inductive types built in (chapter 19).
+4. It tries the obvious simplification, making $\mathsf{Type}$ a type, and explains why that breaks everything.
+
+## Four kinds of functions
+
+In chapter 16, every term had a type, and the types were sorted in levels. With polymorphism and type operators, a level appears between types and $\mathsf{Kind}$:
+
+| Level | Examples | Their type |
+|-------|----------|------------|
+| values | `3`, `\x. succ x`, `id` | `Nat`, `Nat → Nat`, `(A : Type) → A → A` |
+| types | `Nat`, `Nat → Nat`, `(A : Type) → A → A` | `Type` |
+| type operators and families | `Type`, `Vec`, `\A. A × A`, `Type → Type` | `Kind` |
+
+The first column of each row has the type in the last column, and the last column of a row is in the first column of the row below. Values have types, and types have type $\mathsf{Type}$. Things like $\mathsf{Type}$, $\mathsf{Nat} \to \mathsf{Type}$ and $\mathsf{Type} \to \mathsf{Type}$ have type $\mathsf{Kind}$: they are the **kinds** of chapter 12, written in the common syntax. $\mathsf{Type}$ is the kind $*$ of chapter 12, and $\mathsf{Type} \to \mathsf{Type}$ is $* \Rightarrow *$. $\mathsf{Type}$ and $\mathsf{Kind}$ are the two **sorts**. Every type has a sort as its type: it's a $\mathsf{Type}$ when its elements are values, and a $\mathsf{Kind}$ when its elements are types or type operators.
+
+A function $\lambda x{:}A.\ t$ takes an argument $x$ whose type $A$ has some sort $s_1$, and returns a $t$ whose type $B$ has some sort $s_2$. Each of $s_1$ and $s_2$ is $\mathsf{Type}$ or $\mathsf{Kind}$, so there are exactly four kinds of functions:
+
+| $(s_1, s_2)$ | takes | returns | example | its type |
+|---|---|---|---|---|
+| $(\mathsf{Type}, \mathsf{Type})$ | a value | a value | `\x:Nat. succ x` | `Nat → Nat` |
+| $(\mathsf{Kind}, \mathsf{Type})$ | a type | a value | `\A:Type. \x:A. x` | `(A : Type) → A → A` |
+| $(\mathsf{Kind}, \mathsf{Kind})$ | a type | a type | `\A:Type. A × A` | `Type → Type` |
+| $(\mathsf{Type}, \mathsf{Kind})$ | a value | a type | `\n:Nat. Vec n` | `Nat → Type` |
+
+These are the four dependencies of chapter 12: terms on terms, terms on types, types on types, types on terms. In the earlier chapters, each was a different construct with its own syntax: $\lambda x.\ t$, $\Lambda X.\ t$, $\lambda X{::}K.\ T$, and type families. Now they are all the same $\lambda$. Type abstraction $\Lambda X.\ t$ is $\lambda X{:}\mathsf{Type}.\ t$, and type application `id [Nat]` is just application, `id Nat`. The only difference between the four is the sorts.
+
+## One rule for the whole cube
+
+Since the four kinds of functions differ only by their sorts, one rule can describe all four, with the sorts as parameters. This is the rule for Π types, $\textsf{T-Pi}_{(s_1, s_2)}$:
+
+$$
+\textsf{T-Pi}_{(s_1, s_2)}\ \dfrac{\Gamma \vdash A : s_1 \qquad \Gamma, x : A \vdash B : s_2}{\Gamma \vdash (x : A) \to B : s_2}
+$$
+
+A type system of the cube is defined by the set of pairs $(s_1, s_2)$ for which it has this rule. All of them have $(\mathsf{Type}, \mathsf{Type})$: functions from values to values. Each of the other three pairs can be added or not, independently, which makes $2^3 = 8$ systems:
+
+| system | $(\mathsf{Kind}, \mathsf{Type})$<br/>polymorphism | $(\mathsf{Kind}, \mathsf{Kind})$<br/>type operators | $(\mathsf{Type}, \mathsf{Kind})$<br/>type families | |
+|---|:-:|:-:|:-:|---|
+| λ→ | | | | STLC, chapter 3 |
+| λ2 | ✓ | | | System F, chapter 9 |
+| λω̲ | | ✓ | | type operators without polymorphism |
+| λω | ✓ | ✓ | | Fω, chapter 12 |
+| λP | | | ✓ | LF, λΠ, chapter 16 |
+| λP2 | ✓ | | ✓ | |
+| λPω̲ | | ✓ | ✓ | |
+| λC | ✓ | ✓ | ✓ | the Calculus of Constructions |
+
+The rule that limits a λ is the same: a function $\lambda x{:}A.\ t$ is only allowed if its type, the Π, is. Nothing else changes from one corner to the next. The rules for variables, application and conversion are the same in all eight.
+
+The program below has one definition for each kind of function, and two that need several. Open the **Cube** tab: it checks the program in each of the eight systems, and marks what each one accepts.
+
+<DepLab tabs="cube,types,tree,run" example="coc-tour" />
+
+Read the table one line at a time.
+
+- `twice` is accepted everywhere: it only uses $(\mathsf{Type}, \mathsf{Type})$.
+- `id` takes a type. Its type is a Π over $\mathsf{Type}$, whose sort is $\mathsf{Kind}$, so it needs $(\mathsf{Kind}, \mathsf{Type})$: the four corners on the top face of the cube.
+- `Pair` takes a type and returns a type: $(\mathsf{Kind}, \mathsf{Kind})$, the back face.
+- `Vec` takes a number and returns a type: $(\mathsf{Type}, \mathsf{Kind})$, the right face. Its `natrec` computes a type from a number, which is also a type that depends on a term. So the checker only allows it in the corners with $(\mathsf{Type}, \mathsf{Kind})$.
+- `VecOf A n`, vectors of length $n$ whose elements have type $A$, takes a type and a number. Its type, $\mathsf{Type} \to \mathsf{Nat} \to \mathsf{Type}$, has two Πs: the outer one is a $(\mathsf{Kind}, \mathsf{Kind})$, the inner one a $(\mathsf{Type}, \mathsf{Kind})$. Only λPω̲ and λC have both.
+- `map` is polymorphic in `A` and `B`, and uses `VecOf`. It needs all three rules: only λC accepts it.
+
+A dash means that the item uses a definition the corner rejected, so its own verdict doesn't say much. Hover over a ✗ to see which rule was missing. Then pick λP in the menu: the Types tab shows the same errors as the editor, and you can try to change the program to fit. Finally, the Derivation tab writes the pair $(s_1, s_2)$ next to each T-Pi: open the "declared type is well formed" box of `map` to see the three kinds of Π it is made of.
+
+<Insight title="Pure type systems">
+The cube is a special case of a more general recipe, the **pure type systems** of Stefano Berardi and Jan Terlouw (1988–89). A pure type system is given by three sets:
+
+- the **sorts** $S$, here $\{\mathsf{Type}, \mathsf{Kind}\}$;
+- the **axioms** $A$, which sort has which sort as its type, here $\mathsf{Type} : \mathsf{Kind}$;
+- the **rules** $R$, the pairs $(s_1, s_2)$ for which T-Pi applies.
+
+The typing rules are the same for every pure type system, and are written once. Changing the three sets gives the cube, but also systems with more sorts, like the universes of Agda and Lean at the end of this chapter, or with fewer, like $\lambda{*}$. Facts can be proved once for all pure type systems: for example, that types are preserved by computation, or that every term has a unique type up to conversion when the axioms and rules are functions.
+</Insight>
+
+The cube has a precise shape: each edge adds one rule. Going up adds polymorphism, going back adds type operators, going right adds type families. Every corner contains the corners below, behind and to the left of it: a program accepted in λ2 is accepted in λP2 and λC. The top corner, at the back on the right, has everything.
+
+<LambdaCube all caption="The λ-cube, all of it. Each corner is one set of Π rules; λC, at the top, has all four. The two corners that chapters 3 to 16 never visited are λP2, where id and Vec live together, and λPω̲, where VecOf first fits." />
+
+## The Calculus of Constructions
+
+Here are all the typing rules of λC. There are six.
+
+$$
+\textsf{T-Type}\ \dfrac{}{\vdash \mathsf{Type} : \mathsf{Kind}}
+\qquad
+\textsf{T-Var}\ \dfrac{x : A \in \Gamma}{\Gamma \vdash x : A}
+\qquad
+\textsf{T-Pi}_{(s_1, s_2)}\ \dfrac{\Gamma \vdash A : s_1 \qquad \Gamma, x : A \vdash B : s_2}{\Gamma \vdash (x : A) \to B : s_2}
+$$
+
+$$
+\textsf{T-Abs}\ \dfrac{\Gamma, x : A \vdash t : B \qquad \Gamma \vdash (x : A) \to B : s}{\Gamma \vdash \lambda x{:}A.\ t : (x : A) \to B}
+\qquad
+\textsf{T-App}\ \dfrac{\Gamma \vdash t : (x : A) \to B \qquad \Gamma \vdash u : A}{\Gamma \vdash t\ u : [x := u]\,B}
+\qquad
+\textsf{T-Conv}\ \dfrac{\Gamma \vdash t : A \qquad A \equiv B \qquad \Gamma \vdash B : s}{\Gamma \vdash t : B}
+$$
+
+with $s_1$ and $s_2$ any two sorts. (A full presentation also says when a context is well formed, and has a weakening rule; the checker builds contexts by checking each type before adding it, which amounts to the same.)
+
+That's the whole system. There are no numbers, no booleans, no pairs, no `if` and no `natrec`: pure λC has only λ, application, Π, variables and the two sorts. The Lab keeps the extras of chapter 16 (`Nat`, `Bool`, Σ, `natrec`…) because they are convenient, but this chapter shows that λC doesn't need them: it can define data and logic from Π alone. That was the point of Coquand and Huet's design. A proof assistant built on a small core is easier to trust: if the checker of six rules is correct, every proof it accepts is correct, whatever the size of the library built on top.
+
+Compared with the rules of chapter 16, two things changed:
+
+- T-Pi now allows any pair of sorts. In chapter 16, the domain $A$ had to be a $\mathsf{Type}$.
+- T-Abs has a second premise: the Π type of the function must be well formed, so that a λ is only allowed when its type is. In chapter 16, this was automatic.
+
+Everything else, from the conversion rule to the substitution in T-App, works unchanged. The type checker of chapter 16 becomes a checker for λC when one test is removed.
+
+## A type that contains itself
+
+The sort of a Π is the sort of its body, $s_2$. So the type of `id`,
+
+$$
+(A : \mathsf{Type}) \to A \to A
+$$
+
+has sort $\mathsf{Type}$, because its body $A \to A$ is a $\mathsf{Type}$. It is a type like $\mathsf{Nat}$. It quantifies over all types, including itself. So `id` can be applied to its own type, and then to itself:
+
+<DepLab tabs="types,tree,run" example="coc-poly" />
+
+`Id : Type` in the program is a definition of a type that quantifies over every type, `Id` included. Chapter 9 called this **impredicativity**, a word from logic for a definition that quantifies over a collection that contains the thing being defined. In `id Id id`, `id` is instantiated at the type `Id`, which is the type of `id` itself. In the Derivation tab, T-App substitutes `Id` for `A`, so `id Id` has type `Id → Id`, and then `id` is an `Id`.
+
+Could $(A : \mathsf{Type}) \to A \to A$ have sort $\mathsf{Kind}$ instead? That would be the **predicative** choice: a type that quantifies over all types is "bigger" than they are, and lives one level up. Then `id Id` would be rejected, because `Id` would not be a $\mathsf{Type}$. Agda makes this choice: there, the identity has type `(A : Set) → A → A`, which lives in `Set₁`, not in `Set`, and `id` can't be applied to its own type. Lean and Rocq have both: an impredicative sort `Prop`, for propositions, and predicative ones for data. Impredicativity makes the system very strong, as the next sections show, and it is also delicate: combined with the wrong extension, it makes the logic inconsistent.
+
+## Data as functions
+
+Pure λC has no numbers. Chapter 9 encoded data in System F, with Church encodings, and they still work. What λC adds is the ability to *name* a type with parameters, like $\mathsf{List}\ A$, and to compute with it, because the type operators of chapter 12 are available.
+
+The recipe is the same for every data type. Take its constructors. For the natural numbers, they are $\mathsf{zero} : \mathsf{N}$ and $\mathsf{succ} : \mathsf{N} \to \mathsf{N}$. Replace the type being defined by a variable $X$: $X$, and $X \to X$. A value of the data type is something that, for any $X$, turns a value for each constructor into an $X$:
+
+$$
+\mathsf{CNat} = (X : \mathsf{Type}) \to X \to (X \to X) \to X
+$$
+
+A number $n$ takes a starting value $z$ and a step $s$, and applies the step $n$ times: it is its own loop. To compute with numbers, you choose $X$ and the two cases. `toNat` chooses $X = \mathsf{Nat}$ (the built-in numbers), $z = 0$ and $s = \mathsf{succ}$, and so converts a Church numeral to a number.
+
+<DepLab tabs="types,run,tree" example="coc-church" examples="coc-church,coc-data" />
+
+Look at `cmult m n`: it starts from `czero` and adds `n`, `m` times. Its loop computes Church numerals, so it chooses $X = \mathsf{CNat}$: `m CNat czero (cplus n)`. That's impredicativity at work. $\mathsf{CNat}$ quantifies over all types, and is itself one of them. In a predicative system, `cmult` would have to be written differently (chapter 9, exercise 3).
+
+In the Run tab, the types are passed around like any other argument: `two Nat 0 (λk. succ k)` substitutes `Nat` for `X`. They are never looked at, and could be erased before running, as chapter 9 did. Only the type checker needs them.
+
+*Pairs, sums and lists* applies the recipe with parameters. A pair of an $A$ and a $B$ has one constructor, $A \to B \to \mathsf{P}$, so
+
+$$
+\mathsf{Prod}\ A\ B = (X : \mathsf{Type}) \to (A \to B \to X) \to X
+$$
+
+and a list of $A$s has two, $\mathsf{L}$ and $A \to \mathsf{L} \to \mathsf{L}$, so
+
+$$
+\mathsf{List}\ A = (X : \mathsf{Type}) \to X \to (A \to X \to X) \to X
+$$
+
+which is the type of `foldr`. A list *is* its fold: `sum xs` is `xs Nat 0 plus`. `Prod`, `Sum` and `List` are type operators, functions from types to types, and the Cube tab shows that they need λω or λC. Corrado Böhm and Alessandro Berarducci showed in 1985 that this recipe works for every inductive type whose constructors only take the type being defined as a direct argument, like lists and trees.
+
+## Higher-order logic
+
+Each corner of the cube is also a logic, by Curry–Howard. A type is a proposition, a value of the type is a proof, and each Π rule adds a kind of quantifier:
+
+| system | logic | can say |
+|---|---|---|
+| λ→ | propositional logic (chapter 6) | $A \to B$ |
+| λ2 | second-order propositional logic (chapter 9) | for every proposition $A$, … |
+| λω | higher-order propositional logic (chapter 12) | for every property of propositions, … |
+| λP | first-order predicate logic (chapter 16) | for every number $n$, … |
+| λP2 | second-order predicate logic | for every property of numbers, … |
+| λC | higher-order predicate logic | all of the above, and for every property of properties, … |
+
+Herman Geuvers called this the **logic cube**. Its top corner, higher-order predicate logic, is the logic in which most of mathematics can be written. Chapter 9 defined the connectives with $\forall$ over propositions: $\bot = \forall C.\ C$, $A \land B = \forall C.\ (A \to B \to C) \to C$, and so on. In λC these are definitions like any other, and type operators give them names with parameters. What's new is that the quantifiers can range over values *and* over predicates on values at the same time.
+
+<DepLab tabs="types,tree" example="coc-logic" />
+
+- `False` is a proposition that, if proved, proves every proposition. `explode` uses it: from `f : False`, `f A` is a proof of any `A`.
+- `Ex A P`, "some $x : A$ has the property $P$", needs everything at once. $P$ is a predicate on $A$, so $P : A \to \mathsf{Type}$ is a type family $(\mathsf{Type}, \mathsf{Kind})$. `Ex` quantifies over $C$, a proposition $(\mathsf{Kind}, \mathsf{Type})$, and over $x : A$. And `Ex` itself, which takes $A$ and $P$, is a type operator $(\mathsf{Kind}, \mathsf{Kind})$. It is the encoding of ∃ by ∀ from chapter 11: to use a proof of $\exists x.\ P\ x$, give a $C$ and a way to get a $C$ from any witness and its proof.
+- `notEx` proves: if no $x$ has the property $P$, then no particular $x$ has it. Given `x` and a proof `px` of `P x`, it builds a proof of `Ex A P` with `exIntro`, which `h` refutes.
+- `selfish` quantifies over every predicate $P$ on $A$. This is what higher-order means: the predicate is a variable, bound by a Π, and can be instantiated with any property.
+
+### Equality, as Leibniz defined it
+
+Chapter 12 defined the equality of two *types* with Leibniz's idea: things are equal when every property of one is a property of the other. In λC, the same definition works for *values*, with predicates on values:
+
+$$
+\mathsf{Eq}\ A\ x\ y = (P : A \to \mathsf{Type}) \to P\ x \to P\ y
+$$
+
+$x$ and $y$ are equal when, for every property $P$, a proof that $x$ has it can be turned into a proof that $y$ has it. This definition uses all three axes of the cube. With it, the usual facts about equality become short programs:
+
+<DepLab tabs="types,tree,conv" example="coc-leibniz" />
+
+- **`refl`**: $x$ equals itself. Whatever $P$ is, a proof of $P\ x$ is a proof of $P\ x$: `\P px. px`.
+- **`sym`**: if $x = y$ then $y = x$. The proof `e` can turn a $P\ x$ into a $P\ y$ for *any* $P$, so we choose the property carefully: $P = \lambda z.\ \mathsf{Eq}\ A\ z\ x$, "$z$ equals $x$". Then $P\ x$ is $\mathsf{Eq}\ A\ x\ x$, which `refl A x` proves, and `e` turns it into $P\ y$, which is $\mathsf{Eq}\ A\ y\ x$. The two β-steps that compute $P\ x$ and $P\ y$ are done by the conversion rule; the Conversion tab shows them.
+- **`trans`**: if $x = y$ and $y = z$, then $x = z$. This time the property is "$x$ equals $w$", and `e2` turns $\mathsf{Eq}\ A\ x\ y$, which is `e1`, into $\mathsf{Eq}\ A\ x\ z$.
+- **`twoTwo`**: $2 + 2 = 4$ by `refl Nat 4`. The checker computes `plus 2 2` to `4`, as in chapter 16.
+- **`trueNotFalse`**: if `true` were equal to `false`, every property of `true` would hold of `false`. Take the property "is `Unit` when the boolean is `true`, and `False` otherwise": `\b. if b then Unit else False`. It holds of `true`, with the proof `unit`. So `e` turns `unit` into a proof of `False`.
+
+The last proof is worth a second look, because it will fail in the next section. The property it uses is a function from booleans to types: an `if` that returns a type. That's large elimination, and it comes from the built-in `Bool`, not from λC.
+
+### Induction is a function
+
+Chapter 16's exercise 6 asked for the type of the induction principle for numbers. In λP, it could only be a typing rule, T-NatInd, built into the checker. In λC it is a type, with a Π over properties of numbers:
+
+$$
+\mathsf{Induction} = (P : \mathsf{Nat} \to \mathsf{Type}) \to P\ 0 \to ((k : \mathsf{Nat}) \to P\ k \to P\ (\mathsf{succ}\ k)) \to (n : \mathsf{Nat}) \to P\ n
+$$
+
+Read it as a theorem: for every property $P$ of numbers, if $P\ 0$, and if $P\ k$ implies $P\ (k+1)$ for every $k$, then $P\ n$ for every $n$. Its proof, `ind`, is a `natrec` whose motive is $P$: the T-NatInd rule, used once, to build a function that any later proof can call.
+
+<DepLab tabs="types,tree,conv" example="coc-ind" />
+
+`plusZero` proves $n + 0 = n$ for every $n$, like in chapter 16, but by calling `ind` with the property $\lambda n.\ \mathsf{Eq}\ \mathsf{Nat}\ (\mathsf{plus}\ n\ 0)\ n$. The zero case is `refl Nat 0`, since `plus 0 0` computes to `0`. The successor case gets `e`, a proof of the property for `k`, and must prove it for `succ k`: $\mathsf{plus}\ (\mathsf{succ}\ k)\ 0$ computes to $\mathsf{succ}\ (\mathsf{plus}\ k\ 0)$, so what's needed is $\mathsf{Eq}\ \mathsf{Nat}\ (\mathsf{succ}\ (\mathsf{plus}\ k\ 0))\ (\mathsf{succ}\ k)$, which `congSucc` gets from `e`. The Conversion tab shows each computation the checker did along the way.
+
+This is how proofs are written in a proof assistant: induction is a lemma like any other, applied to the property you want to prove.
+
+## What encodings can't do
+
+So pure λC can encode numbers and define induction. Can it prove induction *for its own numbers*, the Church numerals? It can't, and this is the main weakness of the Calculus of Constructions.
+
+<DepLab tabs="types,tree" example="coc-limits-bad" />
+
+**No induction.** A Church numeral $n$ can only build a value of one type $X$, chosen before the loop starts: its zero case and its result both have type $X$. To prove $P\ n$, the result must have type $P\ n$, so $X = P\ n$. But then the zero case must have type $P\ n$ too, and what we have is a proof of $P\ \mathsf{czero}$. For the built-in `natrec`, T-NatInd lets the type change at each step: $P\ 0$, then $P\ 1$, and so on. A Church numeral has no such rule, because its type, $(X : \mathsf{Type}) \to X \to (X \to X) \to X$, gives the step function the type $X \to X$, the same type before and after.
+
+This is not a failure of imagination: induction for Church numerals can't be proved. Herman Geuvers proved it in 2001 for λP2, by building a model where some elements of $\mathsf{CNat}$ are not numerals, and it is a well-known limit of λC too. Induction is true *about* λC, from outside: by parametricity (chapter 10), every closed term of type $\mathsf{CNat}$ is a numeral, so a property that holds of every numeral holds of every term. But no λC program proves it.
+
+**No large elimination.** `IsTrue b` tries to turn a Church boolean into a proposition: `Unit` for `ctrue`, `Empty` for `cfalse`. It needs $X := \mathsf{Type}$, to choose between two types. But $X$ ranges over types, and $\mathsf{Type}$ is not a type: its type is $\mathsf{Kind}$. Without `IsTrue`, the proof `trueNotFalse` of the previous section can't be written for Church booleans, and in fact pure λC can't prove that `ctrue` and `cfalse` are different: there is a model of λC in which every type has at most one element, so all Church booleans are equal in it. For the same reason, λC can't prove $0 \ne 1$ for Church numerals. Our `trueNotFalse` only worked because the built-in `if` can return a type.
+
+**No strong ∃.** `Ex A P` is the existential of chapter 11: a proof can be used, but its witness stays hidden behind the $C$. Exercise 4 shows what that means. And the checker refuses a Σ whose first component is a type, as in $(A : \mathsf{Type}) \times A$, for a reason explained in the next section.
+
+These three gaps are why the Calculus of Constructions was extended in 1988–90 by Thierry Coquand and Christine Paulin-Mohring into the **Calculus of Inductive Constructions**, the basis of Rocq. It adds inductive types as primitives: each one comes with its constructors and an eliminator with a dependent motive (induction) that may return types (large elimination). The built-in `Nat` and its `natrec` are an example. Chapter 19 builds them in general.
+
+## What if Type were a Type?
+
+All three gaps come from the same place: $\mathsf{Type}$ is not a type, so a value can't be used to compute one, and a type can't be stored in a pair. The obvious fix is to collapse the two sorts into one, with the axiom
+
+$$
+\mathsf{Type} : \mathsf{Type}
+$$
+
+That gives a pure type system with one sort, one axiom and one rule $(\mathsf{Type}, \mathsf{Type})$, called $\lambda{*}$. Everything is simpler: there is no $\mathsf{Kind}$, all four kinds of functions are the same, and the restrictions of the last section disappear. The Lab below checks in λ*:
+
+<DepLab tabs="types,cube,run" example="coc-star" />
+
+`IsTrue` now type checks, since $\mathsf{Type}$ is a type and $X := \mathsf{Type}$ is allowed. A pair can hold a type and give it back with `fst`. And the Cube tab shows that nothing in this program fits in any of the eight corners.
+
+Per Martin-Löf's first type theory, in 1971, had $\mathsf{Type} : \mathsf{Type}$. The next year, Jean-Yves Girard showed that it is inconsistent: in λ*, there is a closed term of type $(P : \mathsf{Type}) \to P$. That's a proof of `False`, so every proposition has a proof, and the logic is useless. This is **Girard's paradox**. It is the type theory version of the paradoxes of naive set theory: Burali-Forti's paradox of the ordinal of all ordinals, or Russell's set of all sets that don't contain themselves. A type of all types, which contains itself, is the same kind of thing.
+
+The paradox also breaks computation. The term of type `False` has no normal form, since a normal proof of `False` can't exist (next section). So λ* is not normalizing, and its type checker, which compares types by computing their normal forms, may loop forever. (The checker of the Lab gives up after a fixed number of steps.) Girard's construction is long. Antonius Hurkens found a shorter one in 1995, which chapter 21 builds in the Lab.
+
+The same problem comes back through Σ. If a pair of a type and a value could be a $\mathsf{Type}$, then $U = (A : \mathsf{Type}) \times \mathsf{Unit}$ would be a $\mathsf{Type}$ that holds a copy of every type, including $U$ itself, and $\mathsf{fst}$ would turn each element of $U$ back into a type. That's $\mathsf{Type} : \mathsf{Type}$ again, in disguise (exercise 6). This is why the checker of λC accepts Σ only between values, and why Rocq's impredicative `Prop` has no strong Σ.
+
+<Insight title="Universes">
+How do Agda, Lean and Rocq get types computed from values, and pairs that hold types, without the paradox? With a hierarchy of sorts, called **universes**:
+
+$$
+\mathsf{Type}_0 : \mathsf{Type}_1 : \mathsf{Type}_2 : \cdots
+$$
+
+Every type lives in some universe, and a universe lives in the next one, never in itself. A Π over $\mathsf{Type}_i$ that returns a $\mathsf{Type}_j$ lives in $\mathsf{Type}_{\max(i+1, j)}$: it's predicative. This is a pure type system with infinitely many sorts. `IsTrue` works, with the Church booleans quantifying over $\mathsf{Type}_1$. Universes are what the proof assistants use: Agda's `Set`, `Set₁`, …, Lean's `Sort u`, and Rocq's `Type@{i}`, with in addition an impredicative `Prop` at the bottom. Zhaohui Luo's Extended Calculus of Constructions (1989) was the first to combine CoC's impredicative sort with a hierarchy of predicative universes. Chapter 21 adds universes to the Lab.
+</Insight>
+
+## Why λC is consistent
+
+$\lambda{*}$ is inconsistent. λC is not, and the reason is the same as for the STLC (chapter 5) and System F (chapter 9): **every well-typed term has a normal form**. Coquand proved it in 1985, and Herman Geuvers and Mark-Jan Nederhof gave a simpler proof in 1991.
+
+Normalization has two consequences.
+
+**Type checking is decidable.** The conversion rule compares types by computing their normal forms. In λC, that computation always ends, so the checker always gives an answer.
+
+**There is no proof of `False`.** Suppose $p$ is a closed term of type $(P : \mathsf{Type}) \to P$. By normalization, it has a normal form, of the same type. A normal term of a Π type is a λ, so it is $\lambda P{:}\mathsf{Type}.\ t$, with $t : P$ in the context $P : \mathsf{Type}$. $t$ is normal. A normal term that is not a λ or a Π is a variable applied to arguments, and here the only variable is $P$, which is a type and can't be applied. $t$ can't be a λ or a Π either, since $P$ is not a function type or a sort. So there is no such $t$, and no such $p$.
+
+<Proof title="How normalization is proved (a sketch)">
+The proof extends Girard's method for System F (chapter 9). For each type, define a set of "reducible" terms that are all normalizing, so that every term of the type is in it. In System F, a type variable $X$ is interpreted by a **candidate**, any set of normalizing terms with good closure properties, and $\forall X.\ T$ by the terms that are reducible at every candidate. In λC, type variables can have kinds like $\mathsf{Type} \to \mathsf{Type}$ or $\mathsf{Nat} \to \mathsf{Type}$, so they are interpreted by functions: a type operator of kind $\mathsf{Type} \to \mathsf{Type}$ by a function from candidates to candidates, and a type family of kind $\mathsf{Nat} \to \mathsf{Type}$ by a function from terms to candidates.
+
+Geuvers and Nederhof found a modular way to do it. Erase the dependency on terms: map each type $(x : A) \to B$ where $x$ is a value to $A \to B$, forget the term arguments of type families, and so on. This sends every λC term to a term of Fω (chapter 12), in such a way that each reduction step of the λC term gives at least one step of the Fω term. Fω is normalizing, by Girard's method, so the λC term can't take infinitely many steps either.
+
+The proof can't be done in higher-order arithmetic, because λC's normalization implies its consistency, and λC can express higher-order arithmetic. By Gödel's second incompleteness theorem, a system can't prove its own consistency: the proof needs a stronger one. That's the price of impredicativity: the proof that "every term of every type normalizes" must quantify over every candidate, including those defined using the type itself.
+</Proof>
+
+Normalization is also why λC needs no `fix`. Every program terminates, so recursion must be structural: a Church numeral loops exactly $n$ times, and `natrec` goes down one step at a time. A general `fix` would make every type inhabited, as in λ*, since `fix (λx. x)` would have any type.
+
+<Insight title="One checker, nine systems">
+The Lab checks every program of this chapter with one checker. Moving from one corner of the cube to another changes a single test in T-Pi, which says which pairs $(s_1, s_2)$ are allowed. Moving to λ* changes the axiom: $\mathsf{Type}$ synthesizes $\mathsf{Type}$ instead of $\mathsf{Kind}$. The rest, including the conversion rule, the substitution in T-App and the dependent rules for `if` and `natrec`, is the code of chapter 16.
+</Insight>
+
+## Exercises
+
+<Exercise n="1" title="Find the corner">
+For each type, give the smallest corner of the cube in which it is well formed, and say which Π rules it uses. Check your answers with the Cube tab, as the types of postulates.
+
+1. `(A : Type) -> A`
+2. `Nat -> Type`
+3. `(F : Type -> Type) -> F Nat -> F Nat`
+4. `(P : Nat -> Type) -> P 0 -> P 0`
+5. `(A : Type) -> A -> Type`
+
+<Fragment slot="solution">
+1. λ2: a Π over `Type` whose body `A` is a type, so $(\mathsf{Kind}, \mathsf{Type})$. Its only element would be a proof of `False`.
+2. λP: a function from values to types, $(\mathsf{Type}, \mathsf{Kind})$.
+3. λω: `Type -> Type` is $(\mathsf{Kind}, \mathsf{Kind})$, and the Π over `F` returns a type, $(\mathsf{Kind}, \mathsf{Type})$. Polymorphism over type operators, like Haskell's `Functor`.
+4. λP2: `Nat -> Type` is $(\mathsf{Type}, \mathsf{Kind})$, and the Π over `P` is $(\mathsf{Kind}, \mathsf{Type})$.
+5. λPω̲: the outer Π returns a kind, `A -> Type`, so it's $(\mathsf{Kind}, \mathsf{Kind})$, and `A -> Type` itself is $(\mathsf{Type}, \mathsf{Kind})$. This is the type of a predicate on any type, like `Eq A x` in Leibniz equality.
+
+λC accepts all five.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Exponentiation">
+In *Numbers as functions*, define `cexp (m n : CNat) : CNat`, the number $m^n$, and check that `toNat (cexp two three)` computes to 8. Which type $X$ does your loop choose?
+
+<Fragment slot="solution">
+```
+let cexp (m n : CNat) : CNat = n CNat (csucc czero) (cmult m)
+```
+$m^n$ is 1 multiplied by $m$, $n$ times. The loop computes Church numerals, so it chooses $X = \mathsf{CNat}$, impredicatively, like `cmult`.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Congruence">
+In *Induction is a function*, prove that functions preserve equality:
+
+```
+let cong (A B : Type) (f : A -> B) (x y : A) (e : Eq A x y) : Eq B (f x) (f y) = …
+```
+
+Then prove `plusZero` again, using `cong` with $f = \mathsf{succ}$ instead of `congSucc`.
+
+<Fragment slot="solution">
+```
+let cong (A B : Type) (f : A -> B) (x y : A) (e : Eq A x y) : Eq B (f x) (f y) =
+  e (\z. Eq B (f x) (f z)) (refl B (f x))
+
+let plusZero2 : (n : Nat) -> Eq Nat (plus n 0) n =
+  ind (\n. Eq Nat (plus n 0) n) (refl Nat 0) (\k e. cong Nat Nat (\m. succ m) (plus k 0) k e)
+```
+The property is "$f\ x$ equals $f\ z$". It holds for $z = x$, by `refl`, and `e` transports it to $z = y$. `congSucc` was the case $f = \mathsf{succ}$.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="A witness without its proof">
+In *Higher-order logic*, write `witness (A : Type) (P : A -> Type) (e : Ex A P) : A`, which gets the witness out of a proof of existence. Then try to write `proof (A : Type) (P : A -> Type) (e : Ex A P) : P (witness A P e)`. What goes wrong?
+
+<Fragment slot="solution">
+```
+let witness (A : Type) (P : A -> Type) (e : Ex A P) : A = e A (\x px. x)
+```
+works: choose $C = A$, and return the witness. But `proof` can't be written. The obvious attempt, `e (P (witness A P e)) (\x px. px)`, is rejected: `px` has type $P\ x$, for the $x$ that `e` passes in, and the result must have type $P\ (\mathsf{witness}\ A\ P\ e)$. The checker can't know that this $x$ is the witness, since `e` is a variable. The type $C$ was chosen before the witness was known, and can't mention it. That's the difference between the weak ∃ of chapter 11 and a Σ, whose `snd` has the type $[x := \mathsf{fst}\ p]\,B$. With inductive types and a dependent eliminator (chapter 19), the strong version can be defined.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Zero is not one">
+In *Equality, as Leibniz defined it*, prove `zeroNotOne (e : Eq Nat 0 1) : False`. Then explain why the same proof can't be written for Church numerals in λC.
+
+<Fragment slot="solution">
+```
+let zeroNotOne (e : Eq Nat 0 1) : False =
+  e (\n. natrec n of 0 => Unit | succ k, r => False) unit
+```
+The property is "is `Unit` when the number is 0, `False` otherwise", defined by a `natrec` that returns a type. For Church numerals, the property would have to be `\n. n Type Unit (\t. False)`: the numeral itself, used to compute a type. That needs $X := \mathsf{Type}$, which λC forbids, since $\mathsf{Type}$ is not a type. In fact, $0 \ne 1$ can't be proved for Church numerals in pure λC.
+</Fragment>
+</Exercise>
+
+<Exercise n="6" title="A type of all types">
+Check this program in λ*, then explain why it would be a problem in λC if the checker accepted a Σ over types:
+
+```
+let U : Type = (A : Type) * Unit
+let El (u : U) : Type = fst u
+let u : U = (U, unit)
+El u
+```
+
+<Fragment slot="solution">
+It type checks in λ*, and `El u` computes to `U`. `U` is a type whose elements are codes for types: `(A, unit)` codes the type `A`, and `El` decodes it. `u` is the code of `U` itself. So `U` is a type of all types that contains itself, which is all that Girard's paradox needs: the paradox can be built with `U` and `El` in place of $\mathsf{Type}$. In λC, the Σ in `U` quantifies over $\mathsf{Type}$, which is impredicative. If it were allowed, with its `fst`, `U` would be a $\mathsf{Type}$, and λC would become inconsistent. A predicative system can allow it: `U` would live in the next universe, and `(U, unit)` would be rejected.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Thierry Coquand and Gérard Huet, *The Calculus of Constructions* (Information and Computation, 1988).
+- Henk Barendregt, *Lambda Calculi with Types* (Handbook of Logic in Computer Science, vol. 2, 1992): the λ-cube and pure type systems, with the proofs.
+- Rob Nederpelt and Herman Geuvers, *Type Theory and Formal Proof: An Introduction* (Cambridge, 2014): a whole book that climbs the λ-cube one corner at a time, very gently.
+- Morten Heine Sørensen and Paweł Urzyczyn, *Lectures on the Curry–Howard Isomorphism* (2006), chapters 13 and 14: pure type systems and the logic cube.
+- Herman Geuvers, *Logics and Type Systems* (PhD thesis, 1993), and *Induction is not derivable in second order dependent type theory* (TLCA 2001).
+- Herman Geuvers and Mark-Jan Nederhof, *A modular proof of strong normalization for the calculus of constructions* (JFP, 1991).
+- Corrado Böhm and Alessandro Berarducci, *Automatic synthesis of typed λ-programs on term algebras* (TCS, 1985): data types as their folds.
+- Thierry Coquand and Christine Paulin-Mohring, *Inductively defined types* (COLOG-88, 1990): the step from CoC to CIC.
+- Thierry Coquand, *An analysis of Girard's paradox* (LICS 1986), and Antonius Hurkens, *A simplification of Girard's paradox* (TLCA 1995).
+- Zhaohui Luo, *ECC, an Extended Calculus of Constructions* (LICS 1989): impredicativity with universes.
+</Deeper>
+
+<InTheCode>
+- `src/lib/pi.ts`: the checker of chapter 16, now parameterized by a `Corner`: which Π rules it has (`poly`, `ops`, `dep`), and whether `Type : Type`. `CORNERS` lists the eight corners of the cube, and `STAR` is λ*. The rule check is in `noRule`, used by T-Pi and T-Abs; `largeElim` counts a `natrec` or `if` that computes a type as a type that depends on a term.
+- `src/scripts/deplab.ts`: the corner menu, and the Cube tab, which checks the program in all nine systems.
+- `src/lib/coc.test.ts`: the tests, including every example of the chapter and the solutions of the exercises.
+</InTheCode>

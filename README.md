@@ -29,7 +29,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 14 | Recursive types | ✅ |
 | 15 | Bidirectional type checking | ✅ |
 | 16 | Types that depend on values | ✅ |
-| 17–26 | The Calculus of Constructions … beyond | planned (see PLAN.md) |
+| 17 | The λ-cube and the Calculus of Constructions | ✅ |
+| 18–26 | Implementing dependent types … beyond | planned (see PLAN.md) |
 
 ## Development
 

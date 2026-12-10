@@ -1169,8 +1169,13 @@ apply (\\n:Nat. succ (succ n)) 3
 ];
 
 /** Chapter 16 onwards: programs of the dependently typed levels, where terms and types share one syntax. */
-export interface DepExample { id: string; title: string; level: 'pi'; source: string }
-const dex = (id: string, title: string, source: string): DepExample => ({ id, title, level: 'pi', source: source.trim() + '\n' });
+export interface DepExample {
+  id: string; title: string; level: 'pi'; source: string;
+  /** The corner of the λ-cube it is checked in (chapter 17): λP unless said otherwise. */
+  corner?: string;
+}
+const dex = (id: string, title: string, source: string, corner?: string): DepExample => ({ id, title, level: 'pi', source: source.trim() + '\n', ...(corner ? { corner } : {}) });
+const coc = (id: string, title: string, source: string) => dex(id, title, source, 'λC');
 
 const VEC = `-- Vec n: n numbers in a row. A type computed from a number, by recursion:
 -- Vec 0 is Unit, and Vec (succ k) is Nat * Vec k.
@@ -1348,6 +1353,183 @@ let tooFast (n : Nat) : Eq (plus n 0) n = refl n
 -- λΠ doesn't allow it; chapter 17 will.
 let id (A : Type) (x : A) : A = x
 `),
+
+  // ---------- chapter 17: the λ-cube and the Calculus of Constructions ----------
+  coc('coc-tour', 'One program, four kinds of functions', `
+-- (Type, Type): from values to values
+let twice (f : Nat -> Nat) (x : Nat) : Nat = f (f x)
+
+-- (Kind, Type): from types to values, polymorphism
+let id (A : Type) (x : A) : A = x
+
+-- (Kind, Kind): from types to types, a type operator
+let Pair (A : Type) : Type = A * A
+
+-- (Type, Kind): from values to types, a type family
+let Vec (n : Nat) : Type =
+  natrec n of 0 => Unit | succ k, V => Nat * V
+
+-- All of them at once: vectors of any type, and their map.
+let VecOf (A : Type) (n : Nat) : Type =
+  natrec n of 0 => Unit | succ k, V => A * V
+let map (A B : Type) (f : A -> B) (n : Nat) : VecOf A n -> VecOf B n =
+  natrec n of 0 => \\v. unit | succ k, r => \\v. (f (fst v), r (snd v))
+
+map Nat Bool (\\x. natrec x of 0 => true | succ k, r => false) 3 (0, 5, 0, unit)
+`),
+  coc('coc-poly', 'A type that contains itself', `
+let id (A : Type) (x : A) : A = x
+let compose (A B C : Type) (g : B -> C) (f : A -> B) (x : A) : C = g (f x)
+
+-- The type of id quantifies over every type, and is a Type.
+let Id : Type = (A : Type) -> A -> A
+
+-- So id can be applied to its own type, and to itself.
+let idid : Id = id Id id
+
+compose Nat Nat Nat (\\n. succ n) (idid Nat) 41
+`),
+  coc('coc-church', 'Numbers as functions', `
+-- Booleans: a choice between two values of any type X.
+let CBool : Type = (X : Type) -> X -> X -> X
+let ctrue : CBool = \\X t f. t
+let cfalse : CBool = \\X t f. f
+let cnot (b : CBool) : CBool = \\X t f. b X f t
+
+-- Numbers: n applies s to z, n times, for any type X.
+let CNat : Type = (X : Type) -> X -> (X -> X) -> X
+let czero : CNat = \\X z s. z
+let csucc (n : CNat) : CNat = \\X z s. s (n X z s)
+let cplus (m n : CNat) : CNat = \\X z s. m X (n X z s) s
+-- m times: add n, starting from zero. Here X is CNat itself.
+let cmult (m n : CNat) : CNat = m CNat czero (cplus n)
+
+-- Back to built-in numbers: zero becomes 0, and s becomes succ.
+let toNat (n : CNat) : Nat = n Nat 0 (\\k. succ k)
+
+let two : CNat = csucc (csucc czero)
+let three : CNat = csucc two
+toNat (cmult two three)
+`),
+  coc('coc-data', 'Pairs, sums and lists', `
+-- Each type operator says how the data is used: a pair is used by
+-- a function of both components, a sum by a function for each case.
+let Prod (A B : Type) : Type = (X : Type) -> (A -> B -> X) -> X
+let pair (A B : Type) (a : A) (b : B) : Prod A B = \\X k. k a b
+let first (A B : Type) (p : Prod A B) : A = p A (\\a b. a)
+let second (A B : Type) (p : Prod A B) : B = p B (\\a b. b)
+
+let Sum (A B : Type) : Type = (X : Type) -> (A -> X) -> (B -> X) -> X
+let inl (A B : Type) (a : A) : Sum A B = \\X l r. l a
+let inr (A B : Type) (b : B) : Sum A B = \\X l r. r b
+
+-- A list is its own fold.
+let List (A : Type) : Type = (X : Type) -> X -> (A -> X -> X) -> X
+let nil (A : Type) : List A = \\X n c. n
+let cons (A : Type) (x : A) (xs : List A) : List A = \\X n c. c x (xs X n c)
+
+let plus (m n : Nat) : Nat = natrec m of 0 => n | succ k, r => succ r
+let sum (xs : List Nat) : Nat = xs Nat 0 plus
+let size (e : Sum Nat Bool) : Nat = e Nat (\\n. n) (\\b. if b then 1 else 0)
+
+sum (cons Nat (first Nat Bool (pair Nat Bool 3 true))
+      (cons Nat (size (inr Nat Bool true)) (nil Nat)))
+`),
+  coc('coc-logic', 'Higher-order logic', `
+-- A proposition is a type, and a proof is a program.
+-- False: a proof of it would prove every proposition.
+let False : Type = (P : Type) -> P
+let Not (A : Type) : Type = A -> False
+let And (A B : Type) : Type = (C : Type) -> (A -> B -> C) -> C
+let Or (A B : Type) : Type = (C : Type) -> (A -> C) -> (B -> C) -> C
+
+let explode (A : Type) (f : False) : A = f A
+let andComm (A B : Type) (p : And A B) : And B A = \\C k. p C (\\a b. k b a)
+let orComm (A B : Type) (p : Or A B) : Or B A = \\C l r. p C r l
+
+-- Some x : A has the property P: whatever C you want, if you can
+-- get it from any witness and its proof, you get it.
+let Ex (A : Type) (P : A -> Type) : Type = (C : Type) -> ((x : A) -> P x -> C) -> C
+let exIntro (A : Type) (P : A -> Type) (x : A) (px : P x) : Ex A P = \\C k. k x px
+
+-- If nothing has the property P, then each x doesn't have it.
+let notEx (A : Type) (P : A -> Type) (h : Not (Ex A P)) (x : A) : Not (P x) =
+  \\px. h (exIntro A P x px)
+
+-- A quantifier over properties: every property of x, x has.
+let selfish (A : Type) (x : A) : (P : A -> Type) -> P x -> P x = \\P px. px
+`),
+  coc('coc-leibniz', 'Equality, as Leibniz defined it', `
+-- x and y are equal when every property of x is a property of y.
+let Eq (A : Type) (x y : A) : Type = (P : A -> Type) -> P x -> P y
+
+let refl (A : Type) (x : A) : Eq A x x = \\P px. px
+let sym (A : Type) (x y : A) (e : Eq A x y) : Eq A y x =
+  e (\\z. Eq A z x) (refl A x)
+let trans (A : Type) (x y z : A) (e1 : Eq A x y) (e2 : Eq A y z) : Eq A x z =
+  e2 (\\w. Eq A x w) e1
+
+-- A proof by computation: plus 2 2 computes to 4.
+let plus (m n : Nat) : Nat = natrec m of 0 => n | succ k, r => succ r
+let twoTwo : Eq Nat (plus 2 2) 4 = refl Nat 4
+
+-- true is not false: here is a property that true has and false doesn't.
+let False : Type = (P : Type) -> P
+let trueNotFalse (e : Eq Bool true false) : False =
+  e (\\b. if b then Unit else False) unit
+`),
+  coc('coc-ind', 'Induction is a function', `
+let Eq (A : Type) (x y : A) : Type = (P : A -> Type) -> P x -> P y
+let refl (A : Type) (x : A) : Eq A x x = \\P px. px
+let plus (m n : Nat) : Nat = natrec m of 0 => n | succ k, r => succ r
+
+-- The principle of induction, as a type: for every property P of numbers...
+let Induction : Type =
+  (P : Nat -> Type) -> P 0 -> ((k : Nat) -> P k -> P (succ k)) -> (n : Nat) -> P n
+-- ... and its proof, by dependent recursion.
+let ind : Induction = \\P z s n. natrec n of 0 => z | succ k, r => s k r
+
+-- Equal numbers have equal successors.
+let congSucc (m n : Nat) (e : Eq Nat m n) : Eq Nat (succ m) (succ n) =
+  e (\\z. Eq Nat (succ m) (succ z)) (refl Nat (succ m))
+
+-- n + 0 = n, by calling ind with the property to prove.
+let plusZero : (n : Nat) -> Eq Nat (plus n 0) n =
+  ind (\\n. Eq Nat (plus n 0) n) (refl Nat 0) (\\k e. congSucc (plus k 0) k e)
+`),
+  coc('coc-limits-bad', 'What Church numerals can’t do', `
+let CNat : Type = (X : Type) -> X -> (X -> X) -> X
+let czero : CNat = \\X z s. z
+let csucc (n : CNat) : CNat = \\X z s. s (n X z s)
+
+-- Induction on Church numerals? n can only build a value of one
+-- type X, chosen in advance. Here the type would have to change at
+-- each step: P czero, then P (csucc czero), and so on.
+let ind (P : CNat -> Type) (z : P czero) (s : (k : CNat) -> P k -> P (csucc k)) (n : CNat) : P n =
+  n (P n) z (\\p. p)
+
+-- A property of Church booleans, true of ctrue and false of cfalse?
+-- It needs X := Type, but Type is not a Type: its type is Kind.
+let CBool : Type = (X : Type) -> X -> X -> X
+let IsTrue (b : CBool) : Type = b Type Unit Empty
+`),
+  dex('coc-star', 'Type : Type', `
+-- In λ*, Type is a Type, and Kind is gone.
+let T : Type = Type
+let id (A : Type) (x : A) : A = x
+let N : Type = id Type Nat
+
+-- Church booleans can now compute types...
+let CBool : Type = (X : Type) -> X -> X -> X
+let ctrue : CBool = \\X t f. t
+let IsTrue (b : CBool) : Type = b Type Unit Empty
+let yes : IsTrue ctrue = unit
+
+-- ... and a pair can hold a type, with fst to get it back.
+let Packed : Type = (A : Type) * A
+let p : Packed = (Nat, 3)
+fst p
+`, 'λ*'),
 ];
 
 export const depExampleById = (id: string) => DEP_EXAMPLES.find((e) => e.id === id);

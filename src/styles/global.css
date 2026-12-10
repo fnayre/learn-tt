@@ -286,3 +286,15 @@ tt-deplab .eqs.origins li.conv-detail::before { content: none; counter-increment
 tt-deplab .eqs.origins li.conv-detail:hover { background: none; }
 tt-deplab .conv-detail .trace { max-height: 14rem; }
 tt-deplab .conv-detail li::before { content: none !important; counter-increment: none !important; }
+
+/* DepLab: the corners of the λ-cube */
+.corner-pick { font-family: var(--sans); font-size: 0.85rem; color: var(--muted); display: inline-flex; align-items: center; gap: 0.35rem; }
+.cube-scroll { overflow-x: auto; }
+.cube-table { margin: 0.4rem 0; }
+.cube-table th, .cube-table td { text-align: center; padding: 0.25em 0.55em; }
+.cube-table tbody th { text-align: left; font-weight: 400; white-space: nowrap; }
+.cube-table tr.rules th { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); white-space: pre; }
+.cube-table tr.first-item > * { border-top: 2px solid var(--border); }
+.cube-table .cur { background: var(--accent-soft); }
+.cube-table .linkish.on { font-weight: 700; text-decoration: none; }
+.cube-table td span[title] { cursor: help; }

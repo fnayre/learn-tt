@@ -1,18 +1,21 @@
 ---
-// The Lab for the dependently typed languages (chapter 16 on): types, derivations, conversions, and running.
+// The Lab for the dependently typed languages (chapter 16 on): types, derivations, conversions, running,
+// and (chapter 17) the corners of the λ-cube.
 interface Props {
   example?: string;
   /** Comma-separated example ids for the menu; defaults to every example. */
   examples?: string;
-  /** Comma-separated tabs among types, tree, conv, run. */
+  /** Comma-separated tabs among types, tree, conv, run, cube. */
   tabs?: string;
+  /** Show a menu to pick the corner of the λ-cube to check in (chapter 17 on; implied by the cube tab, and by examples that name a corner). */
+  corners?: boolean;
   tab?: string;
   caption?: string;
 }
-const { example, examples, tabs, tab, caption } = Astro.props;
+const { example, examples, tabs, tab, caption, corners = false } = Astro.props;
 ---
 <figure class="pg-figure wide">
-  <tt-deplab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab}>
+  <tt-deplab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-corners={corners ? '' : undefined}>
     <noscript>This widget needs JavaScript.</noscript>
   </tt-deplab>
   {caption && <figcaption>{caption}</figcaption>}
