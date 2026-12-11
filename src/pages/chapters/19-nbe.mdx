@@ -1,0 +1,315 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 19-nbe
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import DepLab from '../../components/DepLab.astro';
+
+Chapter 16 said, in one sentence, how a dependent type checker decides that two types are equal: it [computes both until no step applies, and compares the results](../16-pi-sigma/#computing-in-types-the-conversion-rule). That sentence hides three questions, and this chapter answers them.
+
+1. **What does it mean to compute with unknowns?** The types the checker compares mention variables: the `n` of `Vec (succ n)`, the parameter of a function being checked. Nobody knows their values. Computation must work anyway, and stop in the right place.
+2. **How does the checker actually decide $A \equiv B$?** Normalizing both sides completely is correct, but wasteful, and it misses one equality that everyone expects: $f$ and $\lambda x.\ f\ x$. Real checkers use a lazier algorithm, that computes only as much as it needs.
+3. **How do real implementations compute?** Not by substitution, like the stepper of the Run tab. They use **normalization by evaluation** (NbE): run the term with an ordinary interpreter, then read the result back as a term.
+
+The programs of this chapter are written in the language of chapter 16, λP with numbers, booleans and pairs, and checked with its checker.
+
+## Computing with unknowns
+
+In the Run tab, every program is closed: its last line has no free variables, and computing it gives a value, like `5` or `(1, unit)`. The type checker computes in a different place. It computes the types of the terms it checks, *inside* functions, where the parameters are unknown.
+
+Chapter 16 met the example that matters in [Proofs about numbers](../16-pi-sigma/#proofs-about-numbers). `plus` recurses on its first argument:
+
+```
+let plus (m n : Nat) : Nat =
+  natrec m of 0 => n | succ k, r => succ r
+```
+
+With `n` an unknown number, `plus 0 n` computes to `n`: unfold `plus`, apply it to `0` and `n` (two β-steps), and `natrec 0 of …` takes its `0` case, which is `n`. Nothing needed the value of `n`. But `plus n 0` computes to
+
+$$
+\mathsf{natrec}\ n\ \mathsf{of}\ 0 \Rightarrow 0 \mid \mathsf{succ}\ k, r \Rightarrow \mathsf{succ}\ r
+$$
+
+and stops. `natrec` must know whether `n` is `0` or a successor to take a step, and `n` is a variable. No rule applies, and the term is not a number either. It is **stuck**, and it will stay stuck: whatever happens next, nothing will ever tell the checker what `n` is.
+
+<DepLab tabs="types,eq,nbe" example="nbe-open" examples="nbe-open,nbe-open-bad" />
+
+`P` is a postulated predicate on numbers, so `P a` and `P b` are equal exactly when `a` and `b` are. `zeroPlus` and `twoPlus` are accepted: their two types compute to the same thing. The **Equality** tab, new in this chapter, shows how the checker found out, for each pair of types it compared. Read it from the bottom. The NbE tab is explained at the end of the chapter. In *Stuck on a variable*, `plusZero` is rejected: `plus n 0` is stuck on `n`, and `n` is just `n`. The second definition fails for the same reason: `Vec (plus n 2)` can't become a pair type, because `plus n 2` is stuck.
+
+In chapter 4, a stuck term was a bug: a closed program like `if 0 then 1 else 2`, where the wrong kind of value reached an elimination. Progress said that well-typed closed programs never get stuck. With variables, getting stuck is normal, and it's not an error. `natrec n of …` has a perfectly good type. It is waiting for a value that will come later, when someone calls the function with an actual number.
+
+### Neutral terms
+
+A stuck term of this kind has a shape. At its center is a variable. Around it are **eliminations**, the operations that take a value apart: applying a function, `fst` and `snd`, `if`, `natrec`, `absurd`. Each one is stuck because the thing it eliminates is stuck, all the way down to the variable. Such a term is called **neutral**:
+
+$$
+\begin{array}{rcll}
+\text{neutral}\quad e & ::= & x & \text{a variable} \\
+& \mid & e\ v & \text{an application} \\
+& \mid & \mathsf{fst}\ e \ \mid\ \mathsf{snd}\ e & \text{a projection} \\
+& \mid & \mathsf{if}\ e\ \mathsf{then}\ v\ \mathsf{else}\ v & \\
+& \mid & \mathsf{natrec}\ e\ \mathsf{of}\ 0 \Rightarrow v \mid \mathsf{succ}\ k, r \Rightarrow v & \\
+& \mid & \mathsf{absurd}\ e
+\end{array}
+$$
+
+The variable is called the neutral term's **head**. `f 1 2` is neutral, with head `f`. `fst (g x)` is neutral, with head `g`. `natrec n of …` is neutral, with head `n`, and so is `plus n 0`, once it has been computed that far.
+
+Here is the key fact. Take any term of this language and compute it as far as it goes, with variables left alone. The result is either a **constructor**, something that builds a value (a λ, a pair, `0`, `succ`, `true`, `unit`, a Π or Σ type, `Nat`, `Type`…), or a neutral term. Nothing else is possible. Either the term has made a value, or it is waiting for a variable.
+
+This is progress (chapter 4) again, for open terms. In a closed program, there are no variables, so there are no neutral terms, and computing always ends at a value. That was chapter 4's theorem.
+
+### Weak head normal form
+
+The checker often doesn't need the whole normal form. To check `fst v`, it only needs to know that the type of `v` is a pair type, `Nat × …`. It doesn't care what is inside. Chapter 16 used this to check `head`: `Vec (succ n)` computes to `Nat × Vec n`, and the checker stops there, without computing `Vec n`, which is stuck anyway.
+
+Computing only until the outermost constructor appears gives the **weak head normal form** (whnf) of a term. "Head" because only the outermost part is computed. "Weak" because it doesn't go under λ, either: $\lambda x.\ (\lambda y.\ y)\ x$ is already in whnf, though it has a redex inside. By the key fact above, a term in whnf is a constructor, whose parts may not be computed yet, or a neutral term, whose arguments may not be computed yet.
+
+## Deciding equality
+
+Two types are definitionally equal, $A \equiv B$, when computation can bring them to the same term. Chapter 16's checker decided this by computing both normal forms and comparing them. That's correct, because this language is normalizing (chapter 16's Insight, *Type checking runs programs*), and **confluent**: in whichever order you do the steps, you get the same normal form (the Church–Rosser theorem, from chapter 2). But it does too much work. To find out that `Vec 1000` is not `Bool`, you don't need a thousand-fold pair type: after one step, `Vec 1000` is a Σ type, and `Bool` is not.
+
+So real checkers compare from the outside in, computing only what they need. The algorithm to decide $A \equiv B$ is:
+
+1. **Same term?** If $A$ and $B$ are the same term, up to the names of bound variables, they're equal. Stop.
+2. **Compute heads.** Compute both to weak head normal form.
+3. **Compare heads.**
+   - Two different constructors, like `Nat` and `Bool`, `0` and `succ`, or a Σ type and a Π type: not equal. Stop.
+   - A constructor and a neutral term: not equal either. (With one exception, η, in the next section.)
+   - The same constructor on both sides: compare what is inside, in order, with the same algorithm. For example, $\mathsf{succ}\ a \equiv \mathsf{succ}\ b$ when $a \equiv b$. Under a binder, as in two Π types, both bodies get the same new variable, so the names of bound variables don't matter.
+   - Two neutral terms: they must have the same head variable, and the same eliminations, applied to equal arguments.
+
+The last case is the answer to "what does the checker do with stuck terms?". A neutral term is equal only to a neutral term stuck on the same variable, in the same way. $f\ a \equiv f\ b$ when $a \equiv b$. But $x$ is never equal to $y$, and $\mathsf{natrec}\ n\ \mathsf{of} \ldots$ is never equal to $n$. That's why `plusZero` was rejected: after step 2, the two sides are a `natrec` stuck on `n`, and the variable `n` itself. They're two different neutral terms. The Equality tab says so: `stuck on n ≠ the variable n`.
+
+As rules, with $\Downarrow$ for "computes to the weak head normal form", the algorithm reads:
+
+$$
+\textsf{≡-Whnf}\ \dfrac{A \Downarrow A' \qquad B \Downarrow B' \qquad A' \equiv B'}{A \equiv B}
+\qquad
+\textsf{≡-Succ}\ \dfrac{a \equiv b}{\mathsf{succ}\ a \equiv \mathsf{succ}\ b}
+\qquad
+\textsf{≡-Pi}\ \dfrac{A \equiv A' \qquad [x := y]\,B \equiv [x' := y]\,B'}{(x : A) \to B\ \equiv\ (x' : A') \to B'}\ y\ \text{fresh}
+$$
+
+$$
+\textsf{≡-App}\ \dfrac{e \equiv e' \qquad a \equiv a'}{e\ a \equiv e'\ a'}\ e, e'\ \text{neutral}
+\qquad
+\textsf{≡-Refl}\ \dfrac{}{x \equiv x}
+$$
+
+and one rule like ≡-Succ or ≡-App for each other constructor and elimination. There's no rule for two different heads: no derivation exists, so the types are not equal. When the algorithm fails, it shows where: the first pair of different heads it met.
+
+<DepLab tabs="eq,types" example="nbe-conv" />
+
+In `swap`, the two types are `P (plus (succ m) n)` and `P (succ (plus m n))`. Both are already in whnf: `P` is a postulate, so they are neutral terms, with head `P`. The heads match, so the algorithm compares the arguments. Neither one is computed in full: the left one computes to `succ (natrec m of …)`, one step. Its head `succ` matches the right side's `succ`, and what's inside is `natrec m of …` on the left, and `plus m n` on the right. One unfolding of `plus` makes them the same term, and ≡-Refl ends the search. Note that `natrec m of …` was never compared piece by piece: the moment both sides were the same term, step 1 stopped.
+
+`pairs` compares `Vec (plus 2 n)` with `Nat × Nat × Vec n`. Each ≡-Whnf step computes the left side just enough to show one more Σ, and ≡-Σ compares the first components, `Nat` and `Nat`, then goes inside. The last comparison is `Vec n` with the `natrec n of …` that was left after two steps. One more unfolding, and they're the same term.
+
+<Insight title="Why comparing heads is enough">
+Step 3 says no as soon as two heads differ. Couldn't more computation make them equal later? No, for two reasons. Constructors never compute away: once a term is `succ a`, every further step happens inside `a`, so it stays a `succ`. Neutral terms never compute away either: their head variable will never get a value. So two different heads in whnf stay different forever, and by confluence, the two terms have no common reduct. The same two facts make the first "yes" final. This is why the algorithm is **sound** (it says yes only for equal types) and **complete** (it says yes for all of them). It always **terminates** because the language is normalizing: every whnf it asks for exists.
+</Insight>
+
+## η: functions that agree on every argument
+
+Here is an equation that the normal-form comparison of chapter 16 gets wrong:
+
+$$
+f \equiv \lambda x.\ f\ x
+$$
+
+Both sides are normal forms, and they're different: one is a variable, the other a λ. But they're the same function. Applied to any argument $a$, the right side gives $(\lambda x.\ f\ x)\ a$, which is $f\ a$ by β. No program can tell them apart. This equation is called **η** (eta). Its version for pairs says that a pair is determined by its parts:
+
+$$
+p \equiv (\mathsf{fst}\ p,\ \mathsf{snd}\ p)
+$$
+
+Agda, Lean and Rocq all include η for functions in definitional equality: a proof assistant that rejected $P\ f$ where $P\ (\lambda x.\ f\ x)$ is expected would be annoying for no good reason. Adding η to the algorithm takes one more case in step 3. When one side is a λ and the other is neutral, apply both to a fresh variable $x$, and compare the results:
+
+$$
+\textsf{≡-η}\ \dfrac{t\ \equiv\ e\ x}{\lambda x.\ t\ \equiv\ e}\ x\ \text{fresh}
+\qquad\qquad
+\textsf{≡-η×}\ \dfrac{a \equiv \mathsf{fst}\ e \qquad b \equiv \mathsf{snd}\ e}{(a, b)\ \equiv\ e}
+$$
+
+and the same with the sides swapped. On the left side, $(\lambda x.\ t)\ x$ would compute to $t$ in one step, so ≡-η writes the body $t$ directly. The checker of this book has used this algorithm since chapter 16, with η, so it accepts these:
+
+<DepLab tabs="eq,types" example="nbe-eta" />
+
+η is the reason the algorithm compares a λ with a *neutral* term, and not with every term: a λ and a pair, or a λ and `0`, are still different heads.
+
+<Insight title="The η that needs types">
+`Unit` has one value, so every term of type `Unit` should equal `unit`. That's η for `Unit`: $u \equiv \mathsf{unit}$ when $u : \mathsf{Unit}$. The algorithm above can't use it. It looks at terms only, and a neutral term like $u$ doesn't say what its type is. The same goes for η with `Empty`, and for records with no fields. Checkers that want these rules compare at a type: $\Gamma \vdash A \equiv B : T$, and at type `Unit`, they say yes without looking. This is **type-directed** conversion. Agda does it. The Lab doesn't, and exercise 5 shows the difference.
+</Insight>
+
+## Normalization by evaluation
+
+The algorithm needs one operation over and over: compute to whnf. The checker of chapter 16 does it by **substitution**, like the stepper in the Run tab. A β-step $(\lambda x.\ t)\ u$ copies $t$ with $u$ in place of $x$. Substitution walks the whole body, renames bound variables when they would capture something (chapter 2), and builds a new term. Then the next step does it again.
+
+That's not how anybody runs a program. An interpreter, like the one you'd write for a small language in any course, uses **environments**. To run a λ, it doesn't copy its body: it pairs the body with the current values of its variables. That pair is a **closure**. Applying a closure runs its body in its environment, extended with the argument. Nothing is copied, and nothing is renamed.
+
+**Normalization by evaluation** (NbE) uses such an interpreter to normalize terms, open terms included. It needs two things that an ordinary interpreter doesn't have.
+
+1. **Neutral values.** An interpreter for closed programs never meets an unknown variable. NbE adds one more kind of value: a variable, with the eliminations that were applied to it. Running `natrec` on a number takes the usual step. Running it on a neutral value doesn't fail: it adds `natrec …` to the list of what waits on that variable.
+2. **Reading back.** At the end, the result is a value, not a term. A second function, `readBack`, turns the value back into a term in normal form. Numbers, pairs and neutral values are read back part by part. A closure is the interesting case: to see what a function does, call it. `readBack` applies it to a fresh variable, a neutral value, then reads back the result as the body of a λ.
+
+So normalizing is running the term, then reading the result back:
+
+$$
+\mathsf{normalize}(t) = \mathsf{readBack}(\mathsf{eval}(t))
+$$
+
+Here is the heart of the code, slightly simplified:
+
+```ts
+type Value =
+  | { tag: 'VLam'; name: string; env: Env; body: Term }   // a closure
+  | { tag: 'VZero' } | { tag: 'VSucc'; arg: Value }
+  | { tag: 'VNeutral'; head: string; spine: Elim[] }      // x, then what waits on it
+  | …
+
+function evaluate(t: Term, env: Env): Value {
+  switch (t.tag) {
+    case 'Var': return env.get(t.name) ?? { tag: 'VNeutral', head: t.name, spine: [] };
+    case 'Lam': return { tag: 'VLam', name: t.name, env, body: t.body };
+    case 'App': return apply(evaluate(t.fn, env), evaluate(t.arg, env));
+    …
+  }
+}
+
+function apply(f: Value, a: Value): Value {
+  if (f.tag === 'VLam') return evaluate(f.body, f.env.with(f.name, a));   // β
+  return { ...f, spine: [...f.spine, { tag: 'EApp', arg: a }] };           // f is neutral
+}
+
+function readBack(v: Value): Term {
+  switch (v.tag) {
+    case 'VLam': {
+      const x = freshName(v.name);
+      return { tag: 'Lam', name: x, body: readBack(apply(v, neutral(x))) };
+    }
+    case 'VNeutral': // the variable, then each elimination, with its arguments read back
+    …
+  }
+}
+```
+
+`evaluate` never substitutes. A variable is looked up in the environment, and a variable that isn't there is unknown, so it becomes a neutral value. `apply` is β when the function is a closure, and adds to the spine when it is neutral. The same goes for `fst`, `if` and `natrec`.
+
+<DepLab tabs="nbe,run" example="nbe-eval" />
+
+The NbE tab evaluates the last line, `W`. Its value is a closure, `⟨λn. Vec (plus 2 n)⟩`: the body is not run yet. To read it back, the tab applies the closure to a fresh variable `n`, which runs the body. `plus 2 n` takes two steps and gives `succ (succ n)`, and `Vec` builds two Σ types. Inside them, `natrec n of …` is a neutral value: `Vec` waits for `n`. Reading back gives the normal form. Compare with the Run tab, which computes the same normal form by substitution, one step at a time. Add `let plusTwo (n : Nat) : Nat = plus n 2` and end the program with `plusTwo`: this time, the body of the closure evaluates to a neutral value, a `natrec` waiting for `n`.
+
+### Values are already in whnf
+
+Look at what a value can be: a constructor, whose parts are values or closures, or a neutral value. That's exactly the shape of a term in weak head normal form. Evaluating a term computes its whnf, and the closures are the parts not computed yet. They're computed when the algorithm looks inside them.
+
+So the equality algorithm works even better on values. Step 2, "compute to whnf", disappears: values are always in whnf. To compare two closures, apply both to the same fresh variable, and compare the results. That's what ≡-Pi and ≡-Lam did, now without substitution. To compare two neutral values, compare their heads, then their spines. η is one line: when one side is a closure, apply both to a fresh variable. Many implementations work this way, such as Idris 2 and most small checkers written for teaching or research. Agda, Lean and Rocq compute with abstract machines of their own, but compare types from the outside in, as above. The tests of this chapter check that both ways agree: the algorithm on values gives the same answer as the algorithm on terms for every comparison the book's checker makes, and NbE gives the same normal form as the stepper for every type and result of every example.
+
+### Inside a real checker
+
+Once evaluation is the way to compute, a checker can keep its types as values from the start. Γ maps each variable to the value of its type. Checking $t : A$ takes $A$ as a value. T-App, which says that $t\ u$ has type $[x := u]\,B$, needs no substitution: the function's type is a Π value whose codomain is a closure, and the result type is that closure applied to the value of $u$. The only place where terms come back is in error messages, which read the values back.
+
+Fresh variables become simple too. A variable is named by its position in the context, counted from the outside: the first variable bound is 0, the next is 1, and so on. These are **de Bruijn levels**, the mirror image of chapter 2's de Bruijn indices, which count from the inside. A level never changes when you go under more binders, so a neutral value never needs renaming, and a fresh variable is just the current size of the context. With environments for evaluation and levels for fresh variables, the checker never renames anything.
+
+The Lab's checker doesn't go this far: it keeps types as terms, so the Derivation tab can show them, and computes by substitution. The algorithm it uses to compare them is the one of this chapter.
+
+<Insight title="Why “normalization by evaluation”?">
+The name comes from Ulrich Berger and Helmut Schwichtenberg (1991), who wanted to normalize terms of the simply typed λ-calculus quickly, using the evaluator of the language the prover was written in. Their idea was the one above: evaluate the term into the host language's own functions, then read the function back by applying it to a fresh variable. Their version was typed. Reading back a value at type $A \to B$ always builds a λ, even for a neutral value, so it builds η-long normal forms, and handles η for `Unit` too. The version in this chapter is untyped, and pays for it with the Insight above. Thierry Coquand's 1996 algorithm for checking dependent types already used closures and the equality algorithm on values, and Andreas Abel turned NbE into a method for proving that the algorithm is correct.
+</Insight>
+
+## What this buys, and what it doesn't
+
+The algorithm decides definitional equality exactly: no more, no less. It's fast, and it knows η, but it can't make `plus n 0` equal to `n`. That equation is true for every number, but it's not a computation: it's a theorem, proved by induction, and the checker doesn't do induction. So chapter 16's lesson still holds. What the checker accepts depends on how your functions are written, and facts that don't compute must be proved.
+
+To use such a proof, you need a way to rewrite one side into the other inside a type, and that needs a better notion of equality than chapter 16's `Eq`, which only works for numbers. Chapter 21 builds it: the identity type. First, chapter 20 replaces `natrec` with something more general: inductive types, of which `Nat` is just one.
+
+## Exercises
+
+<Exercise n="1" title="Neutral or not?">
+With `n : Nat`, `b : Bool` and `f : Nat -> Nat` unknown, compute each term to weak head normal form. Is the result a constructor or a neutral term? If it is neutral, what is its head?
+
+`plus n 2` · `plus 2 n` · `fst (n, 0)` · `if b then 0 else 1` · `f (plus 1 1)` · `Vec (succ n)` · `(\x. x) f`
+
+<Fragment slot="solution">
+- `plus n 2` computes to `natrec n of 0 ⇒ 2 | …`: neutral, head `n`.
+- `plus 2 n` computes to `succ (natrec 1 of …)`: a constructor, `succ`. Its argument isn't computed yet: that's what *weak head* means.
+- `fst (n, 0)` computes to `n`: neutral, a variable alone.
+- `if b then 0 else 1` is already in whnf: neutral, head `b`.
+- `f (plus 1 1)` is already in whnf: neutral, head `f`. Its argument is not computed: whnf only looks at the head.
+- `Vec (succ n)` computes to `Nat × natrec n of …`: a constructor, Σ.
+- `(\x. x) f` computes to `f`: neutral.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Run the algorithm by hand">
+Decide `Vec (plus 1 n) ≡ Nat * Vec n` with the algorithm, step by step, naming each rule. Then decide `Vec (plus n 1) ≡ Nat * Vec n`, and say where it fails. Check your answers: in *Comparing step by step*, add `let one (n : Nat) (v : Vec (plus 1 n)) : Nat * Vec n = v`, and look at the Equality tab.
+
+<Fragment slot="solution">
+The first: ≡-Whnf computes `Vec (plus 1 n)` to `Nat × natrec (plus 0 n) of …` (the right side is already in whnf). ≡-Σ compares `Nat` with `Nat`: ≡-Refl. Then `natrec (plus 0 n) of …` with `Vec n`: ≡-Whnf computes both to `natrec n of …`, and ≡-Refl ends it. Equal.
+
+The second: ≡-Whnf computes `Vec (plus n 1)` to `natrec (natrec n of …) of …`, stuck on `n`, while the right side is a Σ type. A neutral term and a constructor: not equal, and the Equality tab shows `stuck on n ≠ a Σ type`.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Neutral terms in the wild">
+Which of these does the checker accept? Predict, then try each one in *Computing with unknowns*.
+```
+let a (f : Nat -> Nat) (n : Nat) (x : P (f (plus 0 n))) : P (f n) = x
+let b (f : Nat -> Nat) (n : Nat) (x : P (f n)) : P (f (plus n 0)) = x
+let c (t : Bool) (x : P (if t then 1 else 1)) : P 1 = x
+```
+
+<Fragment slot="solution">
+`a` is accepted: both sides are neutral with head `P`, then neutral with head `f`, and ≡-App compares `plus 0 n` with `n`, which are equal after computation. `b` is rejected: `plus n 0` is stuck on `n`, and is not `n`. `c` is rejected too, which is more surprising: both branches give 1, but `if t then 1 else 1` is stuck on `t`, a neutral term, and `1` is a constructor. They're equal for every `t`, but not definitionally equal. You'd need a proof by cases on `t`.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Read back by hand">
+Evaluate `\n. plus n 1` in the empty environment, then read the value back, step by step. Which value does `natrec` produce when it meets the fresh variable?
+
+<Fragment slot="solution">
+Evaluating the λ gives a closure, `⟨λn. plus n 1⟩`, with an empty environment: nothing runs yet. To read it back, choose a fresh variable, say `n`, and apply the closure to the neutral value `n`. That runs `plus n 1`: `plus` is unfolded to its value, a closure, and applying it twice gives `natrec m of 0 ⇒ n | …` evaluated with `m ↦ n` and `n ↦ 1`. `natrec` meets the neutral value `n`, so it can't step: it evaluates its `0` case to `1`, keeps its `succ` case as a closure, and returns the neutral value `natrec n of 0 ⇒ 1 | succ k, r ⇒ succ r`, with head `n`. Reading it back reads back `n`, the `1`, and the closure, by applying it to two more fresh variables `k` and `r`, which gives `succ r`. The result is `λn. natrec n of 0 ⇒ 1 | succ k, r ⇒ succ r`. Put `let f (n : Nat) : Nat = plus n 1` and the last line `f` in *Evaluating with unknowns* to check.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="η for Unit">
+In *η: functions and pairs*, add:
+```
+postulate R : Unit -> Type
+let etaUnit (u : Unit) (x : R u) : R unit = x
+```
+What does the checker say? Why is it true that `R u` and `R unit` are the same type, for every `u`? What would the checker need to know to accept it?
+
+<Fragment slot="solution">
+It is rejected: `u` is neutral, `unit` is a constructor, and the algorithm only uses η when one side is a λ or a pair. Yet the only value of type `Unit` is `unit`, so for every closed `u`, `R u` is `R unit`. To accept it, the checker must know that `u` has type `Unit`, which the term alone doesn't say. A type-directed algorithm compares at a type, `u ≡ unit : Unit`, and has a rule that two terms of type `Unit` are always equal. Its NbE version reads back at a type: any value of type `Unit` reads back as `unit`, even a neutral one.
+</Fragment>
+</Exercise>
+
+<Exercise n="6" title="Why not just normalize?">
+Write two types whose comparison with chapter 16's method (normalize both, compare) takes many steps, while this chapter's algorithm decides it in a few. Then write two types for which both methods take about as long.
+
+<Fragment slot="solution">
+`Vec 500` and `Nat -> Nat`: normalizing `Vec 500` builds a Σ type 500 levels deep, while the algorithm stops after one ≡-Whnf, at Σ ≠ Π. Another: `P (plus 300 300)` and `P (plus 300 300)` are the same term, so ≡-Refl answers without computing anything. Both methods take about as long when the types are equal but written differently all the way down: `Vec (plus 100 0)` and `Vec 100` must be compared down to the last `Unit`, and every step of both normal forms is needed.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Ulrich Berger and Helmut Schwichtenberg, *An inverse of the evaluation functional for typed λ-calculus* (LICS 1991): where NbE comes from.
+- Thierry Coquand, *An algorithm for type-checking dependent types* (Science of Computer Programming, 1996): the equality algorithm on values, with closures, in a checker for dependent types.
+- Andreas Abel, *Normalization by Evaluation: Dependent Types and Impredicativity* (habilitation thesis, 2013): NbE as a proof method, with η and types.
+- David Thrane Christiansen, *Checking Dependent Types with Normalization by Evaluation: A Tutorial* (2018, online): the best place to start writing one, in Racket, from the STLC to dependent types.
+- András Kovács, *elaboration-zoo* (GitHub): small Haskell checkers that use NbE and de Bruijn levels, then add holes and unification.
+- Ulf Norell, *Towards a practical programming language based on dependent type theory* (PhD thesis, Chalmers, 2007): the design of Agda 2.
+- Olivier Danvy, *Type-directed partial evaluation* (POPL 1996): typed NbE as a way to specialize programs.
+- Daniel Gratzer, Jonathan Sterling and Lars Birkedal, *Implementing a modal dependent type theory* (ICFP 2019): a modern implementation, with semantic domain and read-back as in this chapter.
+</Deeper>
+
+<InTheCode>
+- `src/lib/nbe.ts`: `convert`, the equality algorithm on terms (≡-Whnf, the head rules, ≡-η and ≡-η×), which returns the derivation the Equality tab shows; `Evaluator`, which evaluates terms into values with closures and neutral values; `readBack`; `nbeNormalize`; and `valuesEqual`, the algorithm on values.
+- `src/lib/pi.ts`: the checker's T-Conv calls `convert`. `whnf` computes weak head normal forms by substitution.
+- `src/scripts/deplab.ts`: the Equality and NbE tabs.
+- `src/lib/nbe.test.ts`: the tests, including the comparison of the two algorithms, and of NbE with the stepper, on every example of the book.
+</InTheCode>

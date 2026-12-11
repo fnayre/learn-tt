@@ -94,7 +94,7 @@ $A \equiv B$, **definitional equality**, means that $A$ and $B$ compute to the s
 - **δ**: a name defined by `let` becomes its definition.
 - the rules of `if`, `fst`, `snd` and `natrec` (next section), when the value they look at is known.
 
-This is chapter 12's type equivalence again. There, types were a small λ-calculus of their own, and two types were equivalent when they had the same normal form. Here the language of types *is* the language of terms, so the checker decides $A \equiv B$ the same way: it **normalizes** both, computing until no step applies, and compares the normal forms, up to the names of bound variables. The Conversion tab shows both computations.
+This is chapter 12's type equivalence again. There, types were a small λ-calculus of their own, and two types were equivalent when they had the same normal form. Here the language of types *is* the language of terms, so the checker decides $A \equiv B$ the same way: it **normalizes** both, computing until no step applies, and compares the normal forms, up to the names of bound variables. The Conversion tab shows both computations. (Chapter 19 opens the box: the checker actually computes only as much as it needs, and also knows that $f$ and $\lambda x.\ f\ x$ are equal.)
 
 The checker doesn't try T-Conv everywhere, which would be hopeless. It uses it where chapter 15's checker used Sub⇐: when it knows the type a term should have, and the term's own type is written differently. It also computes when a rule needs to see the shape of a type: T-App needs a Π type, but the function `sum 3` below has type `Args 3`, which only becomes a Π after a few steps.
 
@@ -102,7 +102,7 @@ The checker doesn't try T-Conv everywhere, which would be hopeless. It uses it w
 With dependent types, deciding whether two types are equal means running the programs inside them. This works because every program of this language terminates: like the STLC (chapter 5) and System F (chapter 9), it is **normalizing**, so normal forms exist and the checker always gets an answer. Add `fix` and the checker could loop forever on a type like $\mathsf{Vec}\ (\mathsf{loop}\ 0)$. That is why proof assistants like Agda, Coq and Lean refuse general recursion, and check that every recursive function terminates.
 </Insight>
 
-The equality is up to computation, and nothing more. $\mathsf{plus}\ n\ 0$ and $n$ are equal for every number $n$, but when $n$ is a variable, $\mathsf{plus}\ n\ 0$ doesn't compute, and the checker can't see that they're equal. We'll meet this limit again with proofs.
+The equality is up to computation, and nothing more. $\mathsf{plus}\ n\ 0$ and $n$ are equal for every number $n$, but when $n$ is a variable, $\mathsf{plus}\ n\ 0$ doesn't compute, and the checker can't see that they're equal. We'll meet this limit again with proofs, and chapter 19 explains how the checker computes with unknown variables like $n$.
 
 ## Recursion on numbers
 

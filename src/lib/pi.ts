@@ -36,6 +36,7 @@
 // terms. Types are compared by computing their normal forms (the conversion rule, T-Conv).
 
 import { ParseError } from './parser';
+import { type EqNode, convert } from './nbe';
 
 export type BaseName = 'Nat' | 'Bool' | 'Unit' | 'Empty';
 
@@ -860,6 +861,8 @@ export interface Conv {
   shape?: 'a function type' | 'a pair type' | 'a sort';
   /** The item of the program it belongs to. */
   item?: number;
+  /** How the conversion algorithm decided found ≡ expected (chapter 19); not set for `shape`. */
+  eq?: EqNode;
 }
 
 export interface DDeriv {
@@ -1026,16 +1029,19 @@ class Checker {
     const found = d.type!;
     if (alphaEq(found, expected)) return { ...d, type: expected };
     const defs = defsOf(ctx);
-    let nfFound: DTerm | null = null, nfExpected: DTerm | null = null, ok = false, error: string | undefined;
+    let nfFound: DTerm | null = null, nfExpected: DTerm | null = null, ok = false, error: string | undefined, eq: EqNode | undefined;
     try {
+      // decided by the conversion algorithm (chapter 19), which is lazier than normalizing and knows η;
+      // the normal forms are for display
+      eq = convert(found, expected, defs);
+      ok = eq.ok;
       nfFound = normalize(found, defs);
       nfExpected = normalize(expected, defs);
-      ok = alphaEq(nfFound, nfExpected);
     } catch (e) {
       if (!(e instanceof NormalizeError)) throw e;
-      error = e.message;
+      if (!eq) error = e.message;
     }
-    const c: Conv = { ctx, term: d.term, found, expected, nfFound, nfExpected, ok, item: this.item };
+    const c: Conv = { ctx, term: d.term, found, expected, nfFound, nfExpected, ok, item: this.item, ...(eq ? { eq } : {}) };
     this.convs.push(c);
     if (!ok && !error) {
       const tell = (T: DTerm, N: DTerm | null) => N && this.show(T) !== this.show(N) ? ` (which computes to ${this.show(N)})` : '';

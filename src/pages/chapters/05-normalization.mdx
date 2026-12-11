@@ -153,7 +153,7 @@ So termination has a price. Total languages pay it in expressiveness, and in the
 
 ## Consequences
 
-- **Every type has a canonical form.** A closed term of type $\mathsf{Nat}$ reduces to a numeral, and a closed term of type $\mathsf{Nat} \to \mathsf{Nat}$ to a λ whose body is in normal form. Combined with confluence, two well-typed terms are β-equal exactly when their normal forms are α-equivalent. This makes equality of terms **decidable**, which is what a dependent type checker needs (chapter 18).
+- **Every type has a canonical form.** A closed term of type $\mathsf{Nat}$ reduces to a numeral, and a closed term of type $\mathsf{Nat} \to \mathsf{Nat}$ to a λ whose body is in normal form. Combined with confluence, two well-typed terms are β-equal exactly when their normal forms are α-equivalent. This makes equality of terms **decidable**, which is what a dependent type checker needs (chapters 16 and 19).
 - **Consistency.** In chapter 6, we add an empty type $\bot$, a proposition with no proof. A closed proof of $\bot$ would reduce to a normal form, and a short analysis of normal forms shows there's none of type $\bot$. So no proof of $\bot$ exists, and the logic is consistent. That's the main reason logicians care about normalization.
 - **Not Turing complete.** The STLC with numerals, `if` and Church encodings can only express a small class of functions on numbers: with Church numerals, exactly the *extended polynomials* (Schwichtenberg, 1976): the functions built from $+$, $\times$, constants and a test for zero. Even the predecessor can't be written as a function from Church numerals of some type to Church numerals of the same type.
 
