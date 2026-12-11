@@ -28,7 +28,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 16, part: V, slug: '16-pi-sigma', title: 'Types that depend on values', blurb: 'Π and Σ types, vectors that know their length, and predicate logic as types.', ready: true },
   { n: 17, part: V, slug: '17-coc', title: 'The λ-cube and the Calculus of Constructions', blurb: 'The λ-cube as one rule with four instances, the calculus at its top corner, data and logic from Π alone, and why Type can’t be a Type.', ready: true },
   { n: 18, part: V, slug: '18-lf', title: 'The logical framework', blurb: 'LF: λP with nothing built in, for describing other languages. Judgments as types, binders as functions, derivations as terms, and proofs about languages checked by a machine.', ready: true },
-  { n: 19, part: V, slug: '19-nbe', title: 'Implementing dependent types', blurb: 'Normalization by evaluation, definitional equality, and a dependent type checker.', ready: false },
+  { n: 19, part: V, slug: '19-nbe', title: 'Normalization by evaluation', blurb: 'How the checker computes with unknown variables, when a term is stuck, how it decides that two types are equal, η, and evaluating into values and reading them back.', ready: true },
   { n: 20, part: V, slug: '20-inductive', title: 'Inductive types', blurb: 'Inductive families and eliminators: recursion and induction are the same thing.', ready: false },
   { n: 21, part: V, slug: '21-equality', title: 'Equality', blurb: 'The identity type, J, transport, and a glimpse of homotopy type theory.', ready: false },
   { n: 22, part: V, slug: '22-proof-assistant', title: 'A tiny proof assistant', blurb: 'Holes, goals, universes and Girard’s paradox: proving theorems in the browser.', ready: false },

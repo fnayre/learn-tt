@@ -1699,6 +1699,72 @@ postulate presBeta : (t1 t2 : tp) -> (e : tm -> tm) -> (v : tm)
   -> Pres (app (lam t1 e) v) (e v) t2 (stepBeta t1 e v)
        (ofApp t1 t2 (lam t1 e) v (ofLam t1 t2 e de) dv) dv
 `),
+  // ---------- chapter 19: deciding equality, normalization by evaluation ----------
+  dex('nbe-open', 'Computing with unknowns', `
+${PLUS}
+
+-- A predicate on numbers, with nothing known about it.
+postulate P : Nat -> Type
+
+-- plus recurses on its first argument. Here it is 0 or 2, so plus
+-- computes, even though n is unknown.
+let zeroPlus (n : Nat) (x : P (plus 0 n)) : P n = x
+let twoPlus (n : Nat) (x : P (plus 2 n)) : P (succ (succ n)) = x
+
+-- With n first, plus is stuck: it waits for n.
+let plusTwo (n : Nat) : Nat = plus n 2
+plusTwo
+`),
+  dex('nbe-open-bad', 'Stuck on a variable', `
+${PLUS}
+
+${VEC}
+
+postulate P : Nat -> Type
+
+-- plus n 0 is stuck on n, so it is not definitionally equal to n.
+let plusZero (n : Nat) (x : P (plus n 0)) : P n = x
+
+-- Vec (plus n 2) is stuck too: it is not visibly a pair type.
+let pairs (n : Nat) (v : Vec (plus n 2)) : Nat * Nat * Vec n = v
+`),
+  dex('nbe-conv', 'Comparing step by step', `
+${PLUS}
+
+${VEC}
+
+postulate P : Nat -> Type
+
+-- Both sides are P applied to something, and P is unknown:
+-- compare the arguments.
+let swap (m n : Nat) (x : P (plus (succ m) n)) : P (succ (plus m n)) = x
+
+-- Vec (plus 2 n) computes to a pair type, one constructor at a time.
+let pairs (n : Nat) (v : Vec (plus 2 n)) : Nat * Nat * Vec n = v
+`),
+  dex('nbe-eta', 'η: functions and pairs', `
+postulate P : (Nat -> Nat) -> Type
+
+-- f and \\n. f n are different normal forms. They are equal by η:
+-- applied to any n, both give f n.
+let eta (f : Nat -> Nat) (x : P f) : P (\\n. f n) = x
+
+postulate Q : Nat * Nat -> Type
+
+-- A pair is equal to p when its parts are fst p and snd p.
+let etaPair (p : Nat * Nat) (x : Q p) : Q (fst p, snd p) = x
+`),
+  dex('nbe-eval', 'Evaluating with unknowns', `
+${PLUS}
+
+${VEC}
+
+-- Vectors of length 2 + n, for an unknown n.
+let W (n : Nat) : Type = Vec (plus 2 n)
+
+-- The last line is evaluated by the NbE tab.
+W
+`),
 ];
 
 export const depExampleById = (id: string) => DEP_EXAMPLES.find((e) => e.id === id);

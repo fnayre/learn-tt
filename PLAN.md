@@ -83,7 +83,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 | 16 | Types that depend on values | λΠ | one syntax for terms and types, Π and Σ types, the conversion rule, type families computed by recursion, vectors with a length, dependent recursion as induction, predicate logic as types (∀ and ∃), proofs by computation and by induction, the cube's Π rules | ✅ |
 | 17 | The λ-cube and the Calculus of Constructions | CoC | the cube as one Π rule with four instances (pure type systems), the eight corners checked side by side, CoC's six rules, impredicativity, impredicative encodings of data, higher-order logic and the logic cube, Leibniz equality of values, induction as a function, what encodings can't do (induction, large elimination, strong ∃), `Type : Type` and Girard's paradox, universes, normalization and consistency | ✅ |
 | 18 | The logical framework | LF | λP with nothing built in, signatures, judgments as types, functions as relations, higher-order abstract syntax, hypothetical judgments, adequacy and canonical forms, exotic terms, metatheorems as relations (Twelf), preservation case by case, HOAS versus positivity, Twelf, Beluga and Abella | ✅ |
-| 19 | Implementing dependent types | CoC | normalization by evaluation, definitional equality, conversion checking, bidirectional checking with dependent types | ⬜ |
+| 19 | Normalization by evaluation | λP | computing with unknown variables, neutral (stuck) terms, weak head normal form, the conversion algorithm (compare heads, recurse), η for functions and pairs, η that needs types, NbE: evaluation into values with closures and neutral values, read-back, equality on values, de Bruijn levels | ✅ |
 | 20 | Inductive types | CoC + inductives | inductive families, eliminators, induction as recursion, structural recursion, positivity | ⬜ |
 | 21 | Equality | CoC + Id | the identity type, J, propositional vs definitional equality, transport; a glimpse of HoTT and univalence | ⬜ |
 | 22 | A tiny proof assistant (capstone) | CoC + inductives + holes | holes and goals, elaboration, universes, Girard's paradox, proving theorems about lists in the browser | ⬜ |
@@ -151,12 +151,13 @@ enables a set of constructs and a set of typing rules.
   Chapter 17 parameterizes the checker by a corner of the λ-cube (which Π rules (s₁, s₂) it has,
   and whether `Type : Type`): the default is λP, and λC is the Calculus of Constructions.
   Chapter 18 adds LF, λP with nothing built in (no `Nat`, `Bool`, `natrec`, `if` or Σ).
+- `nbe.ts`: deciding definitional equality (chapter 19): the conversion algorithm on terms (whnf, compare heads, recurse, η), recorded as a derivation, which the checker of `pi.ts` uses for T-Conv; normalization by evaluation (values with closures and neutral values, read-back) and the same algorithm on values.
 - `lf.ts`: canonical forms of LF (chapter 18): a search that runs a signature as a logic
   program, Twelf style (unification for the parameters that appear in the goal, search for the
   premises), and lists the canonical terms of a type by size. Every result is checked again.
 
 Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
-`nbe.ts`, `linear.ts`, `seplogic.ts`…) rather than growing one checker.
+`linear.ts`, `seplogic.ts`…) rather than growing one checker.
 
 ### Widgets
 
@@ -165,11 +166,11 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 | Lab | all | editor + tabs: **Run** (stepper with rule names and the redex highlighted), **Strategies** (compare evaluation orders), **Types** (types of definitions, errors), **Derivation** (proof tree), **Erase** (chapter 9: the program without its types), **Free theorem** and **Inhabitants** (chapter 10), **Encode ∃** (chapter 11: the program with ∃ encoded by ∀) and **Observe** (chapter 11: random clients try to tell packages apart), **Kinds** (chapter 12: the kind of each type definition, and its kinding derivation) and **Type steps** (chapter 12: types normalized one δ- or β-step at a time), **Subtyping** (chapter 13: every use of subsumption with its derivation, and any question S <: T, with the kernel or full F<: rule, plus joins and meets), **Equivalence** and **Erase fold** (chapter 14: the equivalences of equi-recursive types with their coinductive derivations, any question S ≡ T with both types unrolled, and the program without fold and unfold; a menu switches between iso- and equi-recursive types), **Annotations** and **Elaborate** (chapter 15: which annotations are needed, a program with as few as possible, and the fully annotated program the checker elaborates, with its casts) |
 | SafetyGrid | 1 | sorts programs into "goes wrong?" × "accepted?", showing soundness and false alarms |
 | RuleGame | 3 | build a typing derivation goal-first by picking rules |
-| DepLab | 16+ | the Lab of the dependently typed languages: **Types** (with what each type computes to), **Derivation**, **Conversion** (each place the checker compared types by computing, with both computations step by step), **Run**, and from chapter 17 a menu for the corner of the λ-cube and **Cube** (the program checked in all eight corners and λ*, item by item), and from chapter 18 LF in the menu and **Canonical forms** (the canonical terms of the program's last line, a type, by size) |
+| DepLab | 16+ | the Lab of the dependently typed languages: **Types** (with what each type computes to), **Derivation**, **Conversion** (each place the checker compared types by computing, with both computations step by step), **Run**, and from chapter 17 a menu for the corner of the λ-cube and **Cube** (the program checked in all eight corners and λ*, item by item), and from chapter 18 LF in the menu and **Canonical forms** (the canonical terms of the program's last line, a type, by size), and from chapter 19 **Equality** (each comparison of the conversion algorithm as a derivation of A ≡ B, or where it found two different heads) and **NbE** (the last line evaluated to a value, with closures and neutral values, then read back) |
 | ProofProgram | 6+ | a proof tree and its λ-term side by side; normalizing one normalizes the other |
 | BreakIt | 4, 13 | add an unsound rule and find a well-typed program that gets stuck, or let random search (with shrinking) find one |
 | Reduce | 5 | reduce any redex, anywhere; Turing's measure; explore every reduction order |
-| Lab Unify tab / NbE stepper | 8, 18 | the equations of a term and unification one rule at a time; normalization by evaluation |
+| Lab Unify tab | 8 | the equations of a term and unification one rule at a time |
 | Goals | 19–21 | holes and goal display for the proof assistant |
 | HeapDiagram | 24–25 | heaps, `*` splitting, the frame rule |
 

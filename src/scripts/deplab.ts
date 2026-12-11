@@ -5,15 +5,17 @@
 import { DEP_EXAMPLES, depExampleById, type DepExample } from '../lib/examples';
 import {
   type Conv, type Corner, type DDeriv, type DProgram, type DStep, type DTerm, type PiResult, CORNERS, LF, LP, PI_KEYWORDS, STAR, checkPi,
-  cornerByName, defsOf, firstError, fold, freeVars, itemError, normalize, printCtx, printD, printMarked, runMain, stuckAt, trace, tryParsePi,
+  NormalizeError, alphaEq, cornerByName, defsOf, firstError, fold, fresh, freeVars, itemError, normalize, printCtx, printD, printMarked, runMain, stuckAt,
+  trace, tryParsePi,
 } from '../lib/pi';
 import { canonicalForms } from '../lib/lf';
+import { type EqNode, type Value, Evaluator, eqNodes, printValue, readBack, vvar } from '../lib/nbe';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { type ViewNode, renderTree } from './tree';
 
-type Tab = 'types' | 'tree' | 'conv' | 'run' | 'cube' | 'canon';
-const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run', cube: 'Cube', canon: 'Canonical forms' };
+type Tab = 'types' | 'tree' | 'conv' | 'run' | 'cube' | 'canon' | 'eq' | 'nbe';
+const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run', cube: 'Cube', canon: 'Canonical forms', eq: 'Equality', nbe: 'NbE' };
 const ALL_CORNERS = [...CORNERS, STAR];
 /** The systems of the corner menu: the cube, λ*, and LF (chapter 18). */
 const MENU_CORNERS = [...ALL_CORNERS, LF];
@@ -40,6 +42,7 @@ class DepLab extends HTMLElement {
   private res: PiResult | null = null;
   private treeItem = -1;
   private convPick = -1;
+  private eqPick = -1;
   private maxSize = 6;
   private corner: Corner = LP;
   private cornerSelect: HTMLSelectElement | null = null;
@@ -113,6 +116,7 @@ class DepLab extends HTMLElement {
   private analyze() {
     const parsed = tryParsePi(this.editor.getDoc());
     this.convPick = -1;
+    this.eqPick = -1;
     if (!parsed.ok) {
       this.program = null;
       this.res = null;
@@ -149,6 +153,8 @@ class DepLab extends HTMLElement {
       case 'run': return this.renderRun();
       case 'cube': return this.renderCube();
       case 'canon': return this.renderCanon();
+      case 'eq': return this.renderEq();
+      case 'nbe': return this.renderNbe();
     }
   }
 
@@ -206,7 +212,7 @@ class DepLab extends HTMLElement {
         conclusion: h('span', { class: 'judgment' }, h('span', { class: 'j-type' }, this.show(c.found)), h('span', { class: 'j-turn' }, c.ok ? ' ≡ ' : ' ≢ '),
           h('span', { class: 'j-type' }, c.shape ? printD(c.expected) : this.show(c.expected))),
         rule: '≡',
-        side: c.shape ? 'compute the outermost constructor' : nf ? `both compute to ${nf.length > 80 ? nf.slice(0, 77) + '…' : nf}` : c.ok ? 'same normal form' : 'different normal forms',
+        side: c.shape ? 'compute the outermost constructor' : c.ok && !sameNf(c) ? 'equal up to η' : nf ? `both compute to ${nf.length > 80 ? nf.slice(0, 77) + '…' : nf}` : c.ok ? 'same normal form' : 'different normal forms',
         premises: [], state: c.ok ? 'ok' : 'error',
       });
     }
@@ -287,7 +293,9 @@ class DepLab extends HTMLElement {
     side(c.shape ? 'The type' : 'Found', c.found, !!c.shape);
     if (!c.shape) side('Needed', c.expected, false);
     if (!c.shape) {
-      box.append(h('p', { class: c.ok ? 'good' : 'bad' }, c.ok
+      box.append(h('p', { class: c.ok ? 'good' : 'bad' }, c.ok && !sameNf(c)
+        ? 'Different normal forms, but equal up to η (chapter 19): one is a λ or a pair, and the other is not, but they agree on every argument, or on both projections. T-Conv applies.'
+        : c.ok
         ? 'Same normal form (up to the names of bound variables): the types are equal, and T-Conv applies.'
         : 'Different normal forms: the types are not equal, so the term is rejected.'));
     } else {
@@ -374,6 +382,88 @@ class DepLab extends HTMLElement {
     this.panel.append(h('p', { class: 'hint' }, 'A canonical term has no β-redex, and a λ for each Π of its type (it is η-long): inside, a constant or a variable applied to all its arguments. The size counts the constants and variables. The search runs the signature as a logic program: to build a term of an atomic type, it tries each constant and each variable whose type ends in that family, solves the parameters that appear in the goal by unification, and searches for the others, the premises. Each term listed is checked again by the type checker.'));
   }
 
+  // ---------- Equality (chapter 19) ----------
+
+  private eqView(n: EqNode, depth = 0): ViewNode {
+    return {
+      conclusion: h('span', { class: 'judgment' }, h('span', { class: 'j-type' }, printD(n.left)), h('span', { class: 'j-turn' }, n.ok ? ' ≡ ' : ' ≢ '),
+        h('span', { class: 'j-type' }, printD(n.right))),
+      rule: n.rule,
+      side: n.side,
+      premises: n.premises.map((p) => this.eqView(p, depth + 1)),
+      state: n.ok ? 'ok' : 'error',
+      collapsed: depth >= 8 && n.ok,
+    };
+  }
+
+  private renderEq() {
+    const res = this.res!;
+    const convs = res.convs.filter((c) => c.eq);
+    if (!convs.length) {
+      this.panel.append(h('p', { class: 'hint' }, 'The checker never compared two types written differently.'));
+      return;
+    }
+    const pick = this.eqPick >= 0 && this.eqPick < convs.length ? this.eqPick : convs.length - 1;
+    const sel = h('select', { 'aria-label': 'Which comparison' }) as HTMLSelectElement;
+    for (const [i, c] of convs.entries()) {
+      const item = res.items[c.item ?? 0];
+      sel.append(h('option', { value: String(i) }, `${c.ok ? '✓' : '✗'} ${clip(`${printD(c.found)} ≡ ${printD(c.expected)}`)}${item?.name ? `  (in ${item.name})` : ''}`));
+    }
+    sel.value = String(pick);
+    sel.addEventListener('change', () => { this.eqPick = Number(sel.value); this.render(); });
+    this.controls.append(h('label', {}, 'Compare ', sel));
+    const c = convs[pick];
+    const ctx = printCtx(c.ctx, this.show);
+    const nodes = eqNodes(c.eq!);
+    this.panel.append(h('p', { class: `status ${c.ok ? 'good' : 'bad'}` }, c.ok ? 'Equal' : 'Not equal',
+      h('span', { class: 'muted' }, ` (${times(nodes.filter((n) => n.rule === '≡-Whnf').length)} computed to weak head normal form, ${nodes.length} comparison${nodes.length === 1 ? '' : 's'})`)));
+    if (ctx) this.panel.append(h('p', { class: 'hint' }, `In the context ${ctx}: these variables are unknown, so computation stops at them.`));
+    this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(this.eqView(c.eq!))));
+    this.panel.append(h('p', { class: 'hint' }, 'Read from the bottom. ≡-Refl: the two sides are the same term (up to the names of bound variables), so nothing is computed. ≡-Whnf: compute both sides until their outermost constructor shows (weak head normal form). Then the heads are compared: the same constructor (≡-Pi, ≡-Succ, ≡-App…) means comparing what is under it, in order, with the same fresh variable under a binder; different heads (≢) mean the types are not equal. A neutral term, stuck on a variable, is only equal to a term stuck on the same variable in the same way. ≡-η compares a λ with a term that is not one, by applying both to a fresh variable, and ≡-η× a pair with a term that is not one, by their projections. Click a judgment to fold it.'));
+  }
+
+  // ---------- NbE (chapter 19) ----------
+
+  private renderNbe() {
+    const main = this.program!.items.find((i) => i.kind === 'main');
+    if (!main?.term) {
+      this.panel.append(h('p', { class: 'hint' }, 'End the program with an expression (a line that is not a definition): this tab evaluates it.'));
+      return;
+    }
+    const defs = defsOf(this.res!.ctx);
+    const ev = new Evaluator(defs);
+    const scope = new Set<string>(defs.keys());
+    for (const d of defs.values()) freeVars(d, scope);
+    freeVars(main.term, scope);
+    const row = (label: string, ...content: (HTMLElement | string)[]) => this.panel.append(h('p', { class: 'termhead' }, label), ...content.map((c) => typeof c === 'string' ? h('div', { class: 'term' }, c) : c));
+    let v: Value;
+    try {
+      v = ev.eval(main.term);
+    } catch (e) {
+      if (!(e instanceof NormalizeError)) throw e;
+      this.panel.append(h('p', { class: 'status bad' }, e.message));
+      return;
+    }
+    row('1. Evaluate', printValue(v));
+    this.panel.append(h('p', { class: 'hint' }, `${ev.steps} step${ev.steps === 1 ? '' : 's'}. ⟨…⟩ is a closure: the body of a binder, not yet run, with the values of the variables it uses from outside, as [x ↦ v]. A value that starts with a variable is neutral: something waits for that variable.`));
+    // one level under the binder, to show where the fresh variable goes
+    if (v.tag === 'VLam' || v.tag === 'VPi' || v.tag === 'VSigma') {
+      const x = fresh(v.name, scope);
+      try {
+        const body = v.tag === 'VLam' ? ev.instantiate(v.body, vvar(x)) : ev.instantiate(v.cod, vvar(x));
+        row(`2. Read back: apply the closure to a fresh variable ${x}, and evaluate its body`, printValue(body));
+      } catch (e) { if (!(e instanceof NormalizeError)) throw e; }
+    }
+    try {
+      const nf = readBack(ev, v, scope);
+      row(`${v.tag === 'VLam' || v.tag === 'VPi' || v.tag === 'VSigma' ? '3' : '2'}. The normal form`, printD(nf));
+      this.panel.append(h('p', { class: 'hint' }, `${ev.steps} steps in all. Reading back turns each value into a term: a closure by running its body on a fresh variable, a neutral value by reading back its variable and the arguments waiting on it.`));
+    } catch (e) {
+      if (!(e instanceof NormalizeError)) throw e;
+      this.panel.append(h('p', { class: 'status bad' }, e.message));
+    }
+  }
+
   // ---------- Cube ----------
 
   private renderCube() {
@@ -422,6 +512,8 @@ class DepLab extends HTMLElement {
   }
 }
 
+const times = (n: number) => n === 0 ? 'never' : n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
+const sameNf = (c: Conv) => !c.nfFound || !c.nfExpected || alphaEq(c.nfFound, c.nfExpected);
 const clip = (s: string) => s.length > 60 ? s.slice(0, 57) + '…' : s;
 /** A type, a type operator (from types to a type), or a type family (from values, and maybe types, to a type). */
 function whatReturnsType(T: DTerm): string {
