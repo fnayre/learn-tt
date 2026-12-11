@@ -106,7 +106,7 @@ Each case holds because only one rule could have produced that conclusion.
 Both depend on the annotations. Without them, `λx. x` would have infinitely many types.
 </Insight>
 
-Two more properties are used everywhere, especially in chapter 4's safety proof. **Weakening**: if $\Gamma \vdash t : T$, then $\Gamma, x{:}S \vdash t : T$ for a fresh $x$; extra assumptions don't hurt. **Substitution**: if $\Gamma, x{:}S \vdash t : T$ and $\Gamma \vdash s : S$, then $\Gamma \vdash [x \mapsto s]\,t : T$; replacing a variable by a term of its type preserves typing. The substitution lemma is exactly what makes β-reduction type-safe. (In chapter 22, we'll meet type systems where weakening is *forbidden*, so that every variable must be used, which is how you get linear types and Rust's ownership.)
+Two more properties are used everywhere, especially in chapter 4's safety proof. **Weakening**: if $\Gamma \vdash t : T$, then $\Gamma, x{:}S \vdash t : T$ for a fresh $x$; extra assumptions don't hurt. **Substitution**: if $\Gamma, x{:}S \vdash t : T$ and $\Gamma \vdash s : S$, then $\Gamma \vdash [x \mapsto s]\,t : T$; replacing a variable by a term of its type preserves typing. The substitution lemma is exactly what makes β-reduction type-safe. (In chapter 23, we'll meet type systems where weakening is *forbidden*, so that every variable must be used, which is how you get linear types and Rust's ownership.)
 
 ## Running typed programs
 

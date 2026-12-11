@@ -31,7 +31,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 19, part: V, slug: '19-nbe', title: 'Normalization by evaluation', blurb: 'How the checker computes with unknown variables, when a term is stuck, how it decides that two types are equal, η, and evaluating into values and reading them back.', ready: true },
   { n: 20, part: V, slug: '20-inductive', title: 'Inductive types', blurb: 'Inductive families and eliminators: recursion and induction are the same thing.', ready: false },
   { n: 21, part: V, slug: '21-equality', title: 'Equality', blurb: 'The identity type, J, transport, and a glimpse of homotopy type theory.', ready: false },
-  { n: 22, part: V, slug: '22-proof-assistant', title: 'A tiny proof assistant', blurb: 'Holes, goals, universes and Girard’s paradox: proving theorems in the browser.', ready: false },
+  { n: 22, part: V, slug: '22-proof-assistant', title: 'A tiny proof assistant', blurb: 'Bidirectional checking with dependent types, holes, goals, universes and Girard’s paradox: proving theorems in the browser.', ready: false },
   { n: 23, part: VI, slug: '23-substructural', title: 'Substructural types', blurb: 'Drop weakening and contraction: linear and affine types, and linear logic.', ready: false },
   { n: 24, part: VI, slug: '24-ownership', title: 'Ownership and borrowing', blurb: 'Rust’s model as an affine type system with regions.', ready: false },
   { n: 25, part: VI, slug: '25-hoare', title: 'Hoare logic', blurb: 'Pre- and postconditions, weakest preconditions, and loop invariants.', ready: false },
