@@ -86,7 +86,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 | 19 | Normalization by evaluation | λP | computing with unknown variables, neutral (stuck) terms, weak head normal form, the conversion algorithm (compare heads, recurse), η for functions and pairs, η that needs types, NbE: evaluation into values with closures and neutral values, read-back, equality on values, de Bruijn levels | ✅ |
 | 20 | Inductive types | CoC + inductives | inductive families, eliminators, induction as recursion, structural recursion, positivity | ⬜ |
 | 21 | Equality | CoC + Id | the identity type, J, propositional vs definitional equality, transport; a glimpse of HoTT and univalence | ⬜ |
-| 22 | A tiny proof assistant (capstone) | CoC + inductives + holes | holes and goals, elaboration, universes, Girard's paradox, proving theorems about lists in the browser | ⬜ |
+| 22 | A tiny proof assistant (capstone) | CoC + inductives + holes | bidirectional checking with dependent types (checking against a type kept as a value, synthesis, where annotations are needed, T-Conv at the switch from checking to synthesis), holes and goals, elaboration (implicit arguments by unification), universes, Girard's paradox, proving theorems about lists in the browser | ⬜ |
 
 ### Part VI · Resources and the heap
 
