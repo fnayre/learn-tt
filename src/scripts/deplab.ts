@@ -4,16 +4,20 @@
 
 import { DEP_EXAMPLES, depExampleById, type DepExample } from '../lib/examples';
 import {
-  type Conv, type Corner, type DDeriv, type DProgram, type DStep, type DTerm, type PiResult, CORNERS, LP, PI_KEYWORDS, STAR, checkPi,
+  type Conv, type Corner, type DDeriv, type DProgram, type DStep, type DTerm, type PiResult, CORNERS, LF, LP, PI_KEYWORDS, STAR, checkPi,
   cornerByName, defsOf, firstError, fold, freeVars, itemError, normalize, printCtx, printD, printMarked, runMain, stuckAt, trace, tryParsePi,
 } from '../lib/pi';
+import { canonicalForms } from '../lib/lf';
 import { h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { type ViewNode, renderTree } from './tree';
 
-type Tab = 'types' | 'tree' | 'conv' | 'run' | 'cube';
-const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run', cube: 'Cube' };
+type Tab = 'types' | 'tree' | 'conv' | 'run' | 'cube' | 'canon';
+const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run', cube: 'Cube', canon: 'Canonical forms' };
 const ALL_CORNERS = [...CORNERS, STAR];
+/** The systems of the corner menu: the cube, λ*, and LF (chapter 18). */
+const MENU_CORNERS = [...ALL_CORNERS, LF];
+const SIZES = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 60];
 const cornerOf = (e: DepExample) => cornerByName(e.corner ?? 'λP') ?? LP;
 const TYPE_WORDS = new Set(['Type', 'Nat', 'Bool', 'Unit', 'Empty']);
 const SPEC = { keywords: PI_KEYWORDS, isType: (w: string) => TYPE_WORDS.has(w) || /^[A-Z]/.test(w) };
@@ -36,6 +40,7 @@ class DepLab extends HTMLElement {
   private res: PiResult | null = null;
   private treeItem = -1;
   private convPick = -1;
+  private maxSize = 6;
   private corner: Corner = LP;
   private cornerSelect: HTMLSelectElement | null = null;
   private timer: number | undefined;
@@ -47,6 +52,7 @@ class DepLab extends HTMLElement {
     if (this.editor) return;
     this.tabs = (this.dataset.tabs?.split(',') as Tab[] | undefined) ?? ['types', 'tree', 'conv', 'run'];
     this.tab = (this.dataset.tab as Tab) ?? this.tabs[0];
+    if (this.dataset.size) this.maxSize = Number(this.dataset.size);
     const ids = this.dataset.examples?.split(',') ?? (this.dataset.example ? [this.dataset.example] : undefined);
     this.examples = ids ? ids.map((id) => depExampleById(id)!).filter(Boolean) : DEP_EXAMPLES;
     const first = depExampleById(this.dataset.example ?? '') ?? this.examples[0];
@@ -69,7 +75,7 @@ class DepLab extends HTMLElement {
     const toolbar = h('div', { class: 'toolbar' }, select);
     if (this.dataset.corners !== undefined || this.tabs.includes('cube') || this.examples.some((e) => e.corner)) {
       const cs = h('select', { 'aria-label': 'Corner of the λ-cube' }) as HTMLSelectElement;
-      for (const c of ALL_CORNERS) cs.append(h('option', { value: c.name }, c.typeInType ? `${c.name} (Type : Type)` : c.name));
+      for (const c of MENU_CORNERS) cs.append(h('option', { value: c.name }, c.typeInType ? `${c.name} (Type : Type)` : c.name));
       cs.value = this.corner.name;
       cs.addEventListener('change', () => this.setCorner(cornerByName(cs.value)!));
       this.cornerSelect = cs;
@@ -142,6 +148,7 @@ class DepLab extends HTMLElement {
       case 'conv': return this.renderConv();
       case 'run': return this.renderRun();
       case 'cube': return this.renderCube();
+      case 'canon': return this.renderCanon();
     }
   }
 
@@ -325,6 +332,48 @@ class DepLab extends HTMLElement {
       h('summary', {}, `Trace (${r.steps.length} step${r.steps.length === 1 ? '' : 's'})`), this.stepList(main, r.steps, r.done)));
     this.panel.append(h('p', { class: 'hint' }, 'Normal order: the leftmost, outermost redex first, inside λs too. δ unfolds a definition, β applies a λ, and E-NatRecS turns natrec (succ k) into the succ case, with r bound to the recursion on k.'));
   }
+  // ---------- Canonical forms ----------
+
+  private renderCanon() {
+    const res = this.res!;
+    const mainIdx = this.program!.items.findIndex((i) => i.kind === 'main');
+    const main = mainIdx >= 0 ? res.items[mainIdx] : null;
+    if (!main || !main.term) {
+      this.panel.append(h('p', { class: 'hint' }, 'End the program with a type (a line that is not a definition): this tab lists its canonical terms.'));
+      return;
+    }
+    if (!main.type || main.type.tag !== 'Sort' || main.type.sort !== 'Type') {
+      this.panel.append(h('p', { class: 'hint' }, main.type
+        ? `The last line, ${clip(printD(main.term))}, is not a type: it has type ${this.show(main.type)}. End the program with a type, such as tm.`
+        : 'The last line doesn\'t type check.'));
+      return;
+    }
+    const sel = h('select', { 'aria-label': 'Largest size' }) as HTMLSelectElement;
+    for (const n of SIZES) sel.append(h('option', { value: String(n) }, String(n)));
+    if (!SIZES.includes(this.maxSize)) sel.append(h('option', { value: String(this.maxSize) }, String(this.maxSize)));
+    sel.value = String(this.maxSize);
+    sel.addEventListener('change', () => { this.maxSize = Number(sel.value); this.render(); });
+    this.controls.append(h('label', {}, 'Size at most ', sel));
+    const T = main.term;
+    // the context: everything before the last line
+    const r = canonicalForms(res.ctx, T, this.maxSize, 60);
+    const n = r.terms.length;
+    this.panel.append(h('p', { class: `status ${n ? 'good' : 'bad'}` },
+      n === 0 ? `No canonical term of type ${this.show(T)} of size ${this.maxSize} or less`
+        : `${r.partial ? 'At least ' : ''}${n} canonical term${n === 1 ? '' : 's'} of type ${this.show(T)} of size ${this.maxSize} or less`));
+    const bySize = new Map<number, typeof r.terms>();
+    for (const c of r.terms) bySize.set(c.size, [...(bySize.get(c.size) ?? []), c]);
+    const list = h('dl', { class: 'canon-list' });
+    for (const [size, cs] of bySize) {
+      list.append(h('dt', {}, `size ${size}`, h('span', { class: 'muted' }, ` (${cs.length})`)));
+      // as they are, without folding definitions back: canonical terms are made of constants and variables only
+      for (const c of cs) list.append(h('dd', {}, h('code', {}, printD(c.term))));
+    }
+    this.panel.append(list);
+    if (r.partial) this.panel.append(h('p', { class: 'hint warn-note' }, 'The search stopped before trying everything: there may be more terms of these sizes.'));
+    this.panel.append(h('p', { class: 'hint' }, 'A canonical term has no β-redex, and a λ for each Π of its type (it is η-long): inside, a constant or a variable applied to all its arguments. The size counts the constants and variables. The search runs the signature as a logic program: to build a term of an atomic type, it tries each constant and each variable whose type ends in that family, solves the parameters that appear in the goal by unification, and searches for the others, the premises. Each term listed is checked again by the type checker.'));
+  }
+
   // ---------- Cube ----------
 
   private renderCube() {

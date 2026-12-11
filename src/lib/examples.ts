@@ -1176,11 +1176,58 @@ export interface DepExample {
 }
 const dex = (id: string, title: string, source: string, corner?: string): DepExample => ({ id, title, level: 'pi', source: source.trim() + '\n', ...(corner ? { corner } : {}) });
 const coc = (id: string, title: string, source: string) => dex(id, title, source, 'λC');
+const lf = (id: string, title: string, source: string) => dex(id, title, source, 'LF');
 
 const VEC = `-- Vec n: n numbers in a row. A type computed from a number, by recursion:
 -- Vec 0 is Unit, and Vec (succ k) is Nat * Vec k.
 let Vec (n : Nat) : Type =
   natrec n of 0 => Unit | succ k, V => Nat * V`;
+const NAT_SIG = `-- Syntax: the natural numbers, with nothing built in.
+postulate nat : Type
+postulate z : nat
+postulate s : nat -> nat`;
+const STLC_SYNTAX = `-- The types of the simply typed λ-calculus: nat, and arrows.
+postulate tp : Type
+postulate nat : tp
+postulate arr : tp -> tp -> tp
+
+-- Its terms. A λ takes the type of its variable, and its body as
+-- an LF function: higher-order abstract syntax.
+postulate tm : Type
+postulate z : tm
+postulate s : tm -> tm
+postulate lam : tp -> (tm -> tm) -> tm
+postulate app : tm -> tm -> tm`;
+const STLC_TYPING = `-- The typing judgment e : t, and one constant per rule.
+postulate Of : tm -> tp -> Type
+postulate ofZ : Of z nat
+postulate ofS : (e : tm) -> Of e nat -> Of (s e) nat
+postulate ofLam : (t1 t2 : tp) -> (e : tm -> tm)
+  -> ((x : tm) -> Of x t1 -> Of (e x) t2)
+  -> Of (lam t1 e) (arr t1 t2)
+postulate ofApp : (t1 t2 : tp) -> (e1 e2 : tm)
+  -> Of e1 (arr t1 t2) -> Of e2 t1
+  -> Of (app e1 e2) t2`;
+const STLC_STEP = `-- Reduction, one step at a time (full β, call by name).
+postulate Step : tm -> tm -> Type
+postulate stepBeta : (t : tp) -> (e : tm -> tm) -> (v : tm)
+  -> Step (app (lam t e) v) (e v)
+postulate stepApp : (e1 e1' e2 : tm) -> Step e1 e1'
+  -> Step (app e1 e2) (app e1' e2)
+postulate stepS : (e e' : tm) -> Step e e' -> Step (s e) (s e')`;
+const PRES_HEAD = `-- Preservation, as a relation between a step, a typing of the term
+-- before, and a typing of the term after. One constant per case.
+postulate Pres : (e e' : tm) -> (t : tp) -> Step e e' -> Of e t -> Of e' t -> Type`;
+const PRES_CASES = `-- e1 steps: by induction (the premise Pres …), e1' has the same type.
+postulate presApp : (t1 t2 : tp) -> (e1 e1' e2 : tm) -> (st : Step e1 e1')
+  -> (d1 : Of e1 (arr t1 t2)) -> (d2 : Of e2 t1) -> (d1' : Of e1' (arr t1 t2))
+  -> Pres e1 e1' (arr t1 t2) st d1 d1'
+  -> Pres (app e1 e2) (app e1' e2) t2 (stepApp e1 e1' e2 st) (ofApp t1 t2 e1 e2 d1 d2) (ofApp t1 t2 e1' e2 d1' d2)
+
+-- Under succ: the same, one level down.
+postulate presS : (e e' : tm) -> (st : Step e e') -> (d : Of e nat) -> (d' : Of e' nat)
+  -> Pres e e' nat st d d'
+  -> Pres (s e) (s e') nat (stepS e e' st) (ofS e d) (ofS e' d')`;
 const PLUS = `let plus (m n : Nat) : Nat =
   natrec m of 0 => n | succ k, r => succ r`;
 
@@ -1530,6 +1577,128 @@ let Packed : Type = (A : Type) * A
 let p : Packed = (Nat, 3)
 fst p
 `, 'λ*'),
+
+  // ---------- chapter 18: the logical framework ----------
+  lf('lf-even', 'A judgment and its rules', `
+${NAT_SIG}
+
+-- A judgment, "n is even", and its two rules.
+postulate Even : nat -> Type
+postulate evenZ : Even z
+postulate evenSS : (n : nat) -> Even n -> Even (s (s n))
+
+-- A derivation of "4 is even" is a term, and checking it is type checking.
+let four : nat = s (s (s (s z)))
+let fourEven : Even four = evenSS (s (s z)) (evenSS z evenZ)
+
+Even four
+`),
+  lf('lf-plus', 'Functions as relations', `
+${NAT_SIG}
+
+-- LF can't compute: addition is a judgment Plus m n p, "m + n = p".
+postulate Plus : nat -> nat -> nat -> Type
+postulate plusZ : (n : nat) -> Plus z n n
+postulate plusS : (m n p : nat) -> Plus m n p -> Plus (s m) n (s p)
+
+let two : nat = s (s z)
+let twoTwo : Plus two two (s (s two)) = plusS (s z) two (s two) (plusS z two two (plusZ two))
+
+-- Change the last number: 2 + 2 = 3 has no derivation.
+Plus two two (s (s two))
+`),
+  lf('lf-builtin-bad', 'Nothing built in', `
+-- LF has no numbers of its own, no natrec, no if, no pairs.
+let two : Nat = 2
+let Small (n : Nat) : Type = natrec n of 0 => Unit | succ k, r => Empty
+`),
+  lf('lf-hoas', 'Syntax with binders', `
+${STLC_SYNTAX}
+
+-- λx:nat. succ x, and λf:nat→nat. λx:nat. f (f x)
+let succFn : tm = lam nat (\\x. s x)
+let twice : tm = lam (arr nat nat) (\\f. lam nat (\\x. app f (app f x)))
+
+-- Substitution is LF's own: the body of a λ is a function, so
+-- substituting z for x is applying it to z.
+let body : tm -> tm = \\x. s x
+let substituted : tm = body z
+
+tm
+`),
+  lf('lf-typing', 'Typing derivations as terms', `
+${STLC_SYNTAX}
+
+${STLC_TYPING}
+
+let succFn : tm = lam nat (\\x. s x)
+
+-- The derivation of (λx:nat. succ x) 0 : nat. The premise of ofLam is a
+-- function: given any x, and a proof d that x : nat, it proves succ x : nat.
+let deriv : Of (app succFn z) nat =
+  ofApp nat nat succFn z (ofLam nat nat (\\x. s x) (\\x d. ofS x d)) ofZ
+
+Of (app succFn z) nat
+`),
+  lf('lf-typing-bad', 'A derivation that doesn’t prove its conclusion', `
+${STLC_SYNTAX}
+
+${STLC_TYPING}
+
+let succFn : tm = lam nat (\\x. s x)
+
+-- The body's derivation forgets the succ: d proves x : nat, not succ x : nat.
+let deriv : Of (app succFn z) nat =
+  ofApp nat nat succFn z (ofLam nat nat (\\x. s x) (\\x d. d)) ofZ
+`),
+  dex('lf-exotic', 'An exotic term', `
+-- Formulas, with a quantifier over booleans. The variable of "all" is a
+-- built-in Bool, which λP has and LF doesn't.
+postulate prop : Type
+postulate tt : prop
+postulate ff : prop
+postulate and : prop -> prop -> prop
+postulate atom : Bool -> prop
+postulate all : (Bool -> prop) -> prop
+
+-- "for every b, b and b": the body is a formula, with b in it.
+let good : prop = all (\\b. and (atom b) (atom b))
+
+-- The body looks at b, with if. No formula is written this way.
+let exotic : prop = all (\\b. if b then tt else ff)
+`, 'λP'),
+  lf('lf-pres', 'Preservation, case by case', `
+${STLC_SYNTAX}
+
+${STLC_TYPING}
+
+${STLC_STEP}
+
+${PRES_HEAD}
+
+-- β: the substitution lemma is an application, de v dv.
+postulate presBeta : (t1 t2 : tp) -> (e : tm -> tm) -> (v : tm)
+  -> (de : (x : tm) -> Of x t1 -> Of (e x) t2) -> (dv : Of v t1)
+  -> Pres (app (lam t1 e) v) (e v) t2 (stepBeta t1 e v)
+       (ofApp t1 t2 (lam t1 e) v (ofLam t1 t2 e de) dv) (de v dv)
+
+${PRES_CASES}
+`),
+  lf('lf-pres-bad', 'A wrong case', `
+${STLC_SYNTAX}
+
+${STLC_TYPING}
+
+${STLC_STEP}
+
+${PRES_HEAD}
+
+-- The derivation after the step is wrong: dv proves v : t1, not e v : t2.
+postulate presBeta : (t1 t2 : tp) -> (e : tm -> tm) -> (v : tm)
+  -> (de : (x : tm) -> Of x t1 -> Of (e x) t2) -> (dv : Of v t1)
+  -> Pres (app (lam t1 e) v) (e v) t2 (stepBeta t1 e v)
+       (ofApp t1 t2 (lam t1 e) v (ofLam t1 t2 e de) dv) dv
+`),
 ];
 
 export const depExampleById = (id: string) => DEP_EXAMPLES.find((e) => e.id === id);

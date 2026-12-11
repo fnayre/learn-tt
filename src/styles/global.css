@@ -229,6 +229,10 @@ button.dt-rule:hover { color: var(--accent) !important; background: var(--accent
 :is(tt-lab, tt-deplab) .types-list .ln { color: var(--muted); font-size: 0.8rem; display: inline-block; min-width: 3.6rem; }
 :is(tt-lab, tt-deplab) .types-list code { border: none; background: none; }
 :is(tt-lab, tt-deplab) .types-list li.picked { background: var(--accent-soft); border-radius: 6px; padding-left: 0.3rem; }
+tt-deplab .canon-list { margin: 0.3em 0; }
+tt-deplab .canon-list dt { color: var(--muted); font-size: 0.8rem; margin-top: 0.4rem; }
+tt-deplab .canon-list dd { margin: 0.1rem 0 0.1rem 1rem; }
+tt-deplab .canon-list code { border: none; background: none; white-space: pre-wrap; }
 :is(tt-lab, tt-deplab) .trace .redex { background: var(--warn-soft); color: var(--warn); border-radius: 3px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent); }
 :is(tt-lab, tt-deplab) .trace.tysteps li { cursor: default; }
 .linkish { border: none !important; background: none !important; color: var(--accent) !important; padding: 0 !important; text-decoration: underline; text-underline-offset: 2px; font-size: 0.82rem !important; }

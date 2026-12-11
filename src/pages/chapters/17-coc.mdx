@@ -22,7 +22,7 @@ This chapter does four things:
 
 1. It shows that the eight systems of the λ-cube are **one type system with one parameter**: which kinds of Π types are allowed. The Lab can check a program in each of the eight.
 2. It walks up to the top corner, λC, and looks at what it can do that no lower corner can: name polymorphic data types, quantify over properties, define equality and induction as ordinary functions.
-3. It shows what λC still can't do. Its encodings of data have no induction principle. This limit explains why Rocq, Agda and Lean have inductive types built in (chapter 19).
+3. It shows what λC still can't do. Its encodings of data have no induction principle. This limit explains why Rocq, Agda and Lean have inductive types built in (chapter 20).
 4. It tries the obvious simplification, making $\mathsf{Type}$ a type, and explains why that breaks everything.
 
 ## Four kinds of functions
@@ -64,7 +64,7 @@ A type system of the cube is defined by the set of pairs $(s_1, s_2)$ for which 
 | λ2 | ✓ | | | System F, chapter 9 |
 | λω̲ | | ✓ | | type operators without polymorphism |
 | λω | ✓ | ✓ | | Fω, chapter 12 |
-| λP | | | ✓ | LF, λΠ, chapter 16 |
+| λP | | | ✓ | λΠ, chapter 16; LF, chapter 18 |
 | λP2 | ✓ | | ✓ | |
 | λPω̲ | | ✓ | ✓ | |
 | λC | ✓ | ✓ | ✓ | the Calculus of Constructions |
@@ -251,7 +251,7 @@ This is not a failure of imagination: induction for Church numerals can't be pro
 
 **No strong ∃.** `Ex A P` is the existential of chapter 11: a proof can be used, but its witness stays hidden behind the $C$. Exercise 4 shows what that means. And the checker refuses a Σ whose first component is a type, as in $(A : \mathsf{Type}) \times A$, for a reason explained in the next section.
 
-These three gaps are why the Calculus of Constructions was extended in 1988–90 by Thierry Coquand and Christine Paulin-Mohring into the **Calculus of Inductive Constructions**, the basis of Rocq. It adds inductive types as primitives: each one comes with its constructors and an eliminator with a dependent motive (induction) that may return types (large elimination). The built-in `Nat` and its `natrec` are an example. Chapter 19 builds them in general.
+These three gaps are why the Calculus of Constructions was extended in 1988–90 by Thierry Coquand and Christine Paulin-Mohring into the **Calculus of Inductive Constructions**, the basis of Rocq. It adds inductive types as primitives: each one comes with its constructors and an eliminator with a dependent motive (induction) that may return types (large elimination). The built-in `Nat` and its `natrec` are an example. Chapter 20 builds them in general.
 
 ## What if Type were a Type?
 
@@ -269,7 +269,7 @@ That gives a pure type system with one sort, one axiom and one rule $(\mathsf{Ty
 
 Per Martin-Löf's first type theory, in 1971, had $\mathsf{Type} : \mathsf{Type}$. The next year, Jean-Yves Girard showed that it is inconsistent: in λ*, there is a closed term of type $(P : \mathsf{Type}) \to P$. That's a proof of `False`, so every proposition has a proof, and the logic is useless. This is **Girard's paradox**. It is the type theory version of the paradoxes of naive set theory: Burali-Forti's paradox of the ordinal of all ordinals, or Russell's set of all sets that don't contain themselves. A type of all types, which contains itself, is the same kind of thing.
 
-The paradox also breaks computation. The term of type `False` has no normal form, since a normal proof of `False` can't exist (next section). So λ* is not normalizing, and its type checker, which compares types by computing their normal forms, may loop forever. (The checker of the Lab gives up after a fixed number of steps.) Girard's construction is long. Antonius Hurkens found a shorter one in 1995, which chapter 21 builds in the Lab.
+The paradox also breaks computation. The term of type `False` has no normal form, since a normal proof of `False` can't exist (next section). So λ* is not normalizing, and its type checker, which compares types by computing their normal forms, may loop forever. (The checker of the Lab gives up after a fixed number of steps.) Girard's construction is long. Antonius Hurkens found a shorter one in 1995, which chapter 22 builds in the Lab.
 
 The same problem comes back through Σ. If a pair of a type and a value could be a $\mathsf{Type}$, then $U = (A : \mathsf{Type}) \times \mathsf{Unit}$ would be a $\mathsf{Type}$ that holds a copy of every type, including $U$ itself, and $\mathsf{fst}$ would turn each element of $U$ back into a type. That's $\mathsf{Type} : \mathsf{Type}$ again, in disguise (exercise 6). This is why the checker of λC accepts Σ only between values, and why Rocq's impredicative `Prop` has no strong Σ.
 
@@ -280,7 +280,7 @@ $$
 \mathsf{Type}_0 : \mathsf{Type}_1 : \mathsf{Type}_2 : \cdots
 $$
 
-Every type lives in some universe, and a universe lives in the next one, never in itself. A Π over $\mathsf{Type}_i$ that returns a $\mathsf{Type}_j$ lives in $\mathsf{Type}_{\max(i+1, j)}$: it's predicative. This is a pure type system with infinitely many sorts. `IsTrue` works, with the Church booleans quantifying over $\mathsf{Type}_1$. Universes are what the proof assistants use: Agda's `Set`, `Set₁`, …, Lean's `Sort u`, and Rocq's `Type@{i}`, with in addition an impredicative `Prop` at the bottom. Zhaohui Luo's Extended Calculus of Constructions (1989) was the first to combine CoC's impredicative sort with a hierarchy of predicative universes. Chapter 21 adds universes to the Lab.
+Every type lives in some universe, and a universe lives in the next one, never in itself. A Π over $\mathsf{Type}_i$ that returns a $\mathsf{Type}_j$ lives in $\mathsf{Type}_{\max(i+1, j)}$: it's predicative. This is a pure type system with infinitely many sorts. `IsTrue` works, with the Church booleans quantifying over $\mathsf{Type}_1$. Universes are what the proof assistants use: Agda's `Set`, `Set₁`, …, Lean's `Sort u`, and Rocq's `Type@{i}`, with in addition an impredicative `Prop` at the bottom. Zhaohui Luo's Extended Calculus of Constructions (1989) was the first to combine CoC's impredicative sort with a hierarchy of predicative universes. Chapter 22 adds universes to the Lab.
 </Insight>
 
 ## Why λC is consistent
@@ -368,7 +368,7 @@ In *Higher-order logic*, write `witness (A : Type) (P : A -> Type) (e : Ex A P) 
 ```
 let witness (A : Type) (P : A -> Type) (e : Ex A P) : A = e A (\x px. x)
 ```
-works: choose $C = A$, and return the witness. But `proof` can't be written. The obvious attempt, `e (P (witness A P e)) (\x px. px)`, is rejected: `px` has type $P\ x$, for the $x$ that `e` passes in, and the result must have type $P\ (\mathsf{witness}\ A\ P\ e)$. The checker can't know that this $x$ is the witness, since `e` is a variable. The type $C$ was chosen before the witness was known, and can't mention it. That's the difference between the weak ∃ of chapter 11 and a Σ, whose `snd` has the type $[x := \mathsf{fst}\ p]\,B$. With inductive types and a dependent eliminator (chapter 19), the strong version can be defined.
+works: choose $C = A$, and return the witness. But `proof` can't be written. The obvious attempt, `e (P (witness A P e)) (\x px. px)`, is rejected: `px` has type $P\ x$, for the $x$ that `e` passes in, and the result must have type $P\ (\mathsf{witness}\ A\ P\ e)$. The checker can't know that this $x$ is the witness, since `e` is a variable. The type $C$ was chosen before the witness was known, and can't mention it. That's the difference between the weak ∃ of chapter 11 and a Σ, whose `snd` has the type $[x := \mathsf{fst}\ p]\,B$. With inductive types and a dependent eliminator (chapter 20), the strong version can be defined.
 </Fragment>
 </Exercise>
 
