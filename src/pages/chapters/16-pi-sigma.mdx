@@ -149,9 +149,9 @@ $$
 
 Now pick *The head of an empty vector*. `head 0 nil` is rejected: `head 0` wants a $\mathsf{Vec}\ 1$, which computes to $\mathsf{Nat} \times \mathsf{Unit}$, and `nil` is a $\mathsf{Vec}\ 0$, which computes to $\mathsf{Unit}$. There is no `n` that would make it fit: $\mathsf{Vec}\ (\mathsf{succ}\ n)$ is always a pair, and $\mathsf{Vec}\ 0$ never is. The error is caught before the program runs, so `head` never needs to check for an empty vector at run time. The Run tab shows what would have happened without types: the program computes to `fst unit`, and gets stuck.
 
-You may find the explicit lengths clumsy: `head 1 (tail 2 v)` passes the length of every vector by hand. They are needed, because the type of `head` mentions `n`, so `head` must be given an `n`. But the checker could find it: the type of `v` says it is a `Vec 3`. Real languages make such arguments **implicit**: in Agda you write `head : {n : ℕ} → Vec ℕ (suc n) → ℕ`, and the elaborator of chapter 15 fills in `n` by unification. Chapter 21 will do the same.
+You may find the explicit lengths clumsy: `head 1 (tail 2 v)` passes the length of every vector by hand. They are needed, because the type of `head` mentions `n`, so `head` must be given an `n`. But the checker could find it: the type of `v` says it is a `Vec 3`. Real languages make such arguments **implicit**: in Agda you write `head : {n : ℕ} → Vec ℕ (suc n) → ℕ`, and the elaborator of chapter 15 fills in `n` by unification. Chapter 22 will do the same.
 
-This `Vec` is computed by recursion on the length. Agda, Lean and Idris usually define vectors another way, as an **inductive family** with two constructors, `[]` of length 0 and `x ∷ xs` of length one more than `xs`. Chapter 19 builds those. Both work the same way here: the length is part of the type.
+This `Vec` is computed by recursion on the length. Agda, Lean and Idris usually define vectors another way, as an **inductive family** with two constructors, `[]` of length 0 and `x ∷ xs` of length one more than `xs`. Chapter 20 builds those. Both work the same way here: the length is part of the type.
 
 ## Recursion whose type changes: induction
 
@@ -229,7 +229,7 @@ To talk about people and who loves whom, without defining either, the program **
 - The first lemma says that if someone loves everyone, then everyone is loved by someone. Its proof `\p y. (fst p, snd p y)` takes the proof `p`, which is a pair of a person `fst p` and a function `snd p` that gives, for every `y`, a proof that `fst p` loves `y`. For any `y`, it returns the witness `fst p`, with the proof `snd p y`.
 - The second says that if nobody satisfies $P$, then everyone doesn't. Negation is $\to \mathsf{Empty}$, as in chapter 6. Given `x` and a proof `px` of `P x`, the pair `(x, px)` would prove that someone satisfies $P$, which `h` refutes.
 
-A language with Π, type families and postulates, and nothing else, is **LF**, the logical framework of Harper, Honsell and Plotkin (1993). It is used to describe logics and programming languages: their syntax, their rules and their proofs are postulated constants, and the checker checks proofs. The Twelf system is built on it.
+A language with Π, type families and postulates, and nothing else, is **LF**, the logical framework of Harper, Honsell and Plotkin (1993). It is a language for describing other languages: their syntax, their rules and their proofs become postulated constants, and the checker checks proofs. Chapter 18 is about it.
 
 ### Proofs about numbers
 
@@ -289,7 +289,7 @@ Each corner of the cube allows the first row and some of the other three. This c
 
 <LambdaCube dependent caption="The λ-cube. This chapter adds the λP corner: types that depend on terms. Chapter 17 climbs to λC, at the top, which has all four kinds of Π." />
 
-The language of the Lab is a little more than λP. Pure LF has no computation besides β, and no numbers or booleans: it only has what is postulated. Here `natrec` and `if` can compute types, as in `Vec` and `Answer`, which is called **large elimination**, and their results can depend on the value they look at, as in T-IfDep and T-NatInd. These come from **Martin-Löf type theory** (1972–1984), the foundation of Agda, and they make the language a real programming language, and a real logic.
+The language of the Lab is a little more than λP. Pure LF has no computation besides β, and no numbers or booleans: it only has what is postulated. Chapter 18 explains why it is kept that weak on purpose. Here `natrec` and `if` can compute types, as in `Vec` and `Answer`, which is called **large elimination**, and their results can depend on the value they look at, as in T-IfDep and T-NatInd. These come from **Martin-Löf type theory** (1972–1984), the foundation of Agda, and they make the language a real programming language, and a real logic.
 
 <Exercise n="1" title="Compute by hand">
 Compute `Vec 2`, `plus 1 1` and `Args 2` to their normal forms, one step at a time, with the rules δ, β, E-NatRec0 and E-NatRecS. Then check your answers: in *Recursion with a moving type*, replace the last line by `Vec 2`, and look at the Run tab.
@@ -355,7 +355,7 @@ T-Pi only lets $x$ range over values. Suppose it also allowed `(P : Nat -> Type)
 ```
 (P : Nat -> Type) -> P 0 -> ((k : Nat) -> P k -> P (succ k)) -> (n : Nat) -> P n
 ```
-Its type is exactly T-NatInd, with the motive as an argument. Chapter 19 builds such eliminators for every inductive type.
+Its type is exactly T-NatInd, with the motive as an argument. Chapter 20 builds such eliminators for every inductive type.
 </Fragment>
 </Exercise>
 

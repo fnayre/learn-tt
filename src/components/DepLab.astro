@@ -5,17 +5,19 @@ interface Props {
   example?: string;
   /** Comma-separated example ids for the menu; defaults to every example. */
   examples?: string;
-  /** Comma-separated tabs among types, tree, conv, run, cube. */
+  /** Comma-separated tabs among types, tree, conv, run, cube, canon. */
   tabs?: string;
   /** Show a menu to pick the corner of the λ-cube to check in (chapter 17 on; implied by the cube tab, and by examples that name a corner). */
   corners?: boolean;
   tab?: string;
+  /** The largest size the Canonical forms tab starts with (chapter 18). */
+  size?: number;
   caption?: string;
 }
-const { example, examples, tabs, tab, caption, corners = false } = Astro.props;
+const { example, examples, tabs, tab, caption, size, corners = false } = Astro.props;
 ---
 <figure class="pg-figure wide">
-  <tt-deplab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-corners={corners ? '' : undefined}>
+  <tt-deplab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-size={size} data-corners={corners ? '' : undefined}>
     <noscript>This widget needs JavaScript.</noscript>
   </tt-deplab>
   {caption && <figcaption>{caption}</figcaption>}

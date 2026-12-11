@@ -32,7 +32,7 @@
 // Type), never over types. λC, the Calculus of Constructions, has all four rules; λ* collapses
 // Kind into Type (Type : Type). Recursion on numbers and `if` may return types (large
 // elimination) and their result type may depend on the number or boolean they look at when it is
-// a variable (dependent elimination, chapter 19), in the corners that have types depending on
+// a variable (dependent elimination, chapter 20), in the corners that have types depending on
 // terms. Types are compared by computing their normal forms (the conversion rule, T-Conv).
 
 import { ParseError } from './parser';
@@ -933,6 +933,8 @@ export interface Corner {
   dep: boolean;
   /** Type : Type, and no Kind: every Π rule, and the logic is inconsistent (λ*). */
   typeInType?: boolean;
+  /** LF (chapter 18): λP with nothing built in. No Nat, Bool, Unit, Empty or Σ, and no natrec or if: only Type, Π, λ, application and postulates. */
+  pure?: boolean;
 }
 
 const corner = (name: string, poly: boolean, ops: boolean, dep: boolean, typeInType = false): Corner => ({ name, poly, ops, dep, ...(typeInType ? { typeInType } : {}) });
@@ -944,7 +946,9 @@ export const CORNERS: readonly Corner[] = [
 /** Type : Type. */
 export const STAR: Corner = corner('λ*', true, true, true, true);
 export const LP = CORNERS[4], LC = CORNERS[7];
-export const cornerByName = (name: string): Corner | undefined => [...CORNERS, STAR].find((c) => c.name === name || c.name.normalize('NFD').replace(/\u0332/g, '_') === name);
+/** The logical framework: λP, and nothing else (chapter 18). */
+export const LF: Corner = { ...LP, name: 'LF', pure: true };
+export const cornerByName = (name: string): Corner | undefined => [...CORNERS, STAR, LF].find((c) => c.name === name || c.name.normalize('NFD').replace(/\u0332/g, '_') === name);
 
 const RULES: Record<string, { key: 'poly' | 'ops' | 'dep'; what: string }> = {
   'Kind,Type': { key: 'poly', what: 'polymorphism, a term that depends on a type' },
@@ -955,6 +959,23 @@ const RULES: Record<string, { key: 'poly' | 'ops' | 'dep'; what: string }> = {
 /** The corners that have a rule (s1, s2), as text. */
 function cornersWith(key: 'poly' | 'ops' | 'dep'): string {
   return CORNERS.filter((c) => c[key]).map((c) => c.name).join(', ');
+}
+
+/** What LF doesn't have, for a built-in construct: its rule and its name; null for Type, Π, λ, application, variables and annotations. */
+function builtIn(t: DTerm): { rule: string; what: string } | null {
+  switch (t.tag) {
+    case 'Base': return { rule: 'T-Base', what: t.name };
+    case 'Zero': case 'Succ': return { rule: t.tag === 'Zero' ? 'T-Zero' : 'T-Succ', what: 'numbers' };
+    case 'True': case 'False': return { rule: t.tag === 'True' ? 'T-True' : 'T-False', what: 'booleans' };
+    case 'UnitV': return { rule: 'T-Unit', what: 'unit' };
+    case 'If': return { rule: 'T-If', what: 'if' };
+    case 'NatRec': return { rule: 'T-NatRec', what: 'natrec' };
+    case 'Absurd': return { rule: 'T-Absurd', what: 'absurd' };
+    case 'Sigma': return { rule: 'T-Sigma', what: 'Σ types' };
+    case 'Pair': return { rule: 'T-Pair', what: 'pairs' };
+    case 'Fst': case 'Snd': return { rule: t.tag === 'Fst' ? 'T-Fst' : 'T-Snd', what: 'pairs' };
+    default: return null;
+  }
 }
 
 class Checker {
@@ -1059,7 +1080,15 @@ class Checker {
     return binderBody(t, taken);
   }
 
+  /** In LF, a built-in construct is an error. */
+  private notInLF(ctx: Ctx, t: DTerm): DDeriv | null {
+    const b = this.corner.pure ? builtIn(t) : null;
+    return b && this.fail(ctx, t, b.rule, [], `LF has no ${b.what}: only Type, Π, λ, application, and what the program postulates`);
+  }
+
   synth(ctx: Ctx, t: DTerm): DDeriv {
+    const no = this.notInLF(ctx, t);
+    if (no) return no;
     const ok = (type: DTerm, rule: string, premises: DDeriv[] = [], side?: string): DDeriv => ({ ctx, term: t, type, rule, premises, ...(side ? { side } : {}) });
     switch (t.tag) {
       case 'Sort':
@@ -1176,6 +1205,8 @@ class Checker {
   }
 
   check(ctx: Ctx, t: DTerm, A: DTerm): DDeriv {
+    const no = this.notInLF(ctx, t);
+    if (no) return no;
     const ok = (rule: string, premises: DDeriv[], side?: string, term = t): DDeriv => ({ ctx, term, type: A, rule, premises, ...(side ? { side } : {}) });
     const shape = (tag: 'Pi' | 'Sigma'): Extract<DTerm, { tag: 'Pi' | 'Sigma' }> | null => {
       if (A.tag === tag) return A;

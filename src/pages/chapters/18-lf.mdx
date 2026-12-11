@@ -1,0 +1,358 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 18-lf
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import DepLab from '../../components/DepLab.astro';
+import Proof from '../../components/Proof.astro';
+
+Since chapter 3, this book has defined languages the same way. It writes the syntax as a grammar and the rules as fractions on paper. Then it implements them in TypeScript, and proves theorems about them by hand, like safety in chapter 4. The checker in the Lab checks programs *of* each language, but nothing checks the definitions themselves, or the proofs about them.
+
+Chapter 16 mentioned, in one paragraph, a language built for that job: **LF**, the logical framework of Robert Harper, Furio Honsell and Gordon Plotkin (1987, published in 1993). LF is λP with nothing built in. You describe a language in it by postulating constants: one for each piece of syntax, and one for each rule. A derivation then becomes a term, and the type checker of chapter 16 checks it. A proof *about* the language, such as preservation, becomes something the checker can check too.
+
+Chapters 16 and 17 built type theories to do mathematics in. LF is the opposite kind of tool. It is deliberately too weak to do much mathematics, and this chapter shows why that weakness is useful. It covers:
+
+1. **Judgments as types.** A judgment is a type family, a rule is a constant, and a derivation is a term.
+2. **Higher-order abstract syntax.** A binder of the described language is an LF function, so substitution and α-equivalence come for free.
+3. **Adequacy.** Proof that the encoding means what it should, using **canonical forms**, and the reason LF must stay weak.
+4. **Proofs about languages.** Preservation for the STLC, written as a relation, the way the Twelf system does it.
+
+## Nothing built in
+
+In this chapter, the Lab has one more system in its menu: **LF**. It is λP, the checker of chapter 16, with the built-in parts taken out. There is no `Nat`, `Bool`, `Unit` or `Empty`, no numerals, no `natrec`, no `if`, and no Σ. What's left is $\mathsf{Type}$, Π, λ, application, definitions and postulates:
+
+<DepLab tabs="types" example="lf-builtin-bad" />
+
+Switch the menu to λP, and both lines are accepted. In LF, everything must be postulated. A list of postulated constants is called a **signature**. Here is a signature for the natural numbers, and for a judgment about them:
+
+<DepLab tabs="types,tree,canon" example="lf-even" size={8} />
+
+There are three kinds of constants:
+
+- `nat : Type` declares a **syntactic category**: a type whose values are pieces of syntax.
+- `z : nat` and `s : nat -> nat` are its **constructors**. The values of `nat` are `z`, `s z`, `s (s z)`, and so on. LF can't do anything with them except build them. Nothing computes `s z` to anything else.
+- `Even : nat -> Type` is a **judgment**, "$n$ is even". It is a type family, as in chapter 16. `evenZ` and `evenSS` are its **rules**.
+
+Read the type of `evenSS` as an inference rule. The Π over `n` is the rule's metavariable, the argument of type `Even n` is its premise, and the result `Even (s (s n))` is its conclusion:
+
+$$
+\textsf{even-z}\ \dfrac{}{\mathsf{Even}\ z}
+\qquad
+\textsf{even-ss}\ \dfrac{\mathsf{Even}\ n}{\mathsf{Even}\ (s\ (s\ n))}
+\qquad\leadsto\qquad
+\mathsf{evenSS} : (n : \mathsf{nat}) \to \mathsf{Even}\ n \to \mathsf{Even}\ (s\ (s\ n))
+$$
+
+A derivation of "4 is even" is a tree with `even-ss` twice and `even-z` at the top. In LF, the same tree is the term `evenSS (s (s z)) (evenSS z evenZ)`: each rule applied to the derivations of its premises. The Derivation tab shows how the checker of chapter 16 checks it. Each T-App substitutes the rule's metavariable, then checks the premise. So checking a derivation is type checking. That's the slogan of LF: **judgments as types**, and derivations as terms.
+
+The **Canonical forms** tab lists every term of the type on the program's last line, `Even four`. There is exactly one, because "4 is even" has exactly one derivation. Change the last line to `Even (s (s (s z)))`, and the tab finds none, because 3 is not even. The tab is explained in the section on adequacy.
+
+<Insight title="Judgments as types">
+| On paper | In LF |
+|---------|---------|
+| a syntactic category, like the natural numbers | a type, `nat : Type` |
+| a piece of syntax | a term of that type, `s (s z)` |
+| a judgment form, "$n$ is even" | a type family, `Even : nat -> Type` |
+| a judgment, "4 is even" | a type, `Even four` |
+| an inference rule | a constant: Π over its metavariables, premises → conclusion |
+| a derivation | a term of the judgment's type |
+| checking a derivation | type checking |
+| "the judgment holds" | the type has an element |
+</Insight>
+
+This is Curry–Howard again (chapter 6), but read another way. In chapter 6, the logic was fixed and the types were its propositions. Here the logic is *given* by the signature, and LF is only the language it is written in. One checker can check derivations of any logic you can write a signature for.
+
+### Functions as relations
+
+LF can't compute. With no `natrec`, there is no way to define addition as a function `plus : nat -> nat -> nat`: a postulated `plus` would just be an unknown constant, and `plus z z` would never compute to `z`. Instead, addition is written as a judgment, with one place for each argument and one for the result: `Plus m n p` says that $m + n = p$. The two equations of `plus` from chapter 16 become two rules:
+
+<DepLab tabs="types,tree,canon" example="lf-plus" size={30} />
+
+`twoTwo` is a derivation of $2 + 2 = 4$, by `plusS` twice and then `plusZ`, the same way chapter 16's `plus` recursed on its first argument. The Canonical forms tab finds it, and shows it's the only one. Change the last line to `Plus two two (s two)`, "2 + 2 = 3", and it finds none.
+
+That's the price of LF: every function you'd like to compute becomes a relation, and every computation becomes a derivation. A relation also says less than a function. Nothing in the signature says that `Plus m n p` has a derivation for *every* $m$ and $n$, or that $p$ is unique. Those are theorems about the signature, which come back in the last section.
+
+## Syntax with binders
+
+Natural numbers have no variables. The STLC does: `λx:nat. succ x` binds `x`. Chapter 2 explained what it costs to implement binders. You need α-equivalence, so that `λx. x` and `λy. y` are the same function. You need capture-avoiding substitution, which renames bound variables when they clash. And then you need lemmas about substitution in every proof. `src/lib/syntax.ts` spends most of its code on that.
+
+There are two first-order ways to encode `λ` in LF. One is a constant `lam : var -> tp -> tm -> tm`, with variables as names. The other uses de Bruijn indices (chapter 2). Either way, substitution has to be written as one more judgment and proved correct. LF offers a third way:
+
+```
+postulate lam : tp -> (tm -> tm) -> tm
+```
+
+The body of a λ is an **LF function** from terms to terms. `λx:nat. succ x` is encoded as `lam nat (\x. s x)`: the object language's `x` is LF's own variable `x`. This is **higher-order abstract syntax** (HOAS), introduced by Frank Pfenning and Conal Elliott in 1988. It reuses the binders of LF for the binders of the language being described:
+
+<DepLab tabs="types,run,canon" example="lf-hoas" size={3} />
+
+Here is what comes for free:
+
+- **α-equivalence.** `lam nat (\x. s x)` and `lam nat (\y. s y)` are α-equivalent LF terms, so they encode the same object term. No renaming code is needed.
+- **Substitution.** Substituting `z` for `x` in the body is applying the body to `z`. `body z` is a β-redex of LF, and LF's own capture-avoiding substitution computes it to `s z`. Replace the last line by `body z`, and the Run tab shows the step.
+- **Capture.** It can't happen, for the same reason it can't happen in LF.
+
+The Canonical forms tab lists the terms of type `tm`, up to size 3. They are exactly the STLC terms with at most three constructors and variables: `z`, `s z`, `lam nat (\x. x)`, and so on. They include `app z z`, which is ill-typed. `tm` is the *syntax* of the STLC, before typing.
+
+<Insight title="Why Agda and Rocq can't do this">
+Try to declare `tm` as an inductive type in Agda or Rocq, with the constructor `lam : tp → (tm → tm) → tm`. It is rejected: `tm` appears to the left of an arrow in the type of its own constructor. That's a **negative occurrence**, the same as the $X$ in $\mu X.\ X \to X$ in chapter 14, the type that let the Y combinator be typed. If it were allowed, a function could take a `lam f` apart, apply `f` to the whole term, and loop forever, which would make the logic inconsistent.
+
+LF allows it because nothing in LF can take a term apart. There is no case analysis on `tm` and no recursion, so `tm → tm` is safe. Proof assistants use first-order encodings instead, such as de Bruijn indices or the "locally nameless" representation, and prove the substitution lemmas themselves (chapter 20 explains positivity).
+</Insight>
+
+## Hypothetical judgments
+
+The STLC's typing judgment $\Gamma \vdash e : T$ has a context. In LF, the context disappears. The judgment becomes `Of e t`, "$e$ has type $t$", with no Γ:
+
+<DepLab tabs="types,tree,canon" example="lf-typing" examples="lf-typing,lf-typing-bad" size={20} />
+
+The interesting rule is `ofLam`. T-Abs from chapter 3 says: to type $\lambda x{:}T_1.\ e$, type $e$ under the extra assumption $x : T_1$. In LF, its premise is a function:
+
+$$
+\textsf{T-Abs}\ \dfrac{\Gamma, x : T_1 \vdash e : T_2}{\Gamma \vdash \lambda x{:}T_1.\ e : T_1 \to T_2}
+\qquad\leadsto\qquad
+\mathsf{ofLam}\ \ldots : ((x : \mathsf{tm}) \to \mathsf{Of}\ x\ t_1 \to \mathsf{Of}\ (e\ x)\ t_2) \to \mathsf{Of}\ (\mathsf{lam}\ t_1\ e)\ (\mathsf{arr}\ t_1\ t_2)
+$$
+
+The premise reads: for every term $x$, given a derivation that $x$ has type $t_1$, here is a derivation that the body $e\ x$ has type $t_2$. That's a **hypothetical judgment**, a judgment under an assumption. The assumption $x : T_1$ in Γ becomes an LF variable `d : Of x t1`, and using it is using the variable. There is no T-Var rule in the signature: LF's own T-Var does its job.
+
+In `deriv`, the premise of `ofLam` is `\x d. ofS x d`: given `x` and a proof `d` that `x : nat`, it proves `succ x : nat` with `ofS`. The Derivation tab shows LF checking it under the context `x : tm, d : Of x nat`, which is the STLC's context $x : \mathsf{nat}$ written in LF.
+
+In *A derivation that doesn't prove its conclusion*, the premise is `\x d. d`. That proves `x : nat`, not `succ x : nat`. The checker rejects it, and its error message shows LF's β at work: the type needed is `Of ((λx. s x) x) nat`, which computes to `Of (s x) nat`.
+
+Contexts in LF are used for more than variables. Any assumption, such as "$x$ is a value" or "$x$ evaluates to $v$", can be a variable of a hypothetical judgment. Its **weakening** (more assumptions are harmless) and its **substitution** property come from LF's own context, and are never proved again.
+
+## Adequacy
+
+An encoding is only useful if it is faithful. Every term of type `tm` should be an STLC term, every STLC term should have exactly one encoding, and every derivation of `Of e t` should be a typing derivation of the STLC. That property is called **adequacy**. Without it, a proof about the encoding would prove nothing about the language.
+
+But there are more terms of type `tm` than STLC terms. `(\y. y) z` has type `tm`, and so does `body z` in *Syntax with binders*. They are β-redexes. Every term also has many η-expanded forms, like `\x. s x` for `s`. So adequacy is stated for the **canonical forms**: the terms with no β-redex, and with a λ for each Π of their type (η-long). Inside the λs, a canonical term is a constant or a variable, applied to all its arguments, which are canonical too. Every well-typed LF term computes to exactly one canonical form, so nothing is lost.
+
+<Proof title="Adequacy for the syntax of the STLC (statement and sketch)">
+Write $\ulcorner e \urcorner$ for the encoding of an STLC term $e$: $\ulcorner x \urcorner = x$, $\ulcorner 0 \urcorner = \mathsf{z}$, $\ulcorner \mathsf{succ}\ e \urcorner = \mathsf{s}\ \ulcorner e \urcorner$, $\ulcorner \lambda x{:}T.\ e \urcorner = \mathsf{lam}\ \ulcorner T \urcorner\ (\lambda x.\ \ulcorner e \urcorner)$, and $\ulcorner e_1\ e_2 \urcorner = \mathsf{app}\ \ulcorner e_1 \urcorner\ \ulcorner e_2 \urcorner$.
+
+**Adequacy.** For the variables $x_1, \ldots, x_n$, $\ulcorner \cdot \urcorner$ is a bijection between the STLC terms whose free variables are among $x_1, \ldots, x_n$ (up to α) and the canonical LF terms $M$ with $x_1 : \mathsf{tm}, \ldots, x_n : \mathsf{tm} \vdash M : \mathsf{tm}$. And it is **compositional**: $\ulcorner [x \mapsto e']\,e \urcorner = [x \mapsto \ulcorner e' \urcorner]\,\ulcorner e \urcorner$. Substitution in the STLC *is* substitution in LF.
+
+*Sketch.* The encoding is well typed, by induction on $e$. For the other direction, look at a canonical $M$ of type `tm`. Its type is atomic, so $M$ is a head applied to arguments. The heads whose type ends in `tm` are the four constructors and the variables $x_i$, and each one gives back exactly one STLC construct. For `lam`, the argument has type `tm → tm`, so it's canonical only if it is a λ, $\lambda x.\ M'$, with $M'$ canonical of type `tm` in a context with one more variable. Induction on $M$ concludes. Compositionality is by induction on $e$. ∎
+</Proof>
+
+The Canonical forms tab is this proof in action. It lists the canonical terms of a type, smallest first. For a type of syntax, it lists programs. For a judgment, it lists derivations. Try this signature for the untyped λ-calculus, with the last line `tm`:
+
+```
+postulate tm : Type
+postulate lam : (tm -> tm) -> tm
+postulate app : tm -> tm -> tm
+tm
+```
+
+The tab finds no term of size 1, since there's no closed term with one symbol. It finds one of size 2, `lam (\x. x)`, which is λx. x. It finds two of size 3, λx. λy. x and λx. λy. y. At size 4 it finds four, among them `lam (\x. app x x)`, which is λx. x x. These are the closed λ-terms, counted by size.
+
+### Exotic terms
+
+The proof above used one fact about LF: the only canonical terms of type `tm → tm` are λs whose body is built from constructors and the variable. A function can't *look at* its argument. If the metalanguage could look, the bijection would break:
+
+<DepLab tabs="types" example="lf-exotic" />
+
+The program describes formulas with a quantifier over booleans, `all : (Bool -> prop) -> prop`, in λP, where `Bool` and `if` are built in. `good` is the formula "for all $b$, $b \wedge b$": its body builds a formula from the variable. `exotic` is also a term of type `prop`, but its body tests `b` with `if`. No formula is written that way, since formulas have no `if`. It's an **exotic term**: a term of the encoding's type that encodes nothing. A proof by induction over `prop` would have to handle it, and the induction would fail.
+
+Switch the menu to LF, and the program is rejected. In LF a variable can only be passed around, never inspected, and that's what makes HOAS adequate. The same exotic terms appear when HOAS is tried in a proof assistant with a full function space, as Joëlle Despeyroux, Amy Felty and André Hirschowitz found in Rocq (1995). The weakness of LF is the point. It has no recursion, no case analysis and no built-in data, so its functions are exactly substitutions.
+
+<Insight title="How the Canonical forms tab searches">
+The tab runs the signature as a **logic program**, the way the Elf language did (Frank Pfenning, 1989) and Twelf still does. To find a term of an atomic type such as `Of (app succFn z) nat`, it tries each constant and each variable whose type ends in `Of`. It **unifies** the end of the constant's type with the goal, which fills in the parameters that appear there, like $e_1$ and $e_2$ in `ofApp`. Then it searches for the premises, recursively. A parameter that is still unknown, like $t_1$ in `ofApp`, is found while solving a premise. The search is bounded by size, so it always stops. Every term it lists is checked again by the type checker.
+
+In this reading, a signature *is* a program. `Plus m n p` with $m$ and $n$ given and $p$ unknown computes $m + n$. `Of e t` with $t$ unknown infers a type.
+</Insight>
+
+## Proofs about languages
+
+Chapter 4 proved preservation for the STLC: if $e : T$ and $e \longrightarrow e'$, then $e' : T$. The proof was by induction on the derivation, with a case for each rule. It had two lemmas. **Inversion** says that if $\lambda x{:}T_1.\ e$ has a type, it was derived by T-Abs. The **substitution lemma** was proved by its own induction. Can LF check such a proof?
+
+It can't be written as an LF function. The proof looks at the last rule of a derivation, and LF can't take a term apart: that's the weakness that made HOAS adequate. So it's written the way LF writes `plus`, as a **relation**:
+
+$$
+\mathsf{Pres} : (e\ e' : \mathsf{tm}) \to (t : \mathsf{tp}) \to \mathsf{Step}\ e\ e' \to \mathsf{Of}\ e\ t \to \mathsf{Of}\ e'\ t \to \mathsf{Type}
+$$
+
+`Pres` relates a step, a typing of $e$, and a typing of $e'$. Each case of the proof becomes one constant, which says which typing of $e'$ goes with which inputs:
+
+<DepLab tabs="types,tree" example="lf-pres" examples="lf-pres,lf-pres-bad" />
+
+Read `presBeta`, the β case. Its inputs are the step `stepBeta t1 e v`, and a typing derivation of `app (lam t1 e) v`. That derivation is written as a pattern, `ofApp … (ofLam t1 t2 e de) dv`, which is **inversion**: a typing of an application of a λ must end with `ofApp`, with `ofLam` on the function. Its output, the typing of `e v`, is `de v dv`. `de` is the premise of `ofLam`, a function from any `x` and a proof that `x : t1` to a proof that `e x : t2`. Apply it to `v` and to `dv`, the proof that `v : t1`, and you get a proof that `e v : t2`.
+
+That is the **substitution lemma**, and here it's just an application. It needs no proof, because hypothetical judgments are LF functions, and substituting into a derivation is applying it. Chapter 4 spent a page on this lemma.
+
+The two other cases are **congruences**. `presApp` is the case where the function part of an application steps. Its premise `Pres e1 e1' (arr t1 t2) st d1 d1'` is the **induction hypothesis**: the proof used recursively, on the smaller step `st`. `presS` is the same one level down, under `succ`.
+
+In *A wrong case*, the output of `presBeta` is `dv`, a proof that `v : t1`, where a proof that `e v : t2` is needed. The checker rejects the constant. Every case is checked this way, and that covers most of the work of checking a proof like this.
+
+### What the Lab doesn't check
+
+A relation with three well-typed cases is not yet a proof. Preservation says that for *every* step and *every* typing, *some* typing of $e'$ exists: a ∀∃ statement. Each case is checked by type checking, but three more facts are needed:
+
+- **Modes.** `Pres` takes the step and the first typing as inputs, and returns the second typing as an output.
+- **Coverage.** Every possible input is handled by some case. There are three step rules, so the cases cover `stepBeta`, `stepApp` and `stepS`. In each case, the typing must also be in the form the pattern assumes, which is inversion again.
+- **Termination.** The recursive premises are on smaller inputs: `st` is a sub-derivation of `stepApp e1 e1' e2 st`.
+
+**Twelf** (Frank Pfenning and Carsten Schürmann, 1999) checks all three. Here is the same proof in Twelf, where unbound capital letters are implicit parameters, `{x}` is Π, and `<-` writes premises after the conclusion:
+
+```
+pres : step E E' -> of E T -> of E' T -> type.
+%mode pres +S +D -D'.
+
+pres_beta : pres step_beta (of_app (of_lam DE) DV) (DE V DV).
+pres_app  : pres (step_app S) (of_app D1 D2) (of_app D1' D2)
+             <- pres S D1 D1'.
+pres_s    : pres (step_s S) (of_s D) (of_s D')
+             <- pres S D D'.
+
+%worlds () (pres _ _ _).
+%total S (pres S _ _).
+```
+
+`%mode` declares the inputs (+) and the output (−). `%worlds` says in which contexts the theorem holds: here, closed terms. `%total` asks Twelf to check coverage and termination, by induction on `S`. When `%total` succeeds, preservation is proved. The Lab checks the cases, which are the lines with `pres_`, but not the `%total` line. Exercise 4 does the coverage check by hand.
+
+The Lab's version is longer than Twelf's because the Lab has no implicit arguments. `presBeta` passes `t1`, `t2`, `e` and `v` by hand, the way chapter 16 passed the lengths of vectors. Twelf's front end fills them in by unification. That's the elaborator of chapter 15, the same one chapter 22 will build.
+
+Twelf proofs of this kind have been written for the metatheory of real languages. Among the first answers to the POPLmark challenge (2005), a set of benchmark proofs about System F with subtyping ($F_{<:}$, chapter 13), were Twelf proofs, and Twelf was used to prove type safety for the whole of Standard ML (Lee, Crary and Harper, 2007).
+
+## LF and its descendants
+
+LF made a choice: the framework stays weak so that encodings are adequate, and proofs are relations checked from outside. Later systems changed that choice in different ways.
+
+- **Twelf** is LF, plus logic programming, plus the totality checks of the previous section. It is still used to teach programming language metatheory.
+- **Beluga** (Brigitte Pientka, 2008–2010) keeps LF for describing languages, and adds a second, functional language *above* it, with recursion and case analysis over LF terms. Proofs are recursive functions, like the proofs of chapter 16. HOAS stays adequate because the case analysis happens in the upper language. Its key idea is **contextual types**: a type like `[x : tm ⊢ tm]` is the type of a term with a free variable $x$, so open terms and their contexts are first-class.
+- **Abella** (Andrew Gacek, 2008) reasons about HOAS specifications in a separate logic, with induction, coinduction, and a quantifier ∇ ("for a fresh name") made for binders.
+- **Proof assistants** like Agda, Rocq and Lean have strong, inductive types and computation, so they reject HOAS (the positivity check). They describe languages with first-order syntax, de Bruijn indices or locally nameless terms, and libraries prove the substitution lemmas once and for all.
+
+The rest of Part V follows the proof assistants' road. Chapter 19 implements a checker for a type theory with computation, and chapter 20 adds inductive types and their positivity check. When chapter 20 rejects `lam : (tm → tm) → tm`, remember that LF accepts it, and why.
+
+<Insight title="Two ways to use dependent types">
+| | a type theory for mathematics (chapters 16, 17, 19–22) | a logical framework (this chapter) |
+|---|---|---|
+| goal | prove theorems in it | describe other languages, and check proofs about them |
+| built-in data | numbers, inductive types | none: only what is postulated |
+| computation | recursion, large elimination | β only |
+| binders of the described language | first-order: names, de Bruijn indices | LF's own λ (HOAS) |
+| a proof by induction | a recursive function | a relation, plus a totality check |
+| what makes it trustworthy | normalization, consistency | adequacy |
+</Insight>
+
+## Exercises
+
+<Exercise n="1" title="Odd numbers">
+In *A judgment and its rules*, add a judgment `Odd : nat -> Type` with two rules, `oddOne` ("1 is odd") and `oddSS`. Write the derivation that 3 is odd. Then replace both judgments with rules that define `Even` and `Odd` together: 0 is even, and the successor of an even number is odd, and the other way around. What does the derivation of "4 is even" look like now?
+
+<Fragment slot="solution">
+```
+postulate Odd : nat -> Type
+postulate oddOne : Odd (s z)
+postulate oddSS : (n : nat) -> Odd n -> Odd (s (s n))
+let threeOdd : Odd (s (s (s z))) = oddSS (s z) oddOne
+```
+Together:
+```
+postulate Even : nat -> Type
+postulate Odd : nat -> Type
+postulate evenZ : Even z
+postulate evenS : (n : nat) -> Odd n -> Even (s n)
+postulate oddS : (n : nat) -> Even n -> Odd (s n)
+let fourEven : Even (s (s (s (s z)))) =
+  evenS (s (s (s z))) (oddS (s (s z)) (evenS (s z) (oddS z evenZ)))
+```
+The derivation has one rule per number now, and it alternates between the two judgments. With `Even (s (s (s (s z))))` as the last line and the size set to 16, the Canonical forms tab finds this one derivation.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Multiplication">
+In *Functions as relations*, add `Times : nat -> nat -> nat -> Type`, with rules that follow $0 \times n = 0$ and $(m + 1) \times n = m \times n + n$. The second rule needs a `Plus` premise. Derive $2 \times 2 = 4$.
+
+<Fragment slot="solution">
+```
+postulate Times : nat -> nat -> nat -> Type
+postulate timesZ : (n : nat) -> Times z n z
+postulate timesS : (m n p q : nat) -> Times m n p -> Plus p n q -> Times (s m) n q
+
+let oneTwo : Times (s z) two two =
+  timesS z two z two (timesZ two) (plusZ two)
+let twoTwoT : Times two two (s (s two)) =
+  timesS (s z) two two (s (s two)) oneTwo twoTwo
+```
+$1 \times 2 = 0 \times 2 + 2$, with $0 + 2 = 2$ by `plusZ`. Then $2 \times 2 = 1 \times 2 + 2$, with $2 + 2 = 4$ by `twoTwo`. Each premise of a rule is a call of the function on paper. With the last line `Times two two (s (s two))`, the Canonical forms tab finds this derivation, of size 53 (set the size to 60).
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Let">
+Add `let x = e1 in e2` to the STLC of *Typing derivations as terms*. Give its syntax as a constant `letin`, its typing rule `ofLet`, and the derivation that `let x = 0 in succ x` has type `nat`. Then give the β rule `stepLet` for it, and say what the preservation case `presLet` would be.
+
+<Fragment slot="solution">
+```
+postulate letin : tm -> (tm -> tm) -> tm
+postulate ofLet : (t1 t2 : tp) -> (e1 : tm) -> (e2 : tm -> tm)
+  -> Of e1 t1 -> ((x : tm) -> Of x t1 -> Of (e2 x) t2)
+  -> Of (letin e1 e2) t2
+let d2 : Of (letin z (\x. s x)) nat =
+  ofLet nat nat z (\x. s x) ofZ (\x d. ofS x d)
+```
+The body is a function, as with `lam`, and the second premise is hypothetical, as with `ofLam`. The step is `stepLet : (e1 : tm) -> (e2 : tm -> tm) -> Step (letin e1 e2) (e2 e1)`. The preservation case outputs `d2 e1 d1`, where `d1 : Of e1 t1` and `d2` is the hypothetical premise: the substitution lemma is again an application.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Coverage, by hand">
+In *Preservation, case by case*, why does `presBeta` only need to handle a typing derivation of the form `ofApp … (ofLam … de) dv`? List every canonical form a derivation of `Of (app (lam t1 e) v) t2` can have. Then add a bad rule, `ofAny : (e : tm) -> Of e (arr nat nat)`, "every term is a function on numbers". Which derivation does `presBeta` no longer cover? Find a term for which preservation fails.
+
+<Fragment slot="solution">
+A canonical term of type `Of (app (lam t1 e) v) t2` is a constant applied to arguments, and the end of its type must unify with `Of (app …) …`. Only `ofApp` ends that way, so it is `ofApp t1' t2 (lam t1 e) v d1 dv`. Then `d1 : Of (lam t1 e) (arr t1' t2)` must end with `ofLam`, the only rule for `lam`, which forces `t1' = t1`. So there is one form, and `presBeta` covers it. That's inversion, done by the shapes of the types.
+
+With `ofAny`, `d1` can also be `ofAny (lam t1 e)`, when `t1'` and `t2` are both `nat`. `presBeta` doesn't cover `ofApp nat nat (lam t1 e) v (ofAny (lam t1 e)) dv`, so Twelf's coverage check fails, and rightly: preservation is false. `app (lam nat (\x. lam nat (\y. y))) z` has type `nat`, by `ofApp` with `ofAny` for the function. It steps to `lam nat (\y. y)`, which doesn't have type `nat`. The Canonical forms tab confirms it: it finds a derivation of `Of (app (lam nat (\x. lam nat (\y. y))) z) nat`, and none of `Of (lam nat (\y. y)) nat`.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="A function LF can't write">
+Try to define `size : tm -> num` in LF, which counts the constructors and variables of a term, with numbers `num` postulated like `nat` in *Functions as relations*. Why is it impossible? Write it as a relation `Size : tm -> num -> Type` instead. What happens with the case for `lam`?
+
+<Fragment slot="solution">
+`size` would have to look at its argument: is it a `lam`, an `app`, a `z`? LF has no case analysis, and that's exactly what makes HOAS adequate. As a relation, in the signature of *Typing derivations as terms*:
+
+```
+postulate num : Type
+postulate nz : num
+postulate ns : num -> num
+postulate Add : num -> num -> num -> Type
+postulate addZ : (n : num) -> Add nz n n
+postulate addS : (m n p : num) -> Add m n p -> Add (ns m) n (ns p)
+
+postulate Size : tm -> num -> Type
+postulate sizeZ : Size z (ns nz)
+postulate sizeS : (e : tm) -> (n : num) -> Size e n -> Size (s e) (ns n)
+postulate sizeApp : (e1 e2 : tm) -> (n1 n2 n : num)
+  -> Size e1 n1 -> Size e2 n2 -> Add n1 n2 n -> Size (app e1 e2) (ns n)
+postulate sizeLam : (t : tp) -> (e : tm -> tm) -> (n : num)
+  -> ((x : tm) -> Size x (ns nz) -> Size (e x) n)
+  -> Size (lam t e) (ns n)
+```
+The `lam` case goes under the binder with a hypothetical premise: for a fresh `x`, *assuming* `x` has size 1, the body has size $n$. Variables have no rule of their own. The assumption that comes with each one is their rule. With the last line `Size (lam nat (\x. s x)) (ns (ns (ns nz)))`, the Canonical forms tab finds the derivation.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Robert Harper, Furio Honsell and Gordon Plotkin, *A Framework for Defining Logics* (JACM, 1993; LICS 1987): LF, judgments as types, and adequacy.
+- Robert Harper and Daniel Licata, *Mechanizing metatheory in a logical framework* (JFP, 2007): the best introduction, with canonical forms, adequacy and Twelf proofs of safety.
+- Frank Pfenning, *Logical Frameworks*, in the *Handbook of Automated Reasoning* (2001): a survey.
+- Frank Pfenning and Conal Elliott, *Higher-order abstract syntax* (PLDI 1988).
+- Kevin Watkins, Iliano Cervesato, Frank Pfenning and David Walker, *A concurrent logical framework I* (2002), and Robert Harper and Frank Pfenning, *On equivalence and canonical forms in the LF type theory* (TOCL, 2005): LF with canonical forms only, and hereditary substitution.
+- Frank Pfenning and Carsten Schürmann, *System description: Twelf* (CADE 1999), and Carsten Schürmann and Frank Pfenning, *A coverage checking algorithm for LF* (TPHOLs 2003).
+- Joëlle Despeyroux, Amy Felty and André Hirschowitz, *Higher-order abstract syntax in Coq* (TLCA 1995): exotic terms.
+- Brigitte Pientka and Joshua Dunfield, *Beluga: a framework for programming and reasoning with deductive systems* (IJCAR 2010).
+- Andrew Gacek, *The Abella interactive theorem prover* (IJCAR 2008).
+- Brian Aydemir et al., *Mechanized metatheory for the masses: the POPLmark challenge* (TPHOLs 2005), and Daniel K. Lee, Karl Crary and Robert Harper, *Towards a mechanized metatheory of Standard ML* (POPL 2007).
+- The Twelf wiki, twelf.org: tutorials, including proofs of safety for the STLC.
+</Deeper>
+
+<InTheCode>
+- `src/lib/pi.ts`: LF is one more system for the checker of chapters 16 and 17: `LF` is λP with `pure` set, and `notInLF` turns every built-in construct into an error.
+- `src/lib/lf.ts`: the Canonical forms tab. `Search.terms` builds the canonical terms of a type: a λ for each Π, then a head whose type ends in the goal's family. `unify` solves the parameters that appear in the goal, `premises` searches for the others, and `canonicalForms` deepens the search one size at a time and checks every result again.
+- `src/lib/lf.test.ts`: the tests, with every example of the chapter, the count of closed λ-terms, and the derivations the search finds.
+</InTheCode>
