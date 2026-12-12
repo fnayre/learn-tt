@@ -1231,6 +1231,25 @@ postulate presS : (e e' : tm) -> (st : Step e e') -> (d : Of e nat) -> (d' : Of 
 const PLUS = `let plus (m n : Nat) : Nat =
   natrec m of 0 => n | succ k, r => succ r`;
 
+const N_DECL = `data N : Type where
+  | zero : N
+  | suc : (n : N) -> N`;
+const PLUS_N = `let plus (m n : N) : N =
+  elimN (\\m. N) n (\\k r. suc r) m`;
+const EQ_N = `-- EqN m n: the proposition "m equals n", a type computed from two
+-- numbers. Its motive returns types: large elimination.
+let EqN (m : N) : N -> Type =
+  elimN (\\m. N -> Type)
+    (\\n. elimN (\\n. Type) Unit (\\k r. Empty) n)
+    (\\k r n. elimN (\\n. Type) Empty (\\j s. r j) n)
+    m`;
+const LIST_DECL = `data List (A : Type) : Type where
+  | nil : List A
+  | cons : (x : A) -> (xs : List A) -> List A`;
+const VEC_DECL = `data Vec (A : Type) : Nat -> Type where
+  | vnil : Vec A 0
+  | vcons : (n : Nat) -> (x : A) -> (xs : Vec A n) -> Vec A (succ n)`;
+
 export const DEP_EXAMPLES: DepExample[] = [
   // ---------- chapter 16: λΠ ----------
   dex('pi-answer', 'A type computed from a value', `
@@ -1764,6 +1783,164 @@ let W (n : Nat) : Type = Vec (plus 2 n)
 
 -- The last line is evaluated by the NbE tab.
 W
+`),
+  // ---------- chapter 20: inductive types ----------
+  coc('ind-nat', 'Numbers, declared', `
+-- The natural numbers, from scratch: a type, and two ways to build one.
+${N_DECL}
+
+-- elimN is declared too. Its cases say what to do with zero, and with
+-- suc k, given r, the result for k: this is natrec.
+${PLUS_N}
+
+let double (n : N) : N =
+  elimN (\\n. N) zero (\\k r. suc (suc r)) n
+
+let two : N = suc (suc zero)
+
+plus two (double two)
+`),
+  coc('ind-induction', 'Induction is recursion', `
+${N_DECL}
+
+${PLUS_N}
+
+${EQ_N}
+
+-- Proofs by induction: the same eliminator, with a motive that
+-- depends on the number.
+let reflN (n : N) : EqN n n =
+  elimN (\\n. EqN n n) unit (\\k r. r) n
+
+let plusZero (n : N) : EqN (plus n zero) n =
+  elimN (\\n. EqN (plus n zero) n) unit (\\k r. r) n
+
+let plusSucc (m n : N) : EqN (plus m (suc n)) (suc (plus m n)) =
+  elimN (\\m. EqN (plus m (suc n)) (suc (plus m n))) (reflN n) (\\k r. r) m
+`),
+  coc('ind-induction-bad', 'Not by computation', `
+${N_DECL}
+
+${PLUS_N}
+
+${EQ_N}
+
+let reflN (n : N) : EqN n n =
+  elimN (\\n. EqN n n) unit (\\k r. r) n
+
+-- plus n zero is stuck on n: this needs induction.
+let tooFast (n : N) : EqN (plus n zero) n = reflN n
+`),
+  coc('ind-list', 'Lists: a parameter', `
+${LIST_DECL}
+
+let length (A : Type) (l : List A) : Nat =
+  elimList A (\\l. Nat) 0 (\\x xs r. succ r) l
+
+let append (A : Type) (l m : List A) : List A =
+  elimList A (\\l. List A) m (\\x xs r. cons A x r) l
+
+let map (A B : Type) (f : A -> B) (l : List A) : List B =
+  elimList A (\\l. List B) (nil B) (\\x xs r. cons B (f x) r) l
+
+let l12 : List Nat = cons Nat 1 (cons Nat 2 (nil Nat))
+
+map Nat Nat (\\n. succ n) (append Nat l12 l12)
+`),
+  coc('ind-vec', 'Vectors: an index', `
+${VEC_DECL}
+
+${PLUS}
+
+-- The motive takes the index too: the length of the vector it looks at.
+let append (A : Type) (m n : Nat) (xs : Vec A m) (ys : Vec A n) : Vec A (plus m n) =
+  elimVec A (\\m xs. Vec A (plus m n)) ys
+    (\\k x xs r. vcons A (plus k n) x r) m xs
+
+let v1 : Vec Bool 1 = vcons Bool 0 true (vnil Bool)
+
+append Bool 1 1 v1 v1
+`),
+  coc('ind-even', 'Even: a family of proofs', `
+-- Even n is a proposition about n, and its two constructors are the
+-- two rules that prove it.
+data Even : Nat -> Type where
+  | ezero : Even 0
+  | estep : (n : Nat) -> (e : Even n) -> Even (succ (succ n))
+
+let four : Even 4 = estep 2 (estep 0 ezero)
+
+-- No proof of Even 1: by induction on the proof, with a motive that is
+-- Unit at every even index, and Empty at 1.
+let NotOne (n : Nat) : Type =
+  natrec n of 0 => Unit | succ k, r => (natrec k of 0 => Empty | succ j, s => Unit)
+
+let notOne (e : Even 1) : Empty =
+  elimEven (\\n e. NotOne n) unit (\\n e r. unit) 1 e
+`),
+  coc('ind-zoo', 'Old types, declared', `
+-- The built-in types of chapter 16 are inductive types too.
+data B : Type where
+  | yes : B
+  | no : B
+
+-- elimB is if: one case per constructor, and nothing recursive.
+let not (b : B) : B = elimB (\\b. B) no yes b
+
+-- No constructor, so no case: elimVoid is absurd.
+data Void : Type where
+
+let absurdV (A : Type) (v : Void) : A = elimVoid (\\v. A) v
+
+data Or (A C : Type) : Type where
+  | inl : (a : A) -> Or A C
+  | inr : (c : C) -> Or A C
+
+-- A dependent pair: the type of the second component depends on the first.
+data Sig (A : Type) (F : A -> Type) : Type where
+  | pair : (a : A) -> (b : F a) -> Sig A F
+
+let first (A : Type) (F : A -> Type) (p : Sig A F) : A =
+  elimSig A F (\\p. A) (\\a b. a) p
+
+let second (A : Type) (F : A -> Type) (p : Sig A F) : F (first A F p) =
+  elimSig A F (\\p. F (first A F p)) (\\a b. b) p
+`),
+  coc('ind-positivity-bad', 'Not positive', `
+-- Chapter 18's tm, as an inductive type: rejected.
+data Tm : Type where
+  | lam : (f : Tm -> Tm) -> Tm
+  | app : (t u : Tm) -> Tm
+
+-- Positive, but not strictly: rejected too.
+data T : Type where
+  | mkT : (f : (T -> Bool) -> Bool) -> T
+
+-- T2 only on the right of arrows: strictly positive, accepted.
+data T2 : Type where
+  | leaf : T2
+  | branch : (f : Nat -> T2) -> T2
+`),
+  coc('ind-paradox', 'Unsafe: a proof of Empty', `
+-- Bad -> Empty, to the left of an arrow. unsafe skips the positivity check.
+unsafe data Bad : Type where
+  | mk : (f : Bad -> Empty) -> Bad
+
+-- Take a Bad apart, to get its function back.
+let unmk (b : Bad) : Bad -> Empty =
+  elimBad (\\b. Bad -> Empty) (\\f. f) b
+
+let self (b : Bad) : Empty = unmk b b
+
+-- A proof of Empty, and a program that never stops.
+let boom : Empty = self (mk self)
+
+boom
+`),
+  coc('ind-box-bad', 'A box for types', `
+-- A constructor that stores a type: rejected.
+data Box : Type where
+  | box : (A : Type) -> Box
 `),
 ];
 

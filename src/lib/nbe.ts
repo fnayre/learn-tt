@@ -17,7 +17,8 @@
 //    the two in a row, and `valuesEqual` compares two values directly, with η. Values are always in
 //    weak head normal form, so this is the first algorithm with whnf for free.
 
-import { type BaseName, type DTerm, type Defs, NormalizeError, alphaEq, children, freeVars, fresh, numeralValue, printD, subst, whnf } from './pi';
+import { type BaseName, type ConstInfo, type DTerm, type Defs, NormalizeError, alphaEq, children, dapp, freeVars, fresh, numeralValue, printD, subst, whnf } from './pi';
+import { constArity, constName, iota, mkConst, spineOf } from './inductive';
 
 // ---------- the conversion algorithm, on terms ----------
 
@@ -52,7 +53,11 @@ export function headOf(t: DTerm): string {
     case 'True': return 'true';
     case 'False': return 'false';
     case 'UnitV': return 'unit';
+    case 'Const': return describeConst(t.info);
     default: {
+      // a type or a constructor applied to arguments (chapter 20)
+      const sp = spineOf(t);
+      if (sp.head.tag === 'Const' && !(sp.head.info.kind === 'elim' && sp.args.length >= constArity(sp.head.info))) return describeConst(sp.head.info);
       // a neutral term: an elimination stuck on a variable
       const h = neutralHead(t);
       return h ? `stuck on ${h}` : printD(t);
@@ -60,12 +65,25 @@ export function headOf(t: DTerm): string {
   }
 }
 
+const describeConst = (c: ConstInfo) => c.kind === 'con' ? `the constructor ${constName(c)}` : constName(c);
+
 /** The variable a neutral term is stuck on, or null if the term is not neutral. */
 export function neutralHead(t: DTerm): string | null {
   for (;;) {
     switch (t.tag) {
       case 'Var': return t.name;
-      case 'App': t = t.fn; continue;
+      case 'App': {
+        // an eliminator waits for its target; a type or a constructor applied to arguments is not neutral
+        const sp = spineOf(t);
+        if (sp.head.tag === 'Const') {
+          const a = constArity(sp.head.info);
+          if (sp.head.info.kind !== 'elim' || sp.args.length < a) return null;
+          t = sp.args[a - 1];
+          continue;
+        }
+        t = sp.head;
+        continue;
+      }
       case 'Fst': case 'Snd': case 'Absurd': t = t.arg; continue;
       case 'If': t = t.cond; continue;
       case 'NatRec': t = t.scrut; continue;
@@ -143,7 +161,7 @@ export function convert(a: DTerm, b: DTerm, defs: Defs): EqNode {
         return node(a, b, '≡-η×', all([() => conv(proj(a, 'fst'), proj(b, 'fst')), () => conv(proj(a, 'snd'), proj(b, 'snd'))]));
       }
     }
-    if (a.tag !== b.tag || a.tag === 'Var' || a.tag === 'Sort' || a.tag === 'Base') {
+    if (a.tag !== b.tag || a.tag === 'Var' || a.tag === 'Sort' || a.tag === 'Base' || a.tag === 'Const') {
       // alphaEq already said yes to equal variables, sorts and base types
       return { left: a, right: b, ok: false, rule: '≢', premises: [], side: `${headOf(a)} ≠ ${headOf(b)}` };
     }
@@ -166,8 +184,16 @@ export function convert(a: DTerm, b: DTerm, defs: Defs): EqNode {
   return conv(a, b);
 }
 
-/** Is this term in weak head normal form a constructor (a value), rather than neutral? */
-const isConstructor = (t: DTerm) => ['Sort', 'Base', 'Pi', 'Sigma', 'Lam', 'Pair', 'Zero', 'Succ', 'True', 'False', 'UnitV'].includes(t.tag);
+/**
+ * Is this term in weak head normal form a constructor (a value), rather than neutral? A data type or
+ * a constructor applied to all its arguments is one; applied to fewer, it is a function, as is an
+ * eliminator waiting for arguments, and η applies to it.
+ */
+const isConstructor = (t: DTerm) => {
+  if (['Sort', 'Base', 'Pi', 'Sigma', 'Lam', 'Pair', 'Zero', 'Succ', 'True', 'False', 'UnitV'].includes(t.tag)) return true;
+  const sp = spineOf(t);
+  return sp.head.tag === 'Const' && sp.head.info.kind !== 'elim' && sp.args.length === constArity(sp.head.info);
+};
 
 /** All the nodes of an equality derivation. */
 export function eqNodes(n: EqNode, out: EqNode[] = []): EqNode[] {
@@ -191,7 +217,9 @@ export type Elim =
   | { tag: 'ESnd' }
   | { tag: 'EIf'; then: Value; else: Value }
   | { tag: 'ENatRec'; zero: Value; succ: Closure }
-  | { tag: 'EAbsurd' };
+  | { tag: 'EAbsurd' }
+  /** An eliminator (chapter 20), with its arguments before the target. */
+  | { tag: 'EElim'; info: ConstInfo; args: Value[] };
 
 export type Value =
   | { tag: 'VSort'; sort: 'Type' | 'Kind' }
@@ -204,6 +232,10 @@ export type Value =
   | { tag: 'VTrue' }
   | { tag: 'VFalse' }
   | { tag: 'VUnit' }
+  /** A data type or a constructor (chapter 20), applied to some of its arguments. */
+  | { tag: 'VCon'; info: ConstInfo; args: Value[] }
+  /** An eliminator, applied to fewer arguments than it needs to compute. */
+  | { tag: 'VElim'; info: ConstInfo; args: Value[] }
   /** A variable, with the eliminations applied to it, innermost first: x a b is x with [a, b]. */
   | { tag: 'VNeutral'; head: string; spine: Elim[] };
 
@@ -223,8 +255,16 @@ export class Evaluator {
     if (--this.fuel.n < 0) throw new NormalizeError('gave up computing: the term is too large');
   }
 
+  private depth = 0;
+
   /** Run a term, in an environment that gives its variables values. */
   eval(t: DTerm, env: Env = new Map()): Value {
+    // a program that never stops (possible only with unsafe data) must not overflow the stack
+    if (++this.depth > 1000) { this.depth = 0; throw new NormalizeError('gave up computing: the computation goes too deep (does it ever stop?)'); }
+    try { return this.eval1(t, env); } finally { if (this.depth > 0) this.depth--; }
+  }
+
+  private eval1(t: DTerm, env: Env): Value {
     switch (t.tag) {
       case 'Var': {
         const v = env.get(t.name);
@@ -259,7 +299,24 @@ export class Evaluator {
         return this.natrec(this.eval(t.scrut, env), this.eval(t.zero, env), { env, names: [t.k, t.r], body: t.succ });
       case 'Absurd': return this.stuck(this.eval(t.arg, env), { tag: 'EAbsurd' }, 'absurd');
       case 'Ann': return this.eval(t.term, env);
+      case 'Const': return { tag: t.info.kind === 'elim' ? 'VElim' : 'VCon', info: t.info, args: [] };
     }
+  }
+
+  /** An eliminator with all its arguments: ι if the target is a constructor, and waiting if it is neutral. */
+  elim(info: ConstInfo, args: Value[], target: Value): Value {
+    const data = info.data;
+    if (target.tag === 'VCon' && target.info.kind === 'con' && target.info.data.name === data.name && target.args.length === constArity(target.info)) {
+      this.tick();
+      // build the reduct as a term over placeholders, and run it with the placeholders bound to the values
+      const env = new Map<string, Value>();
+      const hole = (v: Value): DTerm => { const x = `%${env.size}`; env.set(x, v); return { tag: 'Var', name: x }; };
+      const np = data.params.length, nc = data.cons.length;
+      const ps = args.slice(0, np).map(hole), P = hole(args[np]), ms = args.slice(np + 1, np + 1 + nc).map(hole);
+      const fields = target.args.slice(np).map(hole);
+      return this.eval(iota(data, target.info.con!, ps, P, ms, fields), env);
+    }
+    return this.stuck(target, { tag: 'EElim', info, args }, constName(info));
   }
 
   /** Run the body of a binder, with values for the variables it binds. */
@@ -271,6 +328,14 @@ export class Evaluator {
 
   apply(f: Value, a: Value): Value {
     if (f.tag === 'VLam') { this.tick(); return this.instantiate(f.body, a); }
+    if (f.tag === 'VCon') {
+      if (f.args.length >= constArity(f.info)) throw new NormalizeError(`stuck: ${constName(f.info)} applied to too many arguments, which is ill typed`);
+      return { ...f, args: [...f.args, a] };
+    }
+    if (f.tag === 'VElim') {
+      const args = [...f.args, a];
+      return args.length < constArity(f.info) ? { ...f, args } : this.elim(f.info, f.args, a);
+    }
     return this.stuck(f, { tag: 'EApp', arg: a }, 'application');
   }
 
@@ -323,6 +388,7 @@ export function readBack(ev: Evaluator, v: Value, scope: Set<string>): DTerm {
     case 'VTrue': return { tag: 'True' };
     case 'VFalse': return { tag: 'False' };
     case 'VUnit': return { tag: 'UnitV' };
+    case 'VCon': case 'VElim': return dapp(mkConst(v.info), ...v.args.map((a) => readBack(ev, a, scope)));
     case 'VNeutral': {
       let t: DTerm = { tag: 'Var', name: v.head };
       for (const e of v.spine) {
@@ -337,6 +403,7 @@ export function readBack(ev: Evaluator, v: Value, scope: Set<string>): DTerm {
             break;
           }
           case 'EAbsurd': t = { tag: 'Absurd', arg: t }; break;
+          case 'EElim': t = { tag: 'App', fn: dapp(mkConst(e.info), ...e.args.map((a) => readBack(ev, a, scope))), arg: t }; break;
         }
       }
       return t;
@@ -355,8 +422,8 @@ export function valuesEqual(ev: Evaluator, a: Value, b: Value, scope: Set<string
   const freshVar = (n: string) => { const x = fresh(n, scope); scope.add(x); return vvar(x); };
   const eq = (a: Value, b: Value): boolean => {
     // η: compare a function with anything by applying both to a fresh variable
-    if (a.tag === 'VLam' || b.tag === 'VLam') {
-      const x = freshVar(a.tag === 'VLam' ? a.name : (b as { name: string }).name);
+    if (isFunction(a) || isFunction(b)) {
+      const x = freshVar(a.tag === 'VLam' ? a.name : b.tag === 'VLam' ? b.name : 'x');
       return eq(ev.apply(a, x), ev.apply(b, x));
     }
     // η for pairs: compare the projections
@@ -368,6 +435,7 @@ export function valuesEqual(ev: Evaluator, a: Value, b: Value, scope: Set<string
       case 'VBase': return b.tag === 'VBase' && a.name === b.name;
       case 'VZero': case 'VTrue': case 'VFalse': case 'VUnit': return a.tag === b.tag;
       case 'VSucc': return b.tag === 'VSucc' && eq(a.arg, b.arg);
+      case 'VCon': return b.tag === 'VCon' && constName(a.info) === constName(b.info) && a.args.length === b.args.length && a.args.every((x, i) => eq(x, b.args[i]));
       case 'VPair': return b.tag === 'VPair' && eq(a.fst, b.fst) && eq(a.snd, b.snd);
       case 'VPi': case 'VSigma': {
         if (b.tag !== a.tag) return false;
@@ -385,6 +453,10 @@ export function valuesEqual(ev: Evaluator, a: Value, b: Value, scope: Set<string
           switch (e.tag) {
             case 'EApp': return eq(e.arg, (f as typeof e).arg);
             case 'EIf': return eq(e.then, (f as typeof e).then) && eq(e.else, (f as typeof e).else);
+            case 'EElim': {
+              const g = f as typeof e;
+              return constName(e.info) === constName(g.info) && e.args.every((x, i) => eq(x, g.args[i]));
+            }
             case 'ENatRec': {
               const g = f as typeof e;
               if (!eq(e.zero, g.zero)) return false;
@@ -400,6 +472,9 @@ export function valuesEqual(ev: Evaluator, a: Value, b: Value, scope: Set<string
   };
   return eq(a, b);
 }
+
+/** A value that is a function: a closure, or a constructor or eliminator waiting for arguments. */
+const isFunction = (v: Value) => v.tag === 'VLam' || v.tag === 'VElim' || (v.tag === 'VCon' && v.args.length < constArity(v.info));
 
 /** A ≡ B, by normalization by evaluation: evaluate both, and compare the values. */
 export function nbeEqual(a: DTerm, b: DTerm, defs: Defs): boolean {
@@ -438,6 +513,7 @@ function pv(v: Value, prec: number): string {
       return paren(`succ ${pv(v.arg, 4)}`, 3);
     }
     case 'VPair': return `(${pv(v.fst, 0)}, ${pv(v.snd, 0)})`;
+    case 'VCon': case 'VElim': return v.args.length ? paren([constName(v.info), ...v.args.map((a) => pv(a, 4))].join(' '), 3) : constName(v.info);
     case 'VLam': return paren(`⟨λ${v.name}. ${clo(v.body)}⟩`, 4);
     case 'VPi': case 'VSigma': {
       const op = v.tag === 'VPi' ? '→' : '×';
@@ -458,6 +534,7 @@ function pv(v: Value, prec: number): string {
           case 'EFst': s = `fst ${inner}`; p = 3; break;
           case 'ESnd': s = `snd ${inner}`; p = 3; break;
           case 'EAbsurd': s = `absurd ${inner}`; p = 3; break;
+          case 'EElim': s = [constName(e.info), ...e.args.map((a) => pv(a, 4)), inner].join(' '); p = 3; break;
           case 'EIf': s = `if ${s} then ${pv(e.then, 0)} else ${pv(e.else, 0)}`; p = 0; break;
           case 'ENatRec': s = `natrec ${inner} of 0 ⇒ ${pv(e.zero, 1)} | succ ${e.succ.names[0]}, ${e.succ.names[1]} ⇒ ${clo(e.succ)}`; p = 0; break;
         }

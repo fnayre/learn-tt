@@ -4,7 +4,7 @@
 
 import { DEP_EXAMPLES, depExampleById, type DepExample } from '../lib/examples';
 import {
-  type Conv, type Corner, type DDeriv, type DProgram, type DStep, type DTerm, type PiResult, CORNERS, LF, LP, PI_KEYWORDS, STAR, checkPi,
+  type Conv, type Corner, type DDeriv, type DItem, type DProgram, type DStep, type DTerm, type PiResult, CORNERS, LF, LP, PI_KEYWORDS, STAR, checkPi,
   NormalizeError, alphaEq, cornerByName, defsOf, firstError, fold, fresh, freeVars, itemError, normalize, printCtx, printD, printMarked, runMain, stuckAt,
   trace, tryParsePi,
 } from '../lib/pi';
@@ -126,7 +126,18 @@ class DepLab extends HTMLElement {
       this.res = checkPi(parsed.program, this.corner);
       const ann = new Map<number, Annotation>(), lines = new Map<number, string>();
       for (const it of this.res.items) {
+        // a data declaration: its constructors on their own lines (chapter 20)
+        const badCon = it.cons?.find((c) => !c.type);
+        for (const c of it.cons ?? []) {
+          if (c.line === it.line) continue;
+          if (c.type) ann.set(c.line, { text: `${c.name} : ${this.show(c.type)}`, cls: 'good' });
+          else {
+            ann.set(c.line, { text: firstError(c.formation)?.error ?? 'type error', cls: 'bad' });
+            lines.set(c.line, 'cm-line-error');
+          }
+        }
         if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.show(it.type)}`, cls: 'good' });
+        else if (badCon && badCon.line !== it.line && !firstError(it.formation)) ann.set(it.line, { text: `${it.name} is rejected: see ${badCon.name}`, cls: 'bad' });
         else {
           ann.set(it.line, { text: itemError(it)?.error ?? 'type error', cls: 'bad' });
           lines.set(it.line, 'cm-line-error');
@@ -182,15 +193,36 @@ class DepLab extends HTMLElement {
         if (c) li.append(h('span', { class: 'muted' }, ', which computes to '), h('code', { class: 'j-type' }, c));
         if (it.kind === 'postulate') li.append(h('span', { class: 'muted' }, ' (postulated)'));
         else if (it.type.tag === 'Sort' || (it.type.tag === 'Pi' && finalSort(it.type))) li.append(h('span', { class: 'muted' }, ` (${whatReturnsType(it.type)})`));
-      } else li.append(h('span', { class: 'bad' }, itemError(it)?.error ?? 'type error'));
+      } else {
+        const badCon = !firstError(it.formation) && it.cons?.find((c) => !c.type);
+        li.append(h('span', { class: 'bad' }, badCon ? `rejected, because of its constructor ${badCon.name}` : itemError(it)?.error ?? 'type error'));
+      }
       if (this.tabs.includes('tree') && (it.derivation || it.formation)) {
         const b = h('button', { class: 'linkish' }, 'derivation');
         b.addEventListener('click', () => { this.treeItem = i; this.tab = 'tree'; this.render(); });
         li.append(' ', b);
       }
+      if (it.kind === 'data') li.append(this.dataTypes(it));
       list.append(li);
     }
     this.panel.append(list);
+  }
+
+  /** The constants a data declaration declares: its constructors, and its eliminator (chapter 20). */
+  private dataTypes(it: DItem): HTMLElement {
+    const sub = h('ul', { class: 'types-list data-consts' });
+    for (const c of it.cons ?? []) {
+      sub.append(h('li', {}, h('span', { class: 'muted' }, 'constructor '), h('strong', {}, c.name), ' ',
+        c.type ? h('span', {}, h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, this.show(c.type))) : h('span', { class: 'bad' }, firstError(c.formation)?.error ?? 'type error')));
+    }
+    if (it.elim) {
+      sub.append(h('li', {}, h('span', { class: 'muted' }, 'eliminator '), h('strong', {}, it.elim.name), ' ',
+        h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, this.show(it.elim.type)),
+        h('span', { class: 'muted' }, ' (its motive may also return types, with Kind in place of the last Type: large elimination)')));
+    } else if (it.cons) {
+      sub.append(h('li', { class: 'muted' }, 'no eliminator: the declaration is rejected'));
+    }
+    return sub;
   }
 
   // ---------- Derivation ----------
@@ -241,10 +273,16 @@ class DepLab extends HTMLElement {
     const it = items[idx];
     if (it.formation) {
       const bad = !!firstError(it.formation);
-      const box = h('details', { class: 'why', ...(bad || !it.derivation ? { open: '' } : {}) },
-        h('summary', {}, it.kind === 'postulate' ? 'Its type is well formed' : 'Its declared type is well formed'),
+      const box = h('details', { class: 'why', ...(bad || (!it.derivation && !it.cons) ? { open: '' } : {}) },
+        h('summary', {}, it.kind === 'postulate' || it.kind === 'data' ? 'Its type is well formed' : 'Its declared type is well formed'),
         h('div', { class: 'dt-scroll' }, renderTree(this.view(it.formation))));
       this.panel.append(box);
+    }
+    for (const c of it.cons ?? []) {
+      const bad = !!firstError(c.formation);
+      this.panel.append(h('details', { class: 'why', ...(bad ? { open: '' } : {}) },
+        h('summary', {}, `The type of the constructor ${c.name} is well formed${bad ? ' (it is not)' : ''}`),
+        h('div', { class: 'dt-scroll' }, renderTree(this.view(c.formation)))));
     }
     if (it.derivation) this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(this.view(it.derivation))));
     this.panel.append(h('p', { class: 'hint' }, 'Γ lists the variables bound by λ and by natrec; definitions and postulates are part of the context too, but are not shown. T-Conv marks each place where a term is used at a type written differently from its own: the premise ≡ says the two types compute to the same normal form. With T-App, the side [x := u] is the substitution in the result type.' + (this.cornerSelect ? ' With T-Pi, the side (s₁, s₂) names the rule used: the sort of the domain, and the sort of the body.' : '') + ' Click a judgment to fold it.'));
@@ -338,7 +376,7 @@ class DepLab extends HTMLElement {
     this.panel.append(p);
     this.panel.append(h('details', { class: 'trace-box', ...(r.steps.length <= 40 ? { open: '' } : {}) },
       h('summary', {}, `Trace (${r.steps.length} step${r.steps.length === 1 ? '' : 's'})`), this.stepList(main, r.steps, r.done)));
-    this.panel.append(h('p', { class: 'hint' }, 'Normal order: the leftmost, outermost redex first, inside λs too. δ unfolds a definition, β applies a λ, and E-NatRecS turns natrec (succ k) into the succ case, with r bound to the recursion on k.'));
+    this.panel.append(h('p', { class: 'hint' }, 'Normal order: the leftmost, outermost redex first, inside λs too. δ unfolds a definition, β applies a λ, and E-NatRecS turns natrec (succ k) into the succ case, with r bound to the recursion on k.' + (this.program!.items.some((i) => i.kind === 'data') ? ' ι applies an eliminator to a constructor: it takes that constructor\'s case, with the eliminator applied again to each recursive field.' : '')));
   }
   // ---------- Canonical forms ----------
 

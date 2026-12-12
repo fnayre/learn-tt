@@ -1,0 +1,335 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 20-inductive
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import DepLab from '../../components/DepLab.astro';
+
+Since chapter 16, the Lab's language has had natural numbers built in: `Nat`, `0`, `succ`, and `natrec` to recurse on them. Chapter 16 used `natrec` for recursion and for induction, and to compute types like `Vec n`. It works well, but only for numbers. Lists, trees, the typing judgment of chapter 18, or a predicate like "n is even" would each need their own built-in syntax and their own rules.
+
+Chapter 17 tried another way, encoding data with Π alone, and [found three gaps](../17-coc/#what-encodings-cant-do): no induction, no large elimination, no strong ∃. This chapter closes them the way Rocq, Agda and Lean do. A program can now **declare** a type, by listing the ways to build its values. The checker then derives everything else from that list: the type's **eliminator**, which does recursion and induction at once, and its computation rules. The same declaration gives `Nat`, lists, vectors, `Even`, Σ types, and almost everything the earlier chapters built in.
+
+There is one catch. Some declarations look harmless but break everything: they let a program loop forever, and a proof of `Empty` type-check. The **positivity check** rejects them. That's the end of the chapter, and it keeps a promise made in chapter 18.
+
+The programs are checked in λC, the Calculus of Constructions of chapter 17, with data declarations. That is, roughly, the **Calculus of Inductive Constructions**, the core of Rocq.
+
+## Declaring a type
+
+Here are the natural numbers, from scratch:
+
+```
+data N : Type where
+  | zero : N
+  | suc : (n : N) -> N
+```
+
+This says three things. `N` is a type. `zero` is an `N`. And `suc` turns an `N` into an `N`. These are the **constructors** of `N`. The declaration also makes a promise: these are the *only* ways to build an `N`. Every closed value of type `N` is `zero`, or `suc` of a smaller one: `suc (suc zero)`, and so on.
+
+<DepLab tabs="types,run,tree" example="ind-nat" examples="ind-nat,ind-list" />
+
+The Types tab lists what the declaration introduced: the type `N`, its two constructors, and a fourth constant, `elimN`, that nobody wrote. The Run tab computes `plus two (double two)` and gets `suc (suc (suc (suc (suc (suc zero)))))`, six.
+
+Chapter 18 could have written the first three constants as postulates, in LF:
+
+```
+postulate N : Type
+postulate zero : N
+postulate suc : N -> N
+```
+
+The difference is in the promise. A postulate says "there is such a thing". It doesn't say that there's nothing else, so you can't take an `N` apart: there could be other values, which you don't know how to handle. A data declaration says that `zero` and `suc` are all there is, and that different constructors build different values. So, to do something with any `N`, it is enough to say what to do with `zero`, and what to do with `suc k`. That's what the eliminator takes.
+
+### The eliminator
+
+Here is the type of `elimN`, as the Types tab shows it:
+
+$$
+\mathsf{elimN} : (P : \mathsf{N} \to \mathsf{Type}) \to P\ \mathsf{zero} \to ((n : \mathsf{N}) \to P\ n \to P\ (\mathsf{suc}\ n)) \to (x : \mathsf{N}) \to P\ x
+$$
+
+Read it as a function with four arguments.
+
+1. $P$, the **motive**: what to compute for each number. For `plus`, it's `\m. N`: the result is a number, whatever the number we recurse on. It's a function because the type of the result may depend on the number.
+2. A **case** for `zero`: the result for `zero`, of type $P\ \mathsf{zero}$.
+3. A case for `suc`: given a number $n$, and the result for $n$, of type $P\ n$, build the result for $\mathsf{suc}\ n$.
+4. The number $x$ to eliminate, the **target**. The result has type $P\ x$.
+
+Two computation rules, called **ι-reduction** (iota), say what it does:
+
+$$
+\begin{array}{rcl}
+\mathsf{elimN}\ P\ z\ s\ \mathsf{zero} & \longrightarrow & z \\
+\mathsf{elimN}\ P\ z\ s\ (\mathsf{suc}\ n) & \longrightarrow & s\ n\ (\mathsf{elimN}\ P\ z\ s\ n)
+\end{array}
+$$
+
+The second rule is the recursion: the case for `suc` receives the result for `n`, computed by the eliminator itself. This is exactly chapter 16's `natrec`. Its `succ k, r ⇒ s` case binds `k` to the predecessor and `r` to the result of the recursive call, and
+
+```
+natrec n of 0 => z | succ k, r => s
+```
+
+is `elimN (\n. A) z (\k r. s) n`, with the motive written out. So `plus` is
+
+```
+let plus (m n : N) : N =
+  elimN (\m. N) n (\k r. suc r) m
+```
+
+In the Run tab, each ι step is marked `ι`. In `plus two (double two)`, after `plus` is unfolded and applied, the eliminator's target is `two`. It must see which constructor its target is before it can take a step, so the stepper computes the target first: it unfolds `two` to `suc (suc zero)`, and only then applies ι.
+
+## Recursion and induction are the same thing
+
+Chapter 16 had two rules for `natrec`: T-NatRec, where the result type is the same for every number, and [T-NatInd](../16-pi-sigma/#proofs-about-numbers), where it may depend on the number, and which is induction. With an eliminator, there's one constant, and the difference is only in the motive. With a constant motive, like `\m. N`, `elimN` is recursion. With a motive that depends on the number, it proves $P\ x$ for every $x$: its type is the **induction principle** for numbers, the one chapter 16's exercise 6 wrote with $(P : \mathsf{Nat} \to \mathsf{Type})$. To prove $P\ x$ for all $x$, prove $P\ \mathsf{zero}$, and prove $P\ (\mathsf{suc}\ n)$ from $P\ n$.
+
+To state facts about numbers, we need a proposition "m equals n". Chapter 16 computed one, `Eq`, with `natrec`, and we can do the same with `elimN`:
+
+<DepLab tabs="types,tree,eq" example="ind-induction" examples="ind-induction,ind-induction-bad" />
+
+`EqN m n` is a type computed from two numbers: `Unit` (true, with a proof `unit`) when they're equal, and `Empty` (false, no proof) otherwise. Its motive, `\m. N -> Type`, returns types. This is **large elimination**: the eliminator builds a type from a value. Chapter 17 showed that Church numerals can't do this, and the Lab allows it here: the motive's result may be a type or a type family, as long as the corner of the cube has types that depend on terms. The Types tab mentions it next to each eliminator.
+
+Then come three proofs, all by induction with `elimN`:
+
+- `reflN n : EqN n n`. For `zero`, `EqN zero zero` computes to `Unit`, so `unit` proves it. For `suc k`, `EqN (suc k) (suc k)` computes to `EqN k k`, which is exactly what the induction hypothesis `r` proves.
+- `plusZero n : EqN (plus n zero) n`, chapter 16's example: `plus n zero` is stuck on `n`, so computation alone can't prove it, but induction can. For `zero`, `plus zero zero` computes to `zero`. For `suc k`, `plus (suc k) zero` computes to `suc (plus k zero)`, and `EqN (suc (plus k zero)) (suc k)` computes to `EqN (plus k zero) k`: the induction hypothesis.
+- `plusSucc m n`, by induction on `m`.
+
+In *Not by computation*, `tooFast` tries to prove `plusZero` with `reflN n`, without induction. The Equality tab shows why it fails. Both types unfold to the `elimN` of `EqN`, and the algorithm compares their arguments. Their targets differ: on one side the variable `n`, on the other `plus n zero`, which computes to an `elimN` stuck on `n`. The tab ends with `the variable n ≠ stuck on n`. As chapter 19 explained, the checker can't go further: it compares stuck terms, and doesn't do induction.
+
+<Insight title="Why the motive is explicit">
+With `natrec`, the checker guessed the motive: it took the type it expected, and abstracted the variable being recursed on (chapter 16's T-NatInd). That only works when the target is a variable, and even then the guess can be wrong, when the variable appears in places it shouldn't be abstracted. In general, finding $P$ from $P\ x$ is **higher-order unification**, which is undecidable. So the eliminator takes the motive as an argument, and the programmer writes it. Proof assistants guess it in the common cases (Lean's `induction` tactic, Agda's pattern matching), using the same idea as chapter 16: abstract the target, and the indices, in the expected type. Chapter 22 does some of this guessing, with holes and unification.
+</Insight>
+
+## Every eliminator, from its declaration
+
+The checker builds the eliminator from the declaration, by a recipe. For each constructor, it adds one case. The case takes the constructor's fields, then one **induction hypothesis** for each field whose type is the type being declared, the **recursive** fields. It must produce $P$ of the constructor applied to its fields. Then the eliminator takes the target, and returns $P$ of it.
+
+The ι rule follows from the same recipe: the eliminator, applied to a constructor, takes that constructor's case, and passes it the fields, and the eliminator applied again to each recursive field.
+
+Here are lists, the second example of the first Lab above:
+
+```
+data List (A : Type) : Type where
+  | nil : List A
+  | cons : (x : A) -> (xs : List A) -> List A
+```
+
+`A` is a **parameter**. It is the same for the whole declaration: `List Nat` holds numbers, `List Bool` booleans. Each constructor takes it as its first argument, so `cons` has type $(A : \mathsf{Type}) \to A \to \mathsf{List}\ A \to \mathsf{List}\ A$, and a list of two numbers is `cons Nat 1 (cons Nat 2 (nil Nat))`. Writing `Nat` everywhere is tedious, and proof assistants infer it, by unification (chapter 22). The recipe gives:
+
+$$
+\mathsf{elimList} : (A : \mathsf{Type}) \to (P : \mathsf{List}\ A \to \mathsf{Type}) \to P\ (\mathsf{nil}\ A) \to ((x : A) \to (xs : \mathsf{List}\ A) \to P\ xs \to P\ (\mathsf{cons}\ A\ x\ xs)) \to (l : \mathsf{List}\ A) \to P\ l
+$$
+
+`cons` has two fields, `x` and `xs`, and only `xs` is recursive, so there's one induction hypothesis, $P\ xs$. With a constant motive, that's a `fold` over the list, and `length`, `append` and `map` are each one line. With a dependent motive, it's induction on lists.
+
+### Indices: families of types
+
+Chapter 16 computed `Vec n` by recursion on `n`. Agda, Lean and Idris usually define vectors another way, as an **inductive family**:
+
+```
+data Vec (A : Type) : Nat -> Type where
+  | vnil : Vec A 0
+  | vcons : (n : Nat) -> (x : A) -> (xs : Vec A n) -> Vec A (succ n)
+```
+
+`Vec A` is not one type but a family of types, one for each number. The number is an **index**. A parameter is the same everywhere in the declaration, while each constructor chooses its index: `vnil` builds a vector of length 0, and `vcons` one of length `succ n`, from a vector of length `n`. (We use the built-in `Nat` for indices, which is the same as `N`, for its numerals.)
+
+<DepLab tabs="types,run,tree" example="ind-vec" examples="ind-vec,ind-even" />
+
+The eliminator's motive takes the index too: $P : (n : \mathsf{Nat}) \to \mathsf{Vec}\ A\ n \to \mathsf{Type}$. Each case concludes $P$ at its constructor's index: $P\ 0\ (\mathsf{vnil}\ A)$, and $P\ (\mathsf{succ}\ n)\ (\mathsf{vcons}\ A\ n\ x\ xs)$. In `append`, the motive is `\m xs. Vec A (plus m n)`: for a first vector of length `m`, the result has length `plus m n`. In the `vcons` case, the checker needs `Vec A (plus (succ k) n)`, which computes to `Vec A (succ (plus k n))`, and that's what `vcons A (plus k n) x r` builds. Note that `plus` here is chapter 16's, on the built-in `Nat`.
+
+### Propositions as families
+
+An index can turn a type into a predicate. *Even: a family of proofs* declares `Even n`, "n is even", with two constructors, which are the two rules that prove it: 0 is even, and if `n` is even, so is `n + 2`. A value of `Even 4` is a proof that 4 is even, built from the rules, `estep 2 (estep 0 ezero)`. That's exactly chapter 18's judgments as types, with one difference: since the constructors are all there is, a proof can be taken apart.
+
+That gives a proof that 1 is not even. `notOne` eliminates a proof `e : Even 1`, with a motive that is `Unit` at every even index and `Empty` at 1. The two cases are easy, since $P$ is `Unit` at 0 and at every `succ (succ n)`. The result is $P$ at index 1, which is `Empty`. The motive is a type that the checker computes from a value, so this is large elimination again. Agda writes this proof with an "absurd pattern": it sees that no constructor builds an `Even 1`, and a proof like the one above is what justifies that.
+
+### Old types, declared
+
+With data declarations, most of the built-in types of chapter 16 become declarations:
+
+<DepLab tabs="types,tree" example="ind-zoo" />
+
+A type whose constructors have no fields, like `B` with `yes` and `no`, is an enumeration, and its eliminator is `if`: one case per constructor, and no induction hypothesis. A type with no constructors at all, `Void`, has an eliminator with no cases: from a `Void`, it gives anything, like `absurd`. `Or A C` is the sum type of chapter 4, with `elimOr` as `case`. `Sig A F` is a Σ type. Its eliminator gives the **strong** projections that chapter 17's encoded ∃ lacked: `second p` has type `F (first A F p)`, which mentions the first component, because the motive can depend on the pair.
+
+Chapter 21 declares one more family, the identity type, from which equality of any type follows.
+
+## Structural recursion
+
+The eliminator only ever recurses on the fields of the constructor it took apart, which are smaller than the target. So every program written with eliminators terminates. That's what makes the logic consistent: chapter 5's proof that every well-typed program stops extends to inductive types, and a proof of `Empty` would have to stop at a value of `Empty`, which has no constructors.
+
+Real proof assistants rarely make you write eliminators. You write functions by **pattern matching**, with recursive calls. Here is `plus` in Agda:
+
+```agda
+plus : N → N → N
+plus zero    n = n
+plus (suc k) n = suc (plus k n)
+```
+
+The recursive call `plus k n` is on `k`, a part of the argument `suc k`. A **termination checker** verifies that each recursive call is on something structurally smaller than the argument, a field of the constructor that the clause matched, or a field of a field. `plus (suc k) n = plus (suc k) n` is rejected: the call is not on a smaller argument. With that check, pattern matching is a nicer way to write eliminators. Lean compiles structural recursion down to the eliminator of the type, which it calls `rec`, and Rocq's `fix` comes with a "guard condition" that plays the role of the termination checker.
+
+A call on a field of a field is still structural, but not immediately the eliminator's induction hypothesis. `half (suc (suc n)) = suc (half n)` recurses two levels down, while `elimN` only gives the result for the immediate predecessor. Compiling it means computing more at each step: exercise 4 does it by hand, and Lean does it for you, with a construction called `brecOn`, which keeps all the earlier results around.
+
+<Insight title="Why not general recursion?">
+Chapter 4's `fix` lets a function call itself on anything. Allowed in the types, it would make the checker loop (computing `fix f` in a type never stops) and make every type inhabited, since `fix (\x. x)` has any type, and so `Empty` too. Structural recursion is the safe fragment: every call goes down, and there's no infinite way down, since every value is built from finitely many constructors. When a function goes down by some other measure, like the length of a list or the size of a number, proof assistants accept it as **well-founded recursion**, an eliminator for the "smaller than" relation itself.
+</Insight>
+
+## Positivity
+
+Chapter 18 used higher-order abstract syntax, with a constructor `lam : (tm -> tm) -> tm`. As an inductive type, it is rejected:
+
+<DepLab tabs="types,tree" example="ind-positivity-bad" />
+
+The message says that `Tm` occurs **to the left of an arrow** in the type of the field `f`. That's a **negative occurrence**, the same as the $X$ in chapter 14's $\mu X.\ X \to X$, the type that brought back Ω. The rule, **strict positivity**, says that the type being declared may only appear as the final result of a field's type: as `Tm`, or as `Nat -> Tm`, never as an argument, at any depth. `T2` in the same example is accepted: its field `f : Nat -> T2` is a function that *returns* `T2`, like an infinitely branching tree.
+
+### What goes wrong
+
+To see why, here's a declaration with a negative field that the Lab accepts anyway, with `unsafe data`, which skips the positivity check (Lean has the same keyword, and Agda has a pragma):
+
+<DepLab tabs="types,run" example="ind-paradox" />
+
+A `Bad` holds a function from `Bad` to `Empty`. The eliminator takes one apart, so `unmk b` gets the function back. Then `self b = unmk b b` applies the function inside `b` to `b` itself, and `mk self` is a `Bad` that holds `self`. So `self (mk self)` has type `Empty`: a proof of false, and the checker accepts it.
+
+The Run tab shows what this proof does when you run it: `self (mk self)` unfolds to `unmk (mk self) (mk self)`, ι takes `mk self` apart, and the result is `self (mk self)` again. It never stops. This is Ω from chapter 2, `(λx. x x) (λx. x x)`, in disguise: `self` is `λx. x x`, with `unmk` to take its argument apart and `mk` to put it back together. A negative field lets a value contain a function that accepts that value, which is all self-application needs. And a proof of `Empty` that never stops is not a proof: the logic is inconsistent.
+
+So `mk : (Bad -> Empty) -> Bad` is rejected, and so is `lam : (Tm -> Tm) -> Tm`. As chapter 18 said, LF allows `lam` because it has no eliminator: nothing in LF can take a `tm` apart, so there's no `unmk`, and no loop. Inductive types buy their eliminator by giving up negative fields.
+
+### Positive, but not strictly
+
+`T` in *Not positive* has a field `(T -> Bool) -> Bool`. Here `T` is to the left of two arrows, which makes the occurrence positive (two negatives make a positive), but not *strictly* positive, and it's rejected too, with a message that says so. There's no loop to write, but there's a problem of size: a `T` would hold any set of sets of `T`s, and by Cantor's theorem there are more of those than `T`s. Thierry Coquand and Christine Paulin-Mohring showed in 1988 that a declaration of this shape, with Rocq's impredicative `Prop` in place of `Bool`, makes the Calculus of Constructions inconsistent. Strict positivity is a simple rule that excludes all of these at once.
+
+Rocq, Agda and Lean accept more than the Lab, in one direction: **nested** types, like `node : List Rose -> Rose`, a tree with a list of children. The Lab rejects it, since `Rose` occurs as an argument of `List`. The proof assistants look inside `List`, see that it only uses its parameter positively, and accept it.
+
+## Types that store types
+
+One more declaration is rejected, for a different reason:
+
+<DepLab tabs="types" example="ind-box-bad" />
+
+`box` stores a type in a value of type `Box`. With large elimination, you could take it out again: `elimBox (\b. Type) (\A. A)` turns a `Box` back into its type. So every type would be stored in `Box`, which is itself a type: that's `Type : Type`, in disguise, and chapter 17 showed that it allows Girard's paradox. The Lab forbids constructors whose fields are types. Proof assistants have **universes** instead: in Agda and Lean, `Box` is allowed, but it lives one level up, in `Type 1`. Rocq allows it in its impredicative `Prop`, but then forbids large elimination on it.
+
+## What this buys
+
+With data declarations, the checker needs only Π, λ, application, and the sorts, plus one generic mechanism: declarations, with their constructors, eliminators and ι rules. `Nat`, `natrec`, `if`, Σ, `Unit` and `Empty` are all special cases. This is how Rocq, Agda and Lean are built: a small core, and a library of declarations.
+
+All three of chapter 17's gaps are closed: eliminators give induction, large elimination is allowed, and declared Σ types have strong projections. The price is the positivity check, and a separate universe for types that store types.
+
+Chapter 21 uses an inductive family to define equality for every type, the identity type, and the eliminator of that family, called J, to rewrite one side of an equation into the other inside a type. That's what was missing at the end of chapter 19 to use `plusZero`.
+
+## Exercises
+
+<Exercise n="1" title="Multiplication">
+In *Numbers, declared*, define `mult (m n : N) : N` with `elimN`, and compute `mult two (suc two)`.
+
+<Fragment slot="solution">
+Recurse on `m`: `mult zero n` is `zero`, and `mult (suc k) n` is `plus n (mult k n)`, where `mult k n` is the result `r` for `k`:
+```
+let mult (m n : N) : N = elimN (\m. N) zero (\k r. plus n r) m
+```
+`mult two (suc two)` computes to `suc` six times, applied to `zero`.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="The eliminator of trees">
+Write the type of the eliminator of this declaration by hand, with the recipe. How many induction hypotheses does the `node` case take? Then add the declaration to *Numbers, declared*, check your answer in the Types tab, and write `size (t : Tree) : N`, which counts the numbers stored in a tree.
+```
+data Tree : Type where
+  | leaf : Tree
+  | node : (l : Tree) -> (x : Nat) -> (r : Tree) -> Tree
+```
+
+<Fragment slot="solution">
+```
+elimTree : (P : Tree -> Type) -> P leaf
+  -> ((l : Tree) -> (x : Nat) -> (r : Tree) -> P l -> P r -> P (node l x r))
+  -> (t : Tree) -> P t
+```
+Two hypotheses, one for each recursive field, `l` and `r`. `size` adds them, plus one. With the `plus` of *Numbers, declared*, counting in `N`:
+```
+let size (t : Tree) : N = elimTree (\t. N) zero (\l x r a b. suc (plus a b)) t
+```
+`size (node leaf 1 (node leaf 2 leaf))` computes to `suc (suc zero)`.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="The head of a vector">
+In *Vectors: an index*, write `vhead (A : Type) (n : Nat) (v : Vec A (succ n)) : A`. The eliminator needs a case for `vnil`, even though `v` can't be empty. Choose the motive so that this case is easy. (Hint: it may compute a type from the index.)
+
+<Fragment slot="solution">
+Make the motive `Unit` at index 0, and `A` at every other index:
+```
+let Head (A : Type) (n : Nat) : Type = natrec n of 0 => Unit | succ k, r => A
+let vhead (A : Type) (n : Nat) (v : Vec A (succ n)) : A =
+  elimVec A (\m v. Head A m) unit (\k x xs r. x) (succ n) v
+```
+The `vnil` case needs `Head A 0`, which is `Unit`. The `vcons` case needs `Head A (succ k)`, which is `A`, and returns `x`. The result has type `Head A (succ n)`, which computes to `A`. This is the trick of `notOne`, and what Agda does when you leave out the impossible `[]` case.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Half, structurally">
+`half (suc (suc n)) = suc (half n)`, with `half zero = zero` and `half (suc zero) = zero`, is structural recursion, but not on the immediate predecessor. Write it with `elimN`. (Hint: compute two results at a time, `half n` and `half (suc n)`, in a pair of type `N * N`.)
+
+<Fragment slot="solution">
+```
+let halves (n : N) : N * N =
+  elimN (\n. N * N) (zero, zero) (\k r. (snd r, suc (fst r))) n
+let half (n : N) : N = fst (halves n)
+```
+`halves k` is `(half k, half (suc k))`. For `suc k`, the first component is `half (suc k)`, which `r` already has, and the second is `half (suc (suc k))`, which is `suc (half k)`. This is the idea of Lean's `brecOn`: carry the earlier results along, so that a call on any smaller value finds its result.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Positive or not?">
+Which of these constructors of a type `D` pass the Lab's positivity check? Which would Agda accept? Predict, then try them.
+```
+| a : (f : Nat -> D) -> D
+| b : (f : D -> Nat) -> D
+| c : (l : List D) -> D
+| d : (x y : D) -> D
+| e : (f : (Nat -> D) -> Nat) -> D
+```
+
+<Fragment slot="solution">
+`a` and `d` pass: `D` is only the result of the field's type. `b` and `e` fail: `D` is to the left of an arrow (in `e`, inside a domain), and Agda rejects them too. `c` fails in the Lab, which doesn't look inside `List`, but Agda, Lean and Rocq accept it, since `List` uses its parameter positively: it is a nested inductive type.
+</Fragment>
+</Exercise>
+
+<Exercise n="6" title="When computation is stuck">
+In *Old types, declared*, add:
+```
+postulate Q : B -> Type
+let nn (b : B) (q : Q b) : Q (not (not b)) = q
+```
+Why is it rejected? Prove it with `elimB` instead.
+
+<Fragment slot="solution">
+`not (not b)` is an `elimB` stuck on `b`, so the checker can't see that it's `b`. But it is, for each constructor: `not (not yes)` computes to `yes`, and `not (not no)` to `no`. So eliminate `b`, with the motive `\b. Q b -> Q (not (not b))`. In each case, the type computes to `Q yes -> Q yes` or `Q no -> Q no`:
+```
+let nn (b : B) : Q b -> Q (not (not b)) =
+  elimB (\b. Q b -> Q (not (not b))) (\q. q) (\q. q) b
+```
+Agda writes this with two clauses, `nn yes q = q` and `nn no q = q`: pattern matching on `b` is elimination.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Thierry Coquand and Christine Paulin-Mohring, *Inductively defined types* (COLOG-88, LNCS 417, 1990): the Calculus of Inductive Constructions, and the non-strictly positive type that breaks it.
+- Christine Paulin-Mohring, *Introduction to the Calculus of Inductive Constructions* (2015, in *All about Proofs, Proofs for All*): the rules of Rocq's core, positivity and the restrictions on elimination.
+- Peter Dybjer, *Inductive families* (Formal Aspects of Computing, 1994): parameters, indices, and the general form of their eliminators.
+- Per Martin-Löf, *Intuitionistic Type Theory* (Bibliopolis, 1984): W-types, one inductive type from which many others can be built.
+- Thierry Coquand, *Pattern matching with dependent types* (1992), and Healfdene Goguen, Conor McBride and James McKinna, *Eliminating dependent pattern matching* (2006): how pattern matching reduces to eliminators.
+- Andreas Abel and Thorsten Altenkirch, *A predicative analysis of structural recursion* (JFP, 2002): the termination check of Agda's ancestor, foetus.
+- *Theorem Proving in Lean 4*, chapters *Inductive Types* and *Induction and Recursion* (online): declarations, `rec`, structural and well-founded recursion, in practice.
+- Benjamin C. Pierce et al., *Software Foundations*, volume 1, chapters *Induction* and *IndProp*: inductive types and inductive predicates in Rocq, with many exercises.
+</Deeper>
+
+<InTheCode>
+- `src/lib/pi.ts`: the parser reads `data` and `unsafe data` declarations, and turns the names they declare into constants (`Const` terms) that carry the declaration; `whnf` and the stepper compute ι; `Checker.data` checks a declaration (its type, each constructor, the fields, positivity) and `largeMotive` allows large elimination.
+- `src/lib/inductive.ts`: the eliminator's type (`elimType`, `caseType`), the ι rule (`iota`), and the positivity check.
+- `src/lib/nbe.ts`: constructors and eliminators in the conversion algorithm (heads, η for a constructor waiting for arguments) and in NbE (values `VCon` and `VElim`, and an eliminator waiting on a neutral value).
+- `src/scripts/deplab.ts`: the Types tab lists the constructors and the eliminator of each declaration.
+- `src/lib/inductive.test.ts`: the tests.
+</InTheCode>

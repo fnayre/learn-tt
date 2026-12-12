@@ -24,6 +24,9 @@
 //   let Vec (n : Nat) : Type = …              a definition, with its parameters and its type
 //   let one : Nat = 1                         a definition with a signature
 //   let two = succ one                        a definition whose type is synthesized
+//   data List (A : Type) : Type where         an inductive type (chapter 20): its constructors,
+//     | nil : List A                          and an eliminator elimList, which computes by ι;
+//     | cons : A -> List A -> List A          unsafe data skips the positivity check
 //   Vec 2                                     the program's result
 //
 // The checker is a pure type system with natural numbers, booleans, unit, the empty type and Σ,
@@ -37,6 +40,7 @@
 
 import { ParseError } from './parser';
 import { type EqNode, convert } from './nbe';
+import { constArity, elimType, iotaStep, motiveType, positivity, spineOf } from './inductive';
 
 export type BaseName = 'Nat' | 'Bool' | 'Unit' | 'Empty';
 
@@ -62,7 +66,37 @@ export type DTerm =
   /** natrec scrut of 0 => zero | succ k, r => succ: k and r are bound in `succ`. */
   | { tag: 'NatRec'; scrut: DTerm; zero: DTerm; k: string; r: string; succ: DTerm }
   | { tag: 'Absurd'; arg: DTerm }
-  | { tag: 'Ann'; term: DTerm; type: DTerm };
+  | { tag: 'Ann'; term: DTerm; type: DTerm }
+  /** A constant declared by a data declaration (chapter 20): the type, a constructor, or the eliminator. */
+  | { tag: 'Const'; name: string; info: ConstInfo };
+
+/** A parameter, an index or a field of a data declaration. */
+export interface DataField { name: string; type: DTerm }
+export interface DataCon {
+  name: string;
+  line: number;
+  /** Its type as written, with the parameters free. */
+  type: DTerm;
+  /** Its arguments after the parameters (the binders of its type, named). */
+  fields: DataField[];
+  /** The indices of the type it builds, or null if it doesn't build the declared type with its parameters. */
+  result: DTerm[] | null;
+}
+/** A data declaration (chapter 20). */
+export interface DataSig {
+  name: string;
+  /** The name of the eliminator: elim followed by the name of the type. */
+  elim: string;
+  line: number;
+  /** Declared with `unsafe data`: no positivity check. */
+  unsafe: boolean;
+  params: DataField[];
+  indices: DataField[];
+  /** What follows the parameters: the indices, then Type. */
+  arity: DTerm;
+  cons: DataCon[];
+}
+export interface ConstInfo { kind: 'type' | 'con' | 'elim'; data: DataSig; con?: number }
 
 // ---------- constructors ----------
 
@@ -198,7 +232,7 @@ function aeq(a: DTerm, b: DTerm, ea: Map<string, number>, eb: Map<string, number
   }
   if (a.tag !== b.tag) return false;
   if (a.tag === 'Sort') return a.sort === (b as typeof a).sort;
-  if (a.tag === 'Base') return a.name === (b as typeof a).name;
+  if (a.tag === 'Base' || a.tag === 'Const') return a.name === (b as typeof a).name;
   const ka = children(a).filter((c) => c.key !== 'ann'), kb = children(b).filter((c) => c.key !== 'ann');
   if (ka.length !== kb.length) return false;
   return ka.every((c, i) => {
@@ -233,7 +267,14 @@ export function whnf(t: DTerm, defs: Defs, bound: ReadonlySet<string> = new Set(
       case 'Ann': t = t.term; continue;
       case 'App': {
         const f = whnf(t.fn, defs, bound, fuel);
-        if (f.tag !== 'Lam') return f === t.fn ? t : { tag: 'App', fn: f, arg: t.arg };
+        if (f.tag !== 'Lam') {
+          const app: DTerm = f === t.fn ? t : { tag: 'App', fn: f, arg: t.arg };
+          // ι: an eliminator applied to a constructor (chapter 20)
+          const r = iotaStep(app, (u) => whnf(u, defs, bound, fuel));
+          if (!r) return app;
+          if (!r.reduct) return r.target === t.arg ? app : { tag: 'App', fn: f, arg: r.target };
+          tick(fuel); t = r.reduct; continue;
+        }
         tick(fuel); t = subst(f.body, f.name, t.arg); continue;
       }
       case 'Fst': case 'Snd': {
@@ -301,7 +342,17 @@ function stepAt(t: DTerm, defs: Defs, bound: ReadonlySet<string>): { term: DTerm
       return d ? here(d, 'δ', t.name) : null;
     }
     case 'Ann': return here(t.term, 'E-Ann');
-    case 'App': if (t.fn.tag === 'Lam') return here(subst(t.fn.body, t.fn.name, t.arg), 'β'); break;
+    case 'App': {
+      if (t.fn.tag === 'Lam') return here(subst(t.fn.body, t.fn.name, t.arg), 'β');
+      const r = iotaStep(t, (u) => u);
+      if (r?.reduct) return here(r.reduct, 'ι');
+      // an eliminator computes its target first
+      if (r) {
+        const s = stepAt(t.arg, defs, bound);
+        if (s) return { ...s, term: { ...t, arg: s.term }, path: ['arg', ...s.path] };
+      }
+      break;
+    }
     case 'Fst': if (t.arg.tag === 'Pair') return here(t.arg.fst, 'E-Fst'); break;
     case 'Snd': if (t.arg.tag === 'Pair') return here(t.arg.snd, 'E-Snd'); break;
     case 'If':
@@ -427,7 +478,7 @@ function matchPat(p: DTerm, t: DTerm, params: ReadonlySet<string>, sub: Map<stri
   }
   if (p.tag !== t.tag) return false;
   if (p.tag === 'Sort') return p.sort === (t as typeof p).sort;
-  if (p.tag === 'Base') return p.name === (t as typeof p).name;
+  if (p.tag === 'Base' || p.tag === 'Const') return p.name === (t as typeof p).name;
   const kp = children(p).filter((c) => c.key !== 'ann'), kt = children(t).filter((c) => c.key !== 'ann');
   if (kp.length !== kt.length) return false;
   return kp.every((c, i) => {
@@ -466,7 +517,7 @@ function pr1(t: DTerm, prec: number, ascii: boolean, mark: Path | null, path: Pa
   const paren = (s: string, p: number) => prec > p ? `(${s})` : s;
   const arrow = ascii ? '->' : '→', times = ascii ? '*' : '×', lam = ascii ? '\\' : 'λ', darrow = ascii ? '=>' : '⇒';
   switch (t.tag) {
-    case 'Var': return t.name;
+    case 'Var': case 'Const': return t.name;
     case 'Sort': return t.sort;
     case 'Base': return t.name;
     case 'Zero': return '0';
@@ -520,7 +571,7 @@ type TokKind = 'ident' | 'num' | 'kw' | 'sym' | 'eof';
 interface Token { kind: TokKind; text: string; line: number; col: number }
 
 export const PI_KEYWORDS: ReadonlySet<string> = new Set(['let', 'postulate', 'Type', 'Nat', 'Bool', 'Unit', 'Empty', 'succ', 'true', 'false', 'if', 'then', 'else',
-  'natrec', 'of', 'fst', 'snd', 'unit', 'absurd', 'forall', 'exists']);
+  'natrec', 'of', 'fst', 'snd', 'unit', 'absurd', 'forall', 'exists', 'data', 'where', 'unsafe']);
 const SYMS: Record<string, string> = { 'λ': '\\', '→': '->', '⇒': '=>', '×': '*' };
 
 function tokenize(src: string): Token[] {
@@ -563,6 +614,8 @@ class DParser {
     return this.next();
   }
   atEnd() { return this.peek().kind === 'eof'; }
+  /** The tokens not read yet. */
+  rest(): Token[] { return this.toks.slice(this.i); }
   ident(what = 'a name'): string {
     const t = this.peek();
     if (t.kind !== 'ident') this.fail(`expected ${what}, found ${describe(t)}`);
@@ -745,15 +798,100 @@ class DParser {
 }
 
 export interface DItemSrc {
-  kind: 'def' | 'postulate' | 'main';
+  kind: 'def' | 'postulate' | 'main' | 'data';
   name: string | null;
   /** The declared type (with the parameters, as a Π), if any. */
   type: DTerm | null;
   /** The definition (with the parameters, as λs); null for a postulate. */
   term: DTerm | null;
   line: number;
+  /** For a data declaration: the declaration (its `type` is the type of the type it declares). */
+  data?: DataSig;
 }
 export interface DProgram { items: DItemSrc[] }
+
+/** Replace the names of the constants declared by data declarations by the constants themselves. */
+function resolve(t: DTerm, consts: ReadonlyMap<string, ConstInfo>, bound: ReadonlySet<string> = new Set()): DTerm {
+  if (!consts.size) return t;
+  if (t.tag === 'Var') {
+    const c = bound.has(t.name) ? undefined : consts.get(t.name);
+    return c ? { tag: 'Const', name: t.name, info: c } : t;
+  }
+  const kids = children(t);
+  if (!kids.length) return t;
+  return withChildren(t, kids.map((c) => resolve(c.term, consts, c.binds.length ? new Set([...bound, ...c.binds]) : bound)));
+}
+
+/** A name for an argument that has none (A -> B): from the name of its type, List A gives l. */
+function nameFor(type: DTerm, avoid: Set<string>): string {
+  let h = type;
+  while (h.tag === 'App') h = h.fn;
+  const base = h.tag === 'Var' || h.tag === 'Const' || h.tag === 'Base' ? h.name[0].toLowerCase() : h.tag === 'Pi' ? 'f' : 'x';
+  const x = fresh(/[a-z]/.test(base) ? base : 'x', avoid);
+  avoid.add(x);
+  return x;
+}
+
+/** The binders of a Π type, named, and what is after them. */
+function telescope(t: DTerm, avoid: Set<string>): { binders: DataField[]; rest: DTerm } {
+  const binders: DataField[] = [];
+  while (t.tag === 'Pi') {
+    binders.push({ name: t.name === '_' ? nameFor(t.dom, avoid) : t.name, type: t.dom });
+    t = t.cod;
+  }
+  return { binders, rest: t };
+}
+
+/** All the names bound or free in a term. */
+function allNames(t: DTerm, out: Set<string>): Set<string> {
+  freeVars(t, out);
+  for (const c of children(t)) { c.binds.forEach((b) => out.add(b)); allNames(c.term, out); }
+  return out;
+}
+
+/** Parse the rest of a data declaration, after its name and parameters. */
+function parseData(p: DParser, name: string, params: { name: string; type: DTerm }[], unsafe: boolean, line: number, consts: Map<string, ConstInfo>): DataSig {
+  let arity: DTerm = TYPE;
+  const typed = p.is(':');
+  if (typed) { p.next(); arity = p.term(); }
+  p.expect('where', typed ? "'where' and the constructors" : "':' and its type, or 'where'");
+  // the constructors: | name : type, …
+  const toks = p.rest();
+  const starts: number[] = [];
+  toks.forEach((t, i) => {
+    if (t.kind === 'sym' && t.text === '|' && toks[i + 1]?.kind === 'ident' && toks[i + 2]?.kind === 'sym' && toks[i + 2].text === ':') starts.push(i);
+  });
+  if (toks.length && starts[0] !== 0) throw new ParseError(`expected '| name : type', a constructor, found '${toks[0].text}'`, toks[0].line, toks[0].col);
+  const sig: DataSig = { name, elim: `elim${name}`, line, unsafe, params: [], indices: [], arity, cons: [] };
+  const inner = new Map(consts);
+  inner.set(name, { kind: 'type', data: sig });
+  const ps = params.map((b) => ({ name: b.name, type: resolve(b.type, consts) }));
+  sig.params = ps;
+  sig.arity = resolve(arity, consts, new Set(ps.map((b) => b.name)));
+  const raw = starts.map((s, k) => {
+    const seg = toks.slice(s + 1, starts[k + 1] ?? toks.length);
+    const last = seg[seg.length - 1];
+    const q = new DParser(seg, { kind: 'eof', text: '', line: last.line, col: last.col + last.text.length });
+    const cname = q.ident('the name of a constructor');
+    q.expect(':');
+    const type = q.term();
+    if (!q.atEnd()) q.fail(`unexpected ${describe(q.peek())}`);
+    return { name: cname, line: seg[0].line, type: resolve(type, inner, new Set(ps.map((b) => b.name))) };
+  });
+  const avoid = new Set<string>([name, ...ps.map((b) => b.name), ...raw.map((c) => c.name)]);
+  allNames(sig.arity, avoid);
+  sig.indices = telescope(sig.arity, avoid).binders;
+  for (const c of raw) {
+    const av = new Set(avoid);
+    allNames(c.type, av);
+    const { binders, rest } = telescope(c.type, av);
+    const sp = spineOf(rest);
+    const ok = sp.head.tag === 'Const' && sp.head.info.data === sig && sp.head.info.kind === 'type' && sp.args.length === ps.length + sig.indices.length
+      && ps.every((b, i) => sp.args[i].tag === 'Var' && (sp.args[i] as { name: string }).name === b.name);
+    sig.cons.push({ name: c.name, line: c.line, type: c.type, fields: binders, result: ok ? sp.args.slice(ps.length) : null });
+  }
+  return sig;
+}
 
 /** Parse a program. Throws `ParseError`. */
 export function parsePi(src: string): DProgram {
@@ -768,6 +906,9 @@ export function parsePi(src: string): DProgram {
   }
   const items: DItemSrc[] = [];
   const names = new Set<string>();
+  /** The constants declared so far by data declarations. */
+  const consts = new Map<string, ConstInfo>();
+  const res = (t: DTerm | null) => t && resolve(t, consts);
   for (const [k, g] of groups.entries()) {
     const last = g[g.length - 1];
     const p = new DParser(g, { kind: 'eof', text: '', line: last.line, col: last.col + last.text.length });
@@ -784,7 +925,20 @@ export function parsePi(src: string): DProgram {
       const type = p.term();
       done();
       declare(name);
-      items.push({ kind: 'postulate', name, type, term: null, line: first.line });
+      items.push({ kind: 'postulate', name, type: res(type), term: null, line: first.line });
+    } else if (p.is('data') || p.is('unsafe')) {
+      const unsafe = p.is('unsafe');
+      p.next();
+      if (unsafe) p.expect('data', "'data' after unsafe");
+      const name = p.ident('the name of the type');
+      const params = p.groups();
+      const sig = parseData(p, name, params, unsafe, first.line, consts);
+      for (const n of [name, ...sig.cons.map((c) => c.name), sig.elim]) declare(n);
+      consts.set(name, { kind: 'type', data: sig });
+      sig.cons.forEach((c, j) => consts.set(c.name, { kind: 'con', data: sig, con: j }));
+      consts.set(sig.elim, { kind: 'elim', data: sig });
+      const type = sig.params.reduceRight((b, { name, type: A }) => pi(name, A, b), sig.arity);
+      items.push({ kind: 'data', name, type, term: null, line: first.line, data: sig });
     } else if (p.is('let')) {
       p.next();
       const name = p.ident('a name to define');
@@ -798,12 +952,12 @@ export function parsePi(src: string): DProgram {
       // let f (x : A) : B = t  is  let f : (x : A) -> B = \x. t; without B, the λs keep their annotations
       const term = params.reduceRight<DTerm>((b, { name, type: A }) => ({ tag: 'Lam', name, ann: type ? null : A, body: b }), body);
       const full = type && params.reduceRight((b, { name, type: A }) => pi(name, A, b), type);
-      items.push({ kind: 'def', name, type: full, term, line: first.line });
+      items.push({ kind: 'def', name, type: res(full), term: res(term), line: first.line });
     } else {
       if (k !== groups.length - 1) throw new ParseError('only the last item of a program can be an expression (did you forget to indent a line, or to write let?)', first.line, first.col);
       const term = p.term();
       done();
-      items.push({ kind: 'main', name: null, type: null, term, line: first.line });
+      items.push({ kind: 'main', name: null, type: null, term: res(term), line: first.line });
     }
   }
   return { items };
@@ -833,7 +987,8 @@ export interface Entry {
   type: DTerm;
   /** A definition's value (unfolded by δ when types are compared). */
   value?: DTerm;
-  kind: 'var' | 'def' | 'postulate';
+  /** constant: declared by a data declaration (chapter 20). */
+  kind: 'var' | 'def' | 'postulate' | 'constant';
 }
 export type Ctx = readonly Entry[];
 
@@ -890,6 +1045,10 @@ export interface DItem {
   derivation?: DDeriv;
   /** Its value, for a definition. */
   term: DTerm | null;
+  /** For a data declaration: its constructors, each with its type (null if it is rejected) and the derivation that it is a type. */
+  cons?: { name: string; line: number; type: DTerm | null; formation: DDeriv }[];
+  /** For a data declaration that is accepted: its eliminator and the eliminator's type. */
+  elim?: { name: string; type: DTerm };
 }
 
 /** Where a closed term is stuck: an elimination applied to the wrong kind of value (the path to it), or null. */
@@ -897,7 +1056,16 @@ export function stuckAt(t: DTerm, path: Path = []): Path | null {
   const isValue = (u: DTerm) => ['Lam', 'Pair', 'Zero', 'Succ', 'True', 'False', 'UnitV', 'Pi', 'Sigma', 'Base', 'Sort'].includes(u.tag);
   const wrong = (u: DTerm, ok: string[]) => isValue(u) && !ok.includes(u.tag);
   switch (t.tag) {
-    case 'App': if (wrong(t.fn, ['Lam'])) return path; break;
+    case 'App': {
+      if (wrong(t.fn, ['Lam'])) return path;
+      // an eliminator applied to a value that is not a constructor
+      const sp = spineOf(t);
+      if (sp.head.tag === 'Const' && sp.head.info.kind === 'elim' && sp.args.length === constArity(sp.head.info)) {
+        const tg = sp.args[sp.args.length - 1];
+        if (isValue(tg)) return path;
+      }
+      break;
+    }
     case 'Fst': case 'Snd': if (wrong(t.arg, ['Pair'])) return path; break;
     case 'If': if (wrong(t.cond, ['True', 'False'])) return path; break;
     case 'NatRec': if (wrong(t.scrut, ['Zero', 'Succ'])) return path; break;
@@ -919,7 +1087,7 @@ export function firstError(d: DDeriv | undefined): DDeriv | null {
   return null;
 }
 
-export const itemError = (it: DItem) => firstError(it.formation) ?? firstError(it.derivation);
+export const itemError = (it: DItem) => firstError(it.formation) ?? firstError(it.derivation) ?? it.cons?.map((c) => firstError(c.formation)).find(Boolean) ?? null;
 
 // ---------- the corners of the λ-cube ----------
 
@@ -1070,6 +1238,82 @@ class Checker {
     return { ctx, term, type: null, rule, premises, error };
   }
 
+  /**
+   * Large elimination (chapter 20): when t applies an eliminator to its motive, and the motive
+   * returns types (its body has type Kind), check it against the motive type that ends in Kind
+   * rather than Type. Null when t is not such an application, or the motive returns values.
+   */
+  private largeMotive(ctx: Ctx, t: Extract<DTerm, { tag: 'App' }>, dom: DTerm): DDeriv | null {
+    const sp = spineOf(t.fn);
+    if (sp.head.tag !== 'Const' || sp.head.info.kind !== 'elim' || sp.args.length !== sp.head.info.data.params.length) return null;
+    const data = sp.head.info.data;
+    const small = this.quietly(() => this.check(ctx, t.arg, dom));
+    if (small.type) return null;
+    const sub = new Map(data.params.map((p, i) => [p.name, sp.args[i]]));
+    const bigDom = substMany(motiveType(data, 'Kind'), sub);
+    const big = this.quietly(() => this.check(ctx, t.arg, bigDom));
+    if (!big.type) return null;
+    const le = this.largeElim(ctx, `this ${data.elim}`, TYPE);
+    if (le) return this.fail(ctx, t.arg, 'T-Elim', [big], le);
+    return { ...this.check(ctx, t.arg, bigDom), side: 'large elimination: the motive returns types' };
+  }
+
+  /** Check a data declaration (chapter 20): its type, its constructors, positivity. Returns the context with its constants. */
+  data(ctx: Ctx, it: DItem, src: DItemSrc): Ctx {
+    const sig = src.data!;
+    if (this.corner.pure) {
+      it.formation = this.fail(ctx, src.type!, 'T-Ind', [], 'LF has no inductive types: only Type, Π, λ, application, and what the program postulates');
+      return ctx;
+    }
+    const f = this.sortOf(ctx, src.type!);
+    it.formation = f.d;
+    if (!f.sort) return ctx;
+    let end = sig.arity;
+    while (end.tag === 'Pi') end = end.cod;
+    if (!(end.tag === 'Sort' && end.sort === 'Type')) {
+      it.formation = this.fail(ctx, src.type!, 'T-Ind', [f.d], `the type of ${sig.name} must end in Type: ${sig.name} is a type, or a family of types`);
+      return ctx;
+    }
+    const D: Entry = { name: sig.name, type: src.type!, kind: 'constant' };
+    let ctx2: Ctx = [...ctx, D];
+    const pctx: Ctx = [...ctx2, ...sig.params.map((p) => ({ name: p.name, type: p.type, kind: 'var' as const }))];
+    it.cons = [];
+    let allOk = true;
+    for (const [j, c] of sig.cons.entries()) {
+      const full = sig.params.reduceRight((b, { name, type: A }) => pi(name, A, b), c.type);
+      const cf = this.sortOf(ctx2, full);
+      let formation = cf.d, error: string | null = null;
+      if (cf.sort) {
+        if (!c.result) error = `the constructor ${c.name} must build a ${sig.name}: its type must end in ${printD(dapp(dv(sig.name), ...sig.params.map((p) => dv(p.name))))}${sig.indices.length ? ' …' : ''}, with the parameters unchanged`;
+        // each field: a value (not a type), and the type only in strictly positive positions
+        let fctx = pctx;
+        for (const fl of c.fields) {
+          if (error) break;
+          const s = this.quietly(() => this.sortOf(fctx, fl.type).sort);
+          if (s === 'Kind' && !this.corner.typeInType) error = `the field ${fl.name} of ${c.name} has type ${printD(fl.type)}, a kind: a constructor can only store values, not types (a type that stores types, with large elimination, makes the logic inconsistent)`;
+          if (!error && !sig.unsafe) {
+            let T = fl.type;
+            try { T = normalize(fl.type, defsOf(fctx), new Set(fctx.filter((e) => e.kind === 'var').map((e) => e.name))); } catch (e) { if (!(e instanceof NormalizeError)) throw e; }
+            error = positivity(sig, c.name, fl.name, T);
+          }
+          fctx = [...fctx, { name: fl.name, type: fl.type, kind: 'var' }];
+        }
+      }
+      if (error) formation = this.fail(ctx2, full, 'T-Con', [cf.d], error);
+      const ok = !!cf.sort && !error;
+      it.cons.push({ name: c.name, line: c.line, type: ok ? full : null, formation });
+      if (ok) ctx2 = [...ctx2, { name: c.name, type: full, kind: 'constant' }];
+      else allOk = false;
+    }
+    if (allOk) {
+      const E = elimType(sig);
+      it.elim = { name: sig.elim, type: E };
+      ctx2 = [...ctx2, { name: sig.elim, type: E, kind: 'constant' }];
+      it.type = src.type;
+    }
+    return ctx2;
+  }
+
   /** Check that a term is a type (or a kind): its type computes to a sort. */
   sortOf(ctx: Ctx, A: DTerm): { d: DDeriv; sort: 'Type' | 'Kind' | null } {
     const d = this.synth(ctx, A);
@@ -1105,6 +1349,12 @@ class Checker {
         const e = lookup(ctx, t.name);
         if (!e) return this.fail(ctx, t, 'T-Var', [], `${t.name} is not defined`);
         return ok(e.type, e.kind === 'def' ? 'T-Def' : 'T-Var', [], e.kind === 'var' ? `${t.name} ∈ Γ` : e.kind === 'def' ? 'defined above' : 'postulated');
+      }
+      case 'Const': {
+        const e = lookup(ctx, t.name);
+        const what = t.info.kind === 'type' ? 'T-Ind' : t.info.kind === 'con' ? 'T-Con' : 'T-Elim';
+        if (!e || e.kind !== 'constant') return this.fail(ctx, t, what, [], `${t.name} is not defined: the declaration of ${t.info.data.name} was rejected`);
+        return ok(e.type, what, [], t.info.kind === 'type' ? 'declared by data' : t.info.kind === 'con' ? `a constructor of ${t.info.data.name}` : `the eliminator of ${t.info.data.name}`);
       }
       case 'Base': return ok(TYPE, 'T-Base');
       case 'Zero': return ok(NAT, 'T-Zero');
@@ -1150,7 +1400,8 @@ class Checker {
         const e = this.expose(ctx, f, 'Pi');
         if (!e.type) return this.fail(ctx, t, 'T-App', [f], `${printD(t.fn)} is not a function: its type is ${this.show(f.type)}`);
         const P = e.type;
-        const a = this.check(ctx, t.arg, P.dom);
+        const large = this.largeMotive(ctx, t, P.dom);
+        const a = large ?? this.check(ctx, t.arg, P.dom);
         if (!a.type) return this.fail(ctx, t, 'T-App', [e.d, a], '');
         const dep = occurs(P.name, P.cod);
         return ok(dep ? subst(P.cod, P.name, t.arg) : P.cod, 'T-App', [e.d, a], dep ? `[${P.name} := ${printD(t.arg)}]` : undefined);
@@ -1299,6 +1550,11 @@ export function checkPi(prog: DProgram, corner: Corner = LP): PiResult {
   for (const [i, src] of prog.items.entries()) {
     c.item = i;
     const it: DItem = { kind: src.kind, name: src.name, line: src.line, type: null, term: src.term };
+    if (src.kind === 'data') {
+      ctx = c.data(ctx, it, src);
+      items.push(it);
+      continue;
+    }
     let declared: DTerm | null = null;
     if (src.type) {
       const f = c.sortOf(ctx, src.type);
