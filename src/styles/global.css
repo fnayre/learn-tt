@@ -229,6 +229,7 @@ button.dt-rule:hover { color: var(--accent) !important; background: var(--accent
 :is(tt-lab, tt-deplab) .types-list .ln { color: var(--muted); font-size: 0.8rem; display: inline-block; min-width: 3.6rem; }
 :is(tt-lab, tt-deplab) .types-list code { border: none; background: none; }
 :is(tt-lab, tt-deplab) .types-list li.picked { background: var(--accent-soft); border-radius: 6px; padding-left: 0.3rem; }
+:is(tt-lab, tt-deplab) .types-list .data-consts { margin: 0.15rem 0 0.2rem 3.6rem; }
 tt-deplab .canon-list { margin: 0.3em 0; }
 tt-deplab .canon-list dt { color: var(--muted); font-size: 0.8rem; margin-top: 0.4rem; }
 tt-deplab .canon-list dd { margin: 0.1rem 0 0.1rem 1rem; }

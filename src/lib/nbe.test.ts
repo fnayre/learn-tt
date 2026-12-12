@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEP_EXAMPLES, depExampleById } from './examples';
-import { alphaEq, checkPi, checkPiSource, cornerByName, defsOf, itemError, normalize, parsePi, parsePiTerm, printD } from './pi';
+import { type DTerm, NormalizeError, alphaEq, checkPi, checkPiSource, cornerByName, defsOf, itemError, normalize, parsePi, parsePiTerm, printD } from './pi';
 import { Evaluator, convert, eqNodes, nbeEqual, nbeNormalize, printValue, readBack, vvar } from './nbe';
 
 const src = (id: string) => depExampleById(id)!.source;
@@ -105,7 +105,11 @@ describe('chapter 19: normalization by evaluation', () => {
         for (const t of [it.type, it.kind === 'main' && it.type ? it.term : null]) {
           if (!t) continue;
           n++;
-          expect(alphaEq(nbeNormalize(t, defs), normalize(t, defs)), `${e.id}: ${printD(t)}`).toBe(true);
+          // a program that never stops (chapter 20's unsafe data): both must give up
+          const attempt = (f: () => DTerm) => { try { return f(); } catch (err) { if (err instanceof NormalizeError) return null; throw err; } };
+          const a = attempt(() => nbeNormalize(t, defs)), b = attempt(() => normalize(t, defs));
+          if (!a || !b) { expect(a, `${e.id}: ${printD(t)}`).toBe(b); expect(e.id).toBe('ind-paradox'); continue; }
+          expect(alphaEq(a, b), `${e.id}: ${printD(t)}`).toBe(true);
         }
       }
     }
