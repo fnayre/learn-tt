@@ -1987,6 +1987,42 @@ let plusZero (n : Nat) : Eq Nat (plus n 0) n = refl Nat n
 -- 2 + 2 is not 5: no proof by refl, and no other constructor.
 let twoTwoFive : Eq Nat (plus 2 2) 5 = refl Nat 4
 `),
+  coc('eq-cong-steps', 'cong, step by step', `
+${EQ_DECL}
+
+-- Fixed names, so that each step can be its own line.
+postulate A : Type
+postulate B : Type
+postulate f : A -> B
+postulate x : A
+
+-- Step 1. The goal is Eq B (f x) (f y). Make y (and the proof e) the
+-- inputs: that's the motive.
+let P (y : A) (e : Eq A x y) : Type = Eq B (f x) (f y)
+
+-- Step 2. The base case: the motive at y := x, e := refl A x.
+-- P x (refl A x) computes to Eq B (f x) (f x), and refl proves that.
+let base : P x (refl A x) = refl B (f x)
+
+-- Step 3. J turns the base case into a proof for any y and e.
+let cong (y : A) (e : Eq A x y) : P y e = elimEq A x P base y e
+
+-- When e really is refl, J computes: the result is the base case.
+cong x (refl A x)
+`),
+  coc('eq-cong-bad', 'A wrong base case', `
+${EQ_DECL}
+
+postulate A : Type
+postulate B : Type
+postulate f : A -> B
+postulate x : A
+
+let P (y : A) (e : Eq A x y) : Type = Eq B (f x) (f y)
+
+-- The base case is checked at y := x, so it can't mention y.
+let cong (y : A) (e : Eq A x y) : P y e = elimEq A x P (refl B (f y)) y e
+`),
   coc('eq-j', 'J: what equality can do', `
 ${EQ_DECL}
 
