@@ -236,7 +236,8 @@ button.dt-rule:hover { color: var(--accent) !important; background: var(--accent
 .pi-chain.broken .pi-part { display: block; white-space: normal; padding-left: 3.5ch; text-indent: -2ch; }
 .pi-chain.broken .pi-part:first-child { text-indent: 0; }
 .pi-chain.broken .pi-arrow { display: inline-block; width: 2ch; text-indent: 0; }
-@media (max-width: 600px) { :is(tt-lab, tt-deplab) .types-list .data-consts { margin-left: 1rem; } }
+:is(tt-lab, tt-deplab) .types-list > li > .pi-chain.broken { margin-left: 3.6rem; }
+@media (max-width: 600px) { :is(tt-lab, tt-deplab) .types-list .data-consts, :is(tt-lab, tt-deplab) .types-list > li > .pi-chain.broken { margin-left: 1rem; } }
 tt-deplab .canon-list { margin: 0.3em 0; }
 tt-deplab .canon-list dt { color: var(--muted); font-size: 0.8rem; margin-top: 0.4rem; }
 tt-deplab .canon-list dd { margin: 0.1rem 0 0.1rem 1rem; }

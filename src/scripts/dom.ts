@@ -9,10 +9,12 @@ export const h = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<s
 };
 
 /**
- * Lay out the arrow chains (.pi-chain) under root: a chain that fits the width of its list item
- * stays on one line (moving to the next line whole if it must), and a longer one goes one binder
- * per line (.broken). Call again when the width changes; hidden chains are left as they are.
+ * Lay out the arrow chains (.pi-chain) under root: a short chain that fits the width of its list
+ * item stays on one line (moving to the next line whole if it must); a long one, or one that does
+ * not fit, goes one binder per line (.broken), since a long chain is hard to read even when it fits. Call again when the width changes; hidden chains are left as they are.
  */
+const LONG_PARTS = 4, LONG_CHARS = 48;
+
 export function fitChains(root: HTMLElement) {
   for (const el of root.querySelectorAll<HTMLElement>('.pi-chain')) {
     el.classList.remove('broken');
@@ -20,6 +22,7 @@ export function fitChains(root: HTMLElement) {
     const box = el.closest('li') ?? el.parentElement!;
     const cs = getComputedStyle(box);
     const room = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    if (el.getBoundingClientRect().width > room) el.classList.add('broken');
+    const long = el.querySelectorAll('.pi-part').length >= LONG_PARTS && (el.textContent ?? '').length > LONG_CHARS;
+    if (long || el.getBoundingClientRect().width > room) el.classList.add('broken');
   }
 }
