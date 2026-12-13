@@ -1231,6 +1231,43 @@ postulate presS : (e e' : tm) -> (st : Step e e') -> (d : Of e nat) -> (d' : Of 
 const PLUS = `let plus (m n : Nat) : Nat =
   natrec m of 0 => n | succ k, r => succ r`;
 
+const N_DECL = `data N : Type where
+  | zero : N
+  | suc : (n : N) -> N`;
+const PLUS_N = `let plus (m n : N) : N =
+  elimN (\\m. N) n (\\k r. suc r) m`;
+const EQ_N = `-- EqN m n: the proposition "m equals n", a type computed from two
+-- numbers. Its motive returns types: large elimination.
+let EqN (m : N) : N -> Type =
+  elimN (\\m. N -> Type)
+    (\\n. elimN (\\n. Type) Unit (\\k r. Empty) n)
+    (\\k r n. elimN (\\n. Type) Empty (\\j s. r j) n)
+    m`;
+const LIST_DECL = `data List (A : Type) : Type where
+  | nil : List A
+  | cons : (x : A) -> (xs : List A) -> List A`;
+const VEC_DECL = `data Vec (A : Type) : Nat -> Type where
+  | vnil : Vec A 0
+  | vcons : (n : Nat) -> (x : A) -> (xs : Vec A n) -> Vec A (succ n)`;
+
+const EQ_DECL = `-- Eq A x y: the proposition "x equals y", for x and y of any type A.
+-- x is a parameter, y is an index, and refl is the only constructor.
+data Eq (A : Type) (x : A) : (y : A) -> Type where
+  | refl : Eq A x x`;
+const J_SYM = `let sym (A : Type) (x y : A) (e : Eq A x y) : Eq A y x =
+  elimEq A x (\\y e. Eq A y x) (refl A x) y e`;
+const J_TRANS = `let trans (A : Type) (x y z : A) (p : Eq A x y) (q : Eq A y z) : Eq A x z =
+  elimEq A y (\\z q. Eq A x z) p z q`;
+const J_CONG = `let cong (A B : Type) (f : A -> B) (x y : A) (e : Eq A x y) : Eq B (f x) (f y) =
+  elimEq A x (\\y e. Eq B (f x) (f y)) (refl B (f x)) y e`;
+const J_TRANSPORT = `let transport (A : Type) (P : A -> Type) (x y : A) (e : Eq A x y) (p : P x) : P y =
+  elimEq A x (\\y e. P y) p y e`;
+const IND = `let ind (P : Nat -> Type) (z : P 0) (s : (k : Nat) -> P k -> P (succ k)) (n : Nat) : P n =
+  natrec n of 0 => z | succ k, r => s k r`;
+const PLUS_ZERO = `let plusZero (n : Nat) : Eq Nat (plus n 0) n =
+  ind (\\n. Eq Nat (plus n 0) n) (refl Nat 0)
+    (\\k r. cong Nat Nat (\\m. succ m) (plus k 0) k r) n`;
+
 export const DEP_EXAMPLES: DepExample[] = [
   // ---------- chapter 16: λΠ ----------
   dex('pi-answer', 'A type computed from a value', `
@@ -1764,6 +1801,326 @@ let W (n : Nat) : Type = Vec (plus 2 n)
 
 -- The last line is evaluated by the NbE tab.
 W
+`),
+  // ---------- chapter 20: inductive types ----------
+  coc('ind-nat', 'Numbers, declared', `
+-- The natural numbers, from scratch: a type, and two ways to build one.
+${N_DECL}
+
+-- elimN is declared too. Its cases say what to do with zero, and with
+-- suc k, given r, the result for k: this is natrec.
+${PLUS_N}
+
+let double (n : N) : N =
+  elimN (\\n. N) zero (\\k r. suc (suc r)) n
+
+let two : N = suc (suc zero)
+
+plus two (double two)
+`),
+  coc('ind-induction', 'Induction is recursion', `
+${N_DECL}
+
+${PLUS_N}
+
+${EQ_N}
+
+-- Proofs by induction: the same eliminator, with a motive that
+-- depends on the number.
+let reflN (n : N) : EqN n n =
+  elimN (\\n. EqN n n) unit (\\k r. r) n
+
+let plusZero (n : N) : EqN (plus n zero) n =
+  elimN (\\n. EqN (plus n zero) n) unit (\\k r. r) n
+
+let plusSucc (m n : N) : EqN (plus m (suc n)) (suc (plus m n)) =
+  elimN (\\m. EqN (plus m (suc n)) (suc (plus m n))) (reflN n) (\\k r. r) m
+`),
+  coc('ind-induction-bad', 'Not by computation', `
+${N_DECL}
+
+${PLUS_N}
+
+${EQ_N}
+
+let reflN (n : N) : EqN n n =
+  elimN (\\n. EqN n n) unit (\\k r. r) n
+
+-- plus n zero is stuck on n: this needs induction.
+let tooFast (n : N) : EqN (plus n zero) n = reflN n
+`),
+  coc('ind-list', 'Lists: a parameter', `
+${LIST_DECL}
+
+let length (A : Type) (l : List A) : Nat =
+  elimList A (\\l. Nat) 0 (\\x xs r. succ r) l
+
+let append (A : Type) (l m : List A) : List A =
+  elimList A (\\l. List A) m (\\x xs r. cons A x r) l
+
+let map (A B : Type) (f : A -> B) (l : List A) : List B =
+  elimList A (\\l. List B) (nil B) (\\x xs r. cons B (f x) r) l
+
+let l12 : List Nat = cons Nat 1 (cons Nat 2 (nil Nat))
+
+map Nat Nat (\\n. succ n) (append Nat l12 l12)
+`),
+  coc('ind-vec', 'Vectors: an index', `
+${VEC_DECL}
+
+${PLUS}
+
+-- The motive takes the index too: the length of the vector it looks at.
+let append (A : Type) (m n : Nat) (xs : Vec A m) (ys : Vec A n) : Vec A (plus m n) =
+  elimVec A (\\m xs. Vec A (plus m n)) ys
+    (\\k x xs r. vcons A (plus k n) x r) m xs
+
+let v1 : Vec Bool 1 = vcons Bool 0 true (vnil Bool)
+
+append Bool 1 1 v1 v1
+`),
+  coc('ind-even', 'Even: a family of proofs', `
+-- Even n is a proposition about n, and its two constructors are the
+-- two rules that prove it.
+data Even : Nat -> Type where
+  | ezero : Even 0
+  | estep : (n : Nat) -> (e : Even n) -> Even (succ (succ n))
+
+let four : Even 4 = estep 2 (estep 0 ezero)
+
+-- No proof of Even 1: by induction on the proof, with a motive that is
+-- Unit at every even index, and Empty at 1.
+let NotOne (n : Nat) : Type =
+  natrec n of 0 => Unit | succ k, r => (natrec k of 0 => Empty | succ j, s => Unit)
+
+let notOne (e : Even 1) : Empty =
+  elimEven (\\n e. NotOne n) unit (\\n e r. unit) 1 e
+`),
+  coc('ind-zoo', 'Old types, declared', `
+-- The built-in types of chapter 16 are inductive types too.
+data B : Type where
+  | yes : B
+  | no : B
+
+-- elimB is if: one case per constructor, and nothing recursive.
+let not (b : B) : B = elimB (\\b. B) no yes b
+
+-- No constructor, so no case: elimVoid is absurd.
+data Void : Type where
+
+let absurdV (A : Type) (v : Void) : A = elimVoid (\\v. A) v
+
+data Or (A C : Type) : Type where
+  | inl : (a : A) -> Or A C
+  | inr : (c : C) -> Or A C
+
+-- A dependent pair: the type of the second component depends on the first.
+data Sig (A : Type) (F : A -> Type) : Type where
+  | pair : (a : A) -> (b : F a) -> Sig A F
+
+let first (A : Type) (F : A -> Type) (p : Sig A F) : A =
+  elimSig A F (\\p. A) (\\a b. a) p
+
+let second (A : Type) (F : A -> Type) (p : Sig A F) : F (first A F p) =
+  elimSig A F (\\p. F (first A F p)) (\\a b. b) p
+`),
+  coc('ind-positivity-bad', 'Not positive', `
+-- Chapter 18's tm, as an inductive type: rejected.
+data Tm : Type where
+  | lam : (f : Tm -> Tm) -> Tm
+  | app : (t u : Tm) -> Tm
+
+-- Positive, but not strictly: rejected too.
+data T : Type where
+  | mkT : (f : (T -> Bool) -> Bool) -> T
+
+-- T2 only on the right of arrows: strictly positive, accepted.
+data T2 : Type where
+  | leaf : T2
+  | branch : (f : Nat -> T2) -> T2
+`),
+  coc('ind-paradox', 'Unsafe: a proof of Empty', `
+-- Bad -> Empty, to the left of an arrow. unsafe skips the positivity check.
+unsafe data Bad : Type where
+  | mk : (f : Bad -> Empty) -> Bad
+
+-- Take a Bad apart, to get its function back.
+let unmk (b : Bad) : Bad -> Empty =
+  elimBad (\\b. Bad -> Empty) (\\f. f) b
+
+let self (b : Bad) : Empty = unmk b b
+
+-- A proof of Empty, and a program that never stops.
+let boom : Empty = self (mk self)
+
+boom
+`),
+  coc('ind-box-bad', 'A box for types', `
+-- A constructor that stores a type: rejected.
+data Box : Type where
+  | box : (A : Type) -> Box
+`),
+  // ---------- chapter 21: equality ----------
+  coc('eq-refl', 'Equality, declared', `
+${EQ_DECL}
+
+${PLUS}
+
+-- refl proves x = x. The checker accepts it for plus 2 2 = 4,
+-- because plus 2 2 computes to 4.
+let twoTwo : Eq Nat (plus 2 2) 4 = refl Nat 4
+
+-- plus 0 n computes to n, even for an unknown n.
+let zeroPlus (n : Nat) : Eq Nat (plus 0 n) n = refl Nat n
+
+-- Any type will do, functions included.
+let idId : Eq (Nat -> Nat) (\\n. n) (\\m. m) = refl (Nat -> Nat) (\\n. n)
+`),
+  coc('eq-refl-bad', 'Not by refl', `
+${EQ_DECL}
+
+${PLUS}
+
+-- plus n 0 is stuck on n: refl can't prove this.
+let plusZero (n : Nat) : Eq Nat (plus n 0) n = refl Nat n
+
+-- 2 + 2 is not 5: no proof by refl, and no other constructor.
+let twoTwoFive : Eq Nat (plus 2 2) 5 = refl Nat 4
+`),
+  coc('eq-j', 'J: what equality can do', `
+${EQ_DECL}
+
+-- J is elimEq. Each proof below chooses its motive.
+${J_SYM}
+
+${J_TRANS}
+
+${J_CONG}
+
+${J_TRANSPORT}
+
+${PLUS}
+
+-- On refl, J computes: this is refl Nat 4.
+sym Nat (plus 2 2) 4 (refl Nat 4)
+`),
+  coc('eq-use', 'Rewriting with a proof', `
+${EQ_DECL}
+
+${J_CONG}
+
+${J_TRANSPORT}
+
+${PLUS}
+
+-- Induction, as a function (chapter 17).
+${IND}
+
+-- n + 0 = n, by induction: the proof that refl couldn't give.
+${PLUS_ZERO}
+
+-- Chapter 19's example, rejected there. Now: rewrite with plusZero.
+postulate P : Nat -> Type
+let use (n : Nat) (x : P (plus n 0)) : P n =
+  transport Nat P (plus n 0) n (plusZero n) x
+
+${VEC_DECL}
+
+let append (A : Type) (m n : Nat) (xs : Vec A m) (ys : Vec A n) : Vec A (plus m n) =
+  elimVec A (\\m xs. Vec A (plus m n)) ys
+    (\\k x xs r. vcons A (plus k n) x r) m xs
+
+-- append xs vnil has length plus n 0, not n: rewrite its type.
+let appendNil (A : Type) (n : Nat) (xs : Vec A n) : Vec A n =
+  transport Nat (\\m. Vec A m) (plus n 0) n (plusZero n) (append A n 0 xs (vnil A))
+
+appendNil Nat 2 (vcons Nat 1 7 (vcons Nat 0 8 (vnil Nat)))
+`),
+  coc('eq-constructors', 'Different constructors, different values', `
+${EQ_DECL}
+
+${J_CONG}
+
+${J_TRANSPORT}
+
+data B : Type where
+  | yes : B
+  | no : B
+
+-- A property that yes has and no doesn't: Unit at yes, Empty at no.
+let IsYes (b : B) : Type = elimB (\\b. Type) Unit Empty b
+
+let yesNotNo (e : Eq B yes no) : Empty = transport B IsYes yes no e unit
+
+-- The same idea for numbers: 0 is not a successor.
+let IsZero (n : Nat) : Type = natrec n of 0 => Unit | succ k, r => Empty
+
+let zeroNotSucc (n : Nat) (e : Eq Nat 0 (succ n)) : Empty =
+  transport Nat IsZero 0 (succ n) e unit
+
+-- succ is injective: apply pred to both sides.
+let pred (n : Nat) : Nat = natrec n of 0 => 0 | succ k, r => k
+
+let succInj (m n : Nat) (e : Eq Nat (succ m) (succ n)) : Eq Nat m n =
+  cong Nat Nat pred (succ m) (succ n) e
+`),
+  coc('eq-leibniz', 'Leibniz equality, again', `
+${EQ_DECL}
+
+${J_TRANSPORT}
+
+-- Chapter 17's equality: every property of x is a property of y.
+let Leibniz (A : Type) (x y : A) : Type = (P : A -> Type) -> P x -> P y
+
+-- From Eq to Leibniz: transport, for every P.
+let toLeibniz (A : Type) (x y : A) (e : Eq A x y) : Leibniz A x y =
+  \\P. transport A P x y e
+
+-- From Leibniz to Eq: choose the property "x equals _".
+let fromLeibniz (A : Type) (x y : A) (l : Leibniz A x y) : Eq A x y =
+  l (\\z. Eq A x z) (refl A x)
+`),
+  coc('eq-proofs', 'Proofs about proofs', `
+${EQ_DECL}
+
+${J_SYM}
+
+${J_TRANS}
+
+-- The motive mentions the proof e itself. By J, it is enough to
+-- prove it when e is refl, where both sides compute to refl.
+let symSym (A : Type) (x y : A) (e : Eq A x y) : Eq (Eq A x y) (sym A y x (sym A x y e)) e =
+  elimEq A x (\\y e. Eq (Eq A x y) (sym A y x (sym A x y e)) e)
+    (refl (Eq A x x) (refl A x)) y e
+
+-- refl is a unit for trans, on the left.
+let transReflLeft (A : Type) (x y : A) (e : Eq A x y) : Eq (Eq A x y) (trans A x x y (refl A x) e) e =
+  elimEq A x (\\y e. Eq (Eq A x y) (trans A x x y (refl A x) e) e)
+    (refl (Eq A x x) (refl A x)) y e
+`),
+  coc('eq-k-bad', 'Is every loop refl?', `
+${EQ_DECL}
+
+-- K: a property of all proofs of x = x holds if it holds of refl.
+-- J needs a motive for every y, and here the proof's type is Eq A x x.
+let K (A : Type) (x : A) (P : Eq A x x -> Type) (d : P (refl A x)) (e : Eq A x x) : P e =
+  elimEq A x (\\y q. P q) d x e
+`),
+  coc('eq-funext', 'An axiom that doesn’t compute', `
+${EQ_DECL}
+
+${J_TRANSPORT}
+
+-- Two functions that agree on every argument are equal? J can't prove
+-- it. Postulate it:
+postulate funext : (A B : Type) -> (f g : A -> B) ->
+  ((x : A) -> Eq B (f x) (g x)) -> Eq (A -> B) f g
+
+let idEq : Eq (Nat -> Nat) (\\n. n) (\\n. n) =
+  funext Nat Nat (\\n. n) (\\n. n) (\\n. refl Nat n)
+
+-- J only computes on refl, and funext is not refl: this is stuck.
+transport (Nat -> Nat) (\\f. Nat) (\\n. n) (\\n. n) idEq 5
 `),
 ];
 

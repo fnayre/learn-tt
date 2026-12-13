@@ -18,11 +18,16 @@ const { title, current, description } = Astro.props;
   <body>
     <div class="shell">
       <aside class="sidebar">
-        <a class="brand" href={url()}>
-          <span class="logo" aria-hidden="true">Γ ⊢</span>
-          <span>Learn Type Theory</span>
-        </a>
-        <nav>
+        <div class="top">
+          <a class="brand" href={url()}>
+            <span class="logo" aria-hidden="true">Γ ⊢</span>
+            <span>Learn Type Theory</span>
+          </a>
+          <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Show chapters">
+            <span class="bars" aria-hidden="true"></span>
+          </button>
+        </div>
+        <nav id="site-nav">
           {PARTS.map((part, i) => (
             <>
               <p class:list={["part", { later: !CHAPTERS.some((c) => c.part === part && c.ready) }]}>Part {['I', 'II', 'III', 'IV', 'V', 'VI'][i]} · {part}</p>
@@ -44,6 +49,18 @@ const { title, current, description } = Astro.props;
         <slot />
       </main>
     </div>
+    <script>
+      const sidebar = document.querySelector('.sidebar');
+      const toggle = sidebar?.querySelector<HTMLButtonElement>('.menu-toggle');
+      const setOpen = (open: boolean) => {
+        sidebar?.classList.toggle('open', open);
+        toggle?.setAttribute('aria-expanded', String(open));
+        toggle?.setAttribute('aria-label', open ? 'Hide chapters' : 'Show chapters');
+      };
+      toggle?.addEventListener('click', () => setOpen(!sidebar?.classList.contains('open')));
+      sidebar?.querySelectorAll('nav a').forEach((a) => a.addEventListener('click', () => setOpen(false)));
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+    </script>
   </body>
 </html>
 
@@ -54,6 +71,8 @@ const { title, current, description } = Astro.props;
     border-right: 1px solid var(--border); background: var(--bg-soft);
     padding: 1.4rem 1.1rem; font-family: var(--sans); font-size: 0.92rem;
   }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+  .menu-toggle { display: none; }
   .brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 650; color: var(--text); text-decoration: none; line-height: 1.25; }
   .logo {
     display: inline-grid; place-items: center; min-width: 2.6rem; height: 2.2rem; border-radius: 8px;
@@ -73,7 +92,26 @@ const { title, current, description } = Astro.props;
 
   @media (max-width: 900px) {
     .shell { grid-template-columns: minmax(0, 1fr); }
-    .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); padding: 1rem 16px; }
+    .sidebar {
+      position: sticky; top: 0; z-index: 20; height: auto; max-height: 100vh; max-height: 100dvh;
+      border-right: none; border-bottom: 1px solid var(--border); padding: 0.6rem 16px;
+    }
+    /* On small screens the chapter list is a drop-down, closed by default. */
+    .sidebar:not(.open) nav { display: none; }
+    .sidebar.open nav { padding-bottom: 0.6rem; }
+    .menu-toggle {
+      display: inline-grid; place-items: center; width: 2.4rem; height: 2.4rem; flex: none;
+      border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); cursor: pointer;
+    }
+    .bars, .bars::before, .bars::after {
+      display: block; width: 18px; height: 2px; border-radius: 2px; background: currentColor; content: ''; position: relative;
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .bars::before { position: absolute; top: -6px; }
+    .bars::after { position: absolute; top: 6px; }
+    .open .bars { background: transparent; }
+    .open .bars::before { transform: translateY(6px) rotate(45deg); }
+    .open .bars::after { transform: translateY(-6px) rotate(-45deg); }
     nav ol { font-size: 0.85rem; }
     .part { margin-top: 0.6rem; }
     /* On small screens, list only the chapters that exist, so the content isn't pushed far down. */

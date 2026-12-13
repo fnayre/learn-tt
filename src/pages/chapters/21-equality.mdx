@@ -1,0 +1,284 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 21-equality
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import DepLab from '../../components/DepLab.astro';
+
+We have written "x equals y" three times already, three different ways. Chapter 16 computed `Eq m n` by recursion on two numbers: `Unit` when they're equal, `Empty` when they're not. Chapter 20 did the same for its declared numbers, with `EqN`. Both only work for numbers, and every new type would need its own. Chapter 17 used Leibniz's definition, "every property of x is a property of y", which works for every type, but is a function over all properties, and can't say anything about the proofs themselves.
+
+This chapter declares equality once, for every type, as an inductive family: the **identity type**. Its eliminator, called **J**, is the only tool you need to use an equation: from it come symmetry, transitivity, congruence, and **transport**, which rewrites one side of an equation into the other inside a type. Transport is what chapter 19 was missing: it proved nothing could make `plus n 0` and `n` the same for the checker, and promised a way to use a *proof* that they're equal instead. Here it is.
+
+Along the way, we'll meet the two kinds of equality of a dependently typed language, the one the checker computes and the one you prove, and see why "is every proof of x = x the same proof?" has no answer from J alone. That question leads to homotopy type theory, which gets a short tour at the end.
+
+As in chapter 20, the programs are checked in λC with data declarations.
+
+## Equality, declared
+
+Here is the declaration:
+
+```
+data Eq (A : Type) (x : A) : (y : A) -> Type where
+  | refl : Eq A x x
+```
+
+`Eq A x y` is a type for every `y`: the proposition "x equals y". It has one constructor, `refl` (for *reflexivity*), which proves `Eq A x x`. Remember chapter 20's promise: the constructors are the *only* way to build a value. So the only way to prove that `x` equals something is to prove that `x` equals `x`. That's what equality should mean: nothing is equal to `x` except `x` itself.
+
+`A` and `x` are parameters, the same everywhere in the declaration, and `y` is an index. `refl` chooses the index: it builds the member of the family where `y` is `x`. That's the same thing as `vnil` choosing the index 0 in `Vec A 0`. For every other `y`, there's no constructor at all, unless `y` turns out to be `x`.
+
+<DepLab tabs="types,tree,eq" example="eq-refl" examples="eq-refl,eq-refl-bad" />
+
+In *Equality, declared*, `twoTwo` proves $2 + 2 = 4$ with `refl Nat 4`. That proof has type `Eq Nat 4 4`, and it's used where `Eq Nat (plus 2 2) 4` is expected. As in every chapter since 16, the conversion rule lets the checker compute: `plus 2 2` computes to `4`, so the two types are the same. `zeroPlus n` works too, for an unknown `n`: `plus 0 n` is a `natrec` on `0`, which computes to `n`. And `idId` shows that `Eq` works for functions as well as numbers, for any type `A`.
+
+Now switch to *Not by refl*. `plusZero` tries the same trick on `plus n 0`, and fails: as chapter 19 explained, `plus n 0` is stuck on `n`, so it's not `n`, and the Equality tab ends on the two different heads it found. `twoTwoFive` fails for a better reason: `plus 2 2` computes to `4`, and `4` is not `5`. The message shows what the type computes to, `Eq Nat 4 5`, which has no proof by `refl`, and no other constructor to try.
+
+<Insight title="Two kinds of equality">
+A dependently typed language has two different equalities, and it's worth keeping them apart.
+
+**Definitional equality**, written $x \equiv y$, is what the checker decides by computing, with the algorithm of chapter 19. It's a judgment, like $\Gamma \vdash t : T$: you can't write it in a program, assume it, or prove it. Either the checker sees it or it doesn't. `plus 2 2 ≡ 4` and `plus 0 n ≡ n` hold; `plus n 0 ≡ n` doesn't.
+
+**Propositional equality** is the type `Eq A x y`. It's a proposition, so you can do with it what you do with any type: take a proof as an argument, return one, prove one by induction. `Eq Nat (plus n 0) n` is a perfectly good type, and the next sections prove it.
+
+`refl` is the bridge from the first to the second: if $x \equiv y$, then `refl A x : Eq A x y`. The other direction would be a rule saying "if you have a proof of `Eq A x y`, then $x \equiv y$". That rule is called **equality reflection**, and the type theory that has it is **extensional type theory**, the core of NuPRL. It's convenient, but the checker can no longer decide types by computing: to see that two types are equal, it might have to find a proof, which no algorithm can always do. The type theory of this chapter, without reflection, is called **intensional**, and it keeps type checking decidable. Rocq, Agda and Lean are all intensional.
+</Insight>
+
+## J, the eliminator
+
+The Types tab shows `elimEq`, the eliminator that chapter 20's recipe built:
+
+$$
+\mathsf{elimEq} : (A : \mathsf{Type}) \to (x : A) \to (P : (y : A) \to \mathsf{Eq}\ A\ x\ y \to \mathsf{Type}) \to P\ x\ (\mathsf{refl}\ A\ x) \to (y : A) \to (e : \mathsf{Eq}\ A\ x\ y) \to P\ y\ e
+$$
+
+This is **J**, the name Per Martin-Löf gave it. (More precisely, it's the version with a fixed left side, sometimes called *based* path induction, due to Christine Paulin-Mohring. It's equivalent to Martin-Löf's.) Read it with chapter 20's vocabulary:
+
+1. `A` and `x`, the parameters.
+2. The motive `P`. It takes the index `y` and the proof `e : Eq A x y`, as every motive of an indexed family does, and says what we want to prove about them.
+3. One case, for the one constructor: a proof of $P$ at index `x`, for the proof `refl A x`.
+4. The target: an index `y`, and a proof `e` that `x` equals `y`. The result is $P\ y\ e$.
+
+And its ι rule, with one case:
+
+$$
+\mathsf{elimEq}\ A\ x\ P\ d\ x\ (\mathsf{refl}\ A\ x) \longrightarrow d
+$$
+
+In words: **to prove something about every `y` equal to `x`, it's enough to prove it about `x` itself.** That makes sense, since the only proof of an equation is `refl`, and `refl` only proves that `x` equals `x`. There's no recursion here, and no induction hypothesis: `refl` has no fields. J is closer to `if` than to `natrec`.
+
+### What J can do
+
+Each fact about equality is J with a well chosen motive:
+
+<DepLab tabs="types,tree,run" example="eq-j" />
+
+- **`sym`**: if `x = y`, then `y = x`. The motive is `\y e. Eq A y x`, "y equals x". At `y := x` it's `Eq A x x`, which `refl A x` proves. J then gives the motive at the `y` and `e` we have: `Eq A y x`.
+- **`trans`**: if `x = y` and `y = z`, then `x = z`. This time we eliminate `q : Eq A y z`, so the left side is `y`, and the motive is `\z q. Eq A x z`. At `z := y` it's `Eq A x y`, which is `p`.
+- **`cong`**: if `x = y`, then `f x = f y`, for any function `f`. The motive is `\y e. Eq B (f x) (f y)`, and at `y := x` it's proved by `refl B (f x)`.
+- **`transport`**: if `x = y`, then any property of `x` is a property of `y`. The motive is `\y e. P y`, and at `y := x` it's `P x`, the proof `p` we were given. Rocq calls this `rewrite`, Agda `subst`, and Lean writes it `▸`.
+
+In all four, the motive doesn't look at `e`. That's fine: J allows it, it doesn't require it. We'll need a motive that looks at `e` later.
+
+These are the same four proofs as chapter 17's Leibniz equality, with one difference. There, a proof of `x = y` *was* a function over properties, so `sym` applied the proof to a property. Here, a proof is data, built with `refl`, so `sym` hands the property, the motive, to the eliminator.
+
+The Run tab computes `sym Nat (plus 2 2) 4 (refl Nat 4)`. After `sym` is unfolded, the eliminator needs its target to be a constructor, and it is: `refl`, so the ι step fires and the result is `refl Nat (plus 2 2)`, which computes to `refl Nat 4`. A proof of an equation is a program like any other, and when it's closed, it computes to `refl`. That property is called **canonicity**, and we'll see where it breaks at the end of the chapter.
+
+## Using a proof
+
+Now for chapter 19's promise. Here is its example again, this time with a proof that `plus n 0` equals `n`:
+
+<DepLab tabs="types,conv,run" example="eq-use" />
+
+`ind` is chapter 17's induction principle, written as a function: a `natrec` whose motive is `P`. `plusZero` uses it to prove `Eq Nat (plus n 0) n`, with the motive `\n. Eq Nat (plus n 0) n`:
+
+- For `0`: `Eq Nat (plus 0 0) 0` computes to `Eq Nat 0 0`, and `refl Nat 0` proves it.
+- For `succ k`, with `r : Eq Nat (plus k 0) k`, the induction hypothesis: we need `Eq Nat (plus (succ k) 0) (succ k)`. `plus (succ k) 0` computes one step, to `succ (plus k 0)`, so the goal is `Eq Nat (succ (plus k 0)) (succ k)`. That's `r` with `succ` applied to both sides: `cong` with `\m. succ m`.
+
+The Conversion tab shows the checker doing both of those computations.
+
+Then `use` does what chapter 19 couldn't: from `x : P (plus n 0)` it gets a `P n`, by transporting `x` along `plusZero n`. The checker doesn't need to see that `plus n 0` is `n` anymore. It only checks that `transport` gets arguments of the right types, which it does.
+
+`appendNil` does the same thing with vectors, the family of chapter 20. Appending the empty vector to `xs : Vec A n` gives a vector of type `Vec A (plus n 0)`, and the checker won't accept it as a `Vec A n`. Transport, with the motive `\m. Vec A m`, rewrites the length.
+
+The Run tab computes `appendNil` on a vector of length 2. Look at what happens near the end: `transport` is stuck until its proof becomes a constructor, so the stepper computes `plusZero 2`, through `ind` and two `cong`s, until it's `refl Nat 2`. Then the ι rule fires, and transport just returns the vector. On closed values, transporting along a proof costs some computation, and changes nothing. On an unknown `n`, `plusZero n` is stuck on `n`, and so is `appendNil A n xs`: the proof gets in the way of computing. Users of proof assistants call this **transport hell**, and avoid it by choosing definitions that compute in the direction they need. Here, had `plus` recursed on its second argument, `plus n 0` would compute to `n` and `appendNil` would need no transport, but then `append` itself would need one, for `plus (succ k) n`. Some equation has to be proved either way; the definitions decide which.
+
+<Insight title="Why not teach the checker that plus n 0 is n?">
+Since `plusZero` is proved once and for all, why not add `plus n 0 ≡ n` to definitional equality? Some systems let you: Agda's `--rewriting` option turns a proved equation into a computation rule, and Dedukti is built around such rules. The cost is that the checker must still terminate and stay confluent (chapter 2) with the new rules, and that's no longer guaranteed by the design of the language: it becomes the user's job. Most proof assistants keep the core fixed, and provide tactics (`rewrite`, `simp`) that build the `transport`s for you.
+</Insight>
+
+## Different constructors, different values
+
+Chapter 20's declarations made a promise: different constructors build different values. With `Eq`, we can prove it:
+
+<DepLab tabs="types,tree" example="eq-constructors" />
+
+`yesNotNo` refutes `Eq B yes no`. The trick is chapter 17's `trueNotFalse`: find a property that `yes` has and `no` doesn't. `IsYes b` is `Unit` for `yes` and `Empty` for `no`, computed by `elimB` with a motive that returns types: large elimination. `unit` proves `IsYes yes`, and transporting it along `e` gives a proof of `IsYes no`, which computes to `Empty`. In chapter 17, the same proof only worked thanks to the built-in `if`; now it works for any declared type.
+
+`zeroNotSucc` does the same for numbers: `0` is not the successor of anything. And `succInj` shows that `succ` is **injective**: if `succ m = succ n` then `m = n`, by applying `pred` to both sides with `cong`, since `pred (succ m)` computes to `m`.
+
+Together, these two facts, "no confusion" between constructors, are what make the constructors behave like data. Lean generates them for every declaration, under the name `noConfusion`, and Agda uses them silently every time it checks pattern matching on an equation.
+
+## Leibniz equality, again
+
+Chapter 17's equality and the identity type prove the same things:
+
+<DepLab tabs="types,tree" example="eq-leibniz" />
+
+From `Eq` to Leibniz is `transport`, for every property. From Leibniz to `Eq` is the trick of chapter 17's `sym`: choose the property "x equals _", `\z. Eq A x z`, which `x` has by `refl`. So, as propositions, they're equivalent. Why prefer the declared one?
+
+- **Size.** `Leibniz A x y` quantifies over every property of `A`, which includes `Leibniz` itself. That's impredicativity, which λC allows but Agda doesn't. With Agda's universes, `Leibniz A x y` lives one level above `A`, while `Eq A x y` lives in the same universe as `A`.
+- **Dependency.** Leibniz equality gives transport, and nothing more: its "motive" `P` only sees the value, never the proof. J's motive sees the proof `e` too. That's what lets us prove facts *about* proofs of equality, which is the next section.
+
+## Proofs about proofs
+
+Proofs of equality are values of a type, so we can ask whether two of them are equal. Is `sym (sym e)` equal to `e`?
+
+<DepLab tabs="types,tree,conv" example="eq-proofs" />
+
+`symSym` says yes, with the type `Eq (Eq A x y) (sym A y x (sym A x y e)) e`: an equation between two proofs of an equation. The motive, finally, mentions `e`. J says that it's enough to prove it for `y := x` and `e := refl A x`. There, `sym A x x (refl A x)` computes to `refl A x` by ι, and so does the outer `sym`, so both sides are `refl A x`, and `refl (Eq A x x) (refl A x)` proves it.
+
+`transReflLeft` proves that `trans (refl A x) e` equals `e`, the same way. Its mirror, `trans e refl = e`, doesn't need J at all (exercise 1). This asymmetry is typical: `trans` eliminates its second proof, so it computes when the second proof is `refl`, and the other side has to be proved.
+
+### Is every loop refl?
+
+Here's a natural question: is every proof of `Eq A x x` equal to `refl A x`? It looks obvious, since `refl` is the only constructor. Let's try to prove it, as a principle called **K** (Thomas Streicher's name for it): a property of proofs of `x = x` holds of every such proof if it holds of `refl`.
+
+<DepLab tabs="types" example="eq-k-bad" />
+
+The attempt uses J with the motive `\y q. P q`, and fails: `P` takes proofs of `Eq A x x`, but J's motive must work for proofs `q : Eq A x y`, for every `y`. J only lets you assume `e` is `refl` when the right side of the equation is a variable, free to become `x`. When both sides are already `x`, J has nothing to say.
+
+This isn't a failure of this attempt. In 1994, Martin Hofmann and Thomas Streicher proved that K can't be proved from J at all, by building a model of type theory where types are **groupoids**, and a proof of `x = x` can be a nontrivial symmetry of `x`, different from `refl`. In that model, J holds and K doesn't. The equivalent statement, that any two proofs of `x = y` are equal, is called **uniqueness of identity proofs** (UIP).
+
+Proof assistants take different sides. Agda's pattern matching proves K, unless you turn it off with `--without-K`. Rocq leaves K out, and its standard library has it as an axiom. Lean makes every two proofs of a proposition definitionally equal (proof irrelevance), so UIP holds trivially. And for some types you don't need to choose: Michael Hedberg showed in 1998 that UIP is provable for every type whose equality is decidable, like `Nat` or `Bool`.
+
+## A glimpse of homotopy type theory
+
+Hofmann and Streicher's model suggested a different way to read `Eq`, which Vladimir Voevodsky, and independently Steve Awodey and Michael Warren, took seriously around 2006. Read a type as a **space**, its values as **points**, and a proof of `Eq A x y` as a **path** from `x` to `y`. Then:
+
+- `refl A x` is the path that stays at `x`.
+- `sym` reverses a path, and `trans` puts two paths end to end.
+- `cong f` maps a path in `A` to a path in `B`: every function is continuous.
+- `transport` moves something that lives over `x` along a path, to `y`.
+- J says that a path with a free end can be shrunk back to `refl`, by pulling the free end back along the path. A loop has no free end, which is why K doesn't follow.
+
+`symSym` and `transReflLeft` are the laws of a groupoid, holding up to a path between paths, a **homotopy**. Those paths have paths between them, and so on: a type is an ∞-groupoid. K says that every space is a set, with no interesting loops. Without K, there's room for types with real loops, like a circle.
+
+The central new axiom is Voevodsky's **univalence**: an equality between two types is the same thing as an equivalence between them (a pair of inverse functions). In that world, isomorphic structures are equal, and anything proved about one transfers to the other by `transport`. Univalence implies function extensionality, the next topic. The Lab can't state univalence, for a reason we've seen before: `Eq Type Nat Nat` is rejected, since `Type` is not a `Type` (chapter 17). Homotopy type theory states it with universes, which chapter 22 introduces.
+
+### Axioms that don't compute
+
+The checker accepts `refl (Nat -> Nat) f` as a proof that `\n. f n` equals `f`, by η (chapter 19). But two functions that agree on every argument, like `\n. plus n 0` and `\n. n`, aren't definitionally equal, and J can't prove they're equal either: there are models of type theory where they're different. That principle, **function extensionality**, has to be added as an axiom:
+
+<DepLab tabs="types,run" example="eq-funext" />
+
+`funext` is a postulate: a constant with a type and no definition. The program uses it to prove that the identity equals itself, which `refl` would have proved, and transports `5` along that proof. The Run tab shows the problem: J only computes on `refl`, and `funext ...` isn't `refl`, it's a constant with nothing to compute. So the result is stuck, a term of type `Nat` that isn't a numeral. Canonicity is gone: adding an axiom gives up the guarantee that closed programs compute to values.
+
+Univalence, postulated, breaks canonicity in the same way. That's why newer systems change the identity type itself so that these principles *compute*: **cubical type theory** (Cohen, Coquand, Huber and Mörtberg, 2015), implemented in Cubical Agda, makes paths into functions from an interval, and proves both funext and univalence with canonicity intact. **Observational type theory** (Altenkirch, McBride and Swierstra, 2007) defines equality by recursion on the type, which gives funext, and is the basis of recent work on making UIP and funext compute together.
+
+## What this buys
+
+One declaration, with one constructor and one eliminator, gives equality for every type:
+
+- `refl` proves anything the checker can compute.
+- Everything else is proved, by induction or by J, and used with `transport`. That's how a proof like `plusZero` changes the types the checker sees.
+- Different constructors are provably different, and constructors are injective, thanks to large elimination.
+- Proofs of equality can themselves be compared, which opens the door to homotopy type theory, and leaves questions (K, funext, univalence) that J alone doesn't settle.
+
+You've probably noticed how many arguments these programs pass by hand: `transport Nat (\m. Vec A m) (plus n 0) n (plusZero n) ...` names `Nat`, both sides of the equation, and the motive, though the checker could work them out from the proof's type and from the expected type. Chapter 22 builds a tiny proof assistant that does: holes for the parts you leave out, unification to fill them in, and bidirectional checking with dependent types to know what's expected where.
+
+## Exercises
+
+<Exercise n="1" title="refl on the right">
+Prove `transReflRight (A : Type) (x y : A) (e : Eq A x y) : Eq (Eq A x y) (trans A x y y e (refl A y)) e`, in *Proofs about proofs*. Why doesn't it need J?
+
+<Fragment slot="solution">
+```
+let transReflRight (A : Type) (x y : A) (e : Eq A x y) : Eq (Eq A x y) (trans A x y y e (refl A y)) e =
+  refl (Eq A x y) e
+```
+`trans A x y y e (refl A y)` is `elimEq A y (\z q. Eq A x z) e y (refl A y)`, and its target is `refl`, so ι computes it to `e`, even though `e` is a variable. The checker sees that both sides are `e`.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Addition commutes">
+In *Rewriting with a proof*, add `sym` and `trans` (from *J: what equality can do*), and prove:
+```
+let plusSucc (m n : Nat) : Eq Nat (plus m (succ n)) (succ (plus m n)) = ...
+let plusComm (m n : Nat) : Eq Nat (plus m n) (plus n m) = ...
+```
+(Hint: both by `ind` on `m`. For `plusComm`, the zero case is `plusZero` turned around, and the successor case chains two equations with `trans`.)
+
+<Fragment slot="solution">
+```
+let plusSucc (m n : Nat) : Eq Nat (plus m (succ n)) (succ (plus m n)) =
+  ind (\m. Eq Nat (plus m (succ n)) (succ (plus m n))) (refl Nat (succ n))
+    (\k r. cong Nat Nat (\x. succ x) (plus k (succ n)) (succ (plus k n)) r) m
+
+let plusComm (m n : Nat) : Eq Nat (plus m n) (plus n m) =
+  ind (\m. Eq Nat (plus m n) (plus n m)) (sym Nat (plus n 0) n (plusZero n))
+    (\k r. trans Nat (succ (plus k n)) (succ (plus n k)) (plus n (succ k))
+       (cong Nat Nat (\x. succ x) (plus k n) (plus n k) r)
+       (sym Nat (plus n (succ k)) (succ (plus n k)) (plusSucc n k))) m
+```
+For `succ k`, the goal `Eq Nat (plus (succ k) n) (plus n (succ k))` computes to `Eq Nat (succ (plus k n)) (plus n (succ k))`. The first step, `succ (plus k n) = succ (plus n k)`, is the induction hypothesis under `succ`; the second, `succ (plus n k) = plus n (succ k)`, is `plusSucc` turned around.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Everything from transport">
+Define `cong` and `sym` using only `transport`, not `elimEq`. What property do you transport along `e` in each case?
+
+<Fragment slot="solution">
+```
+let cong (A B : Type) (f : A -> B) (x y : A) (e : Eq A x y) : Eq B (f x) (f y) =
+  transport A (\z. Eq B (f x) (f z)) x y e (refl B (f x))
+let sym (A : Type) (x y : A) (e : Eq A x y) : Eq A y x =
+  transport A (\z. Eq A z x) x y e (refl A x)
+```
+For `cong`, "f x equals f of _"; for `sym`, "_ equals x". Both hold of `x` by `refl`. That's exactly the Leibniz style of chapter 17. What transport can't give you is a proof like `symSym`, whose motive needs `e`.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="1 is not 3">
+In *Different constructors, different values*, prove `oneNotThree (e : Eq Nat 1 3) : Empty`, using `succInj` and `zeroNotSucc`.
+
+<Fragment slot="solution">
+```
+let oneNotThree (e : Eq Nat 1 3) : Empty = zeroNotSucc 1 (succInj 0 2 e)
+```
+`succInj 0 2 e` peels one `succ` off both sides, and gives `Eq Nat 0 2`, which is `Eq Nat 0 (succ 1)`. `zeroNotSucc 1` refutes it.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Which ones does refl prove?">
+In *Equality, declared*, predict which of these the checker accepts, then try them.
+```
+let a (n : Nat) : Eq Nat (plus 1 n) (succ n) = refl Nat (succ n)
+let b (n : Nat) : Eq Nat (plus n 1) (succ n) = refl Nat (succ n)
+let c : Eq (Nat -> Nat) (\n. plus 0 n) (\n. n) = refl (Nat -> Nat) (\n. n)
+let d : Eq (Nat -> Nat) (\n. plus n 0) (\n. n) = refl (Nat -> Nat) (\n. n)
+```
+
+<Fragment slot="solution">
+`a` and `c` are accepted, `b` and `d` rejected. `plus` recurses on its first argument, so `plus 1 n` computes to `succ n`, and `plus 0 n` to `n`, even under the λ of `c`: the algorithm compares two functions by comparing their bodies. `plus n 1` and `plus n 0` are stuck on `n`. `b` is provable by induction (it's `plusSucc n 0` composed with `plusZero`), and `d` would need function extensionality on top of `plusZero`.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Per Martin-Löf, *Intuitionistic Type Theory* (Bibliopolis, 1984): the identity type and J, in the extensional version; and *An intuitionistic theory of types: predicative part* (1975) for the intensional one.
+- Christine Paulin-Mohring, *Inductive definitions in the system Coq: rules and properties* (TLCA, 1993): the identity type as an inductive family with a fixed left side, as in this chapter.
+- Martin Hofmann and Thomas Streicher, *The groupoid interpretation of type theory* (1998, in *Twenty-five years of constructive type theory*): why K doesn't follow from J. Also Thomas Streicher's habilitation thesis (1993), where K is introduced.
+- Martin Hofmann, *Extensional Constructs in Intensional Type Theory* (Springer, 1997): definitional versus propositional equality, and what extensionality costs.
+- Michael Hedberg, *A coherence theorem for Martin-Löf's type theory* (JFP, 1998): decidable equality implies UIP.
+- *Homotopy Type Theory: Univalent Foundations of Mathematics* (the HoTT Book, 2013, free online), chapters 1–2: paths, transport, the groupoid laws, function extensionality and univalence.
+- Cyril Cohen, Thierry Coquand, Simon Huber and Anders Mörtberg, *Cubical Type Theory: a constructive interpretation of the univalence axiom* (TYPES 2015); and Andrea Vezzosi, Anders Mörtberg and Andreas Abel, *Cubical Agda* (ICFP 2019).
+- Thorsten Altenkirch, Conor McBride and Wouter Swierstra, *Observational equality, now!* (PLPV 2007).
+- Philip Wadler, Wen Kokke and Jeremy Siek, *Programming Language Foundations in Agda*, chapter *Equality* (online): `refl`, `cong`, `subst`, rewriting, and Leibniz equality, in Agda.
+</Deeper>
+
+<InTheCode>
+- Nothing new in the checker: `Eq` is an ordinary declaration, and `elimEq` is built by the recipe of chapter 20 (`elimType` in `src/lib/inductive.ts`), with its ι rule (`iota`).
+- `src/lib/examples.ts`: the chapter's programs, which share the declaration of `Eq` and the definitions of `sym`, `trans`, `cong` and `transport`.
+- `src/lib/equality.test.ts`: the tests, including the solutions to the exercises.
+</InTheCode>
