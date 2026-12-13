@@ -1250,6 +1250,24 @@ const VEC_DECL = `data Vec (A : Type) : Nat -> Type where
   | vnil : Vec A 0
   | vcons : (n : Nat) -> (x : A) -> (xs : Vec A n) -> Vec A (succ n)`;
 
+const EQ_DECL = `-- Eq A x y: the proposition "x equals y", for x and y of any type A.
+-- x is a parameter, y is an index, and refl is the only constructor.
+data Eq (A : Type) (x : A) : (y : A) -> Type where
+  | refl : Eq A x x`;
+const J_SYM = `let sym (A : Type) (x y : A) (e : Eq A x y) : Eq A y x =
+  elimEq A x (\\y e. Eq A y x) (refl A x) y e`;
+const J_TRANS = `let trans (A : Type) (x y z : A) (p : Eq A x y) (q : Eq A y z) : Eq A x z =
+  elimEq A y (\\z q. Eq A x z) p z q`;
+const J_CONG = `let cong (A B : Type) (f : A -> B) (x y : A) (e : Eq A x y) : Eq B (f x) (f y) =
+  elimEq A x (\\y e. Eq B (f x) (f y)) (refl B (f x)) y e`;
+const J_TRANSPORT = `let transport (A : Type) (P : A -> Type) (x y : A) (e : Eq A x y) (p : P x) : P y =
+  elimEq A x (\\y e. P y) p y e`;
+const IND = `let ind (P : Nat -> Type) (z : P 0) (s : (k : Nat) -> P k -> P (succ k)) (n : Nat) : P n =
+  natrec n of 0 => z | succ k, r => s k r`;
+const PLUS_ZERO = `let plusZero (n : Nat) : Eq Nat (plus n 0) n =
+  ind (\\n. Eq Nat (plus n 0) n) (refl Nat 0)
+    (\\k r. cong Nat Nat (\\m. succ m) (plus k 0) k r) n`;
+
 export const DEP_EXAMPLES: DepExample[] = [
   // ---------- chapter 16: λΠ ----------
   dex('pi-answer', 'A type computed from a value', `
@@ -1941,6 +1959,168 @@ boom
 -- A constructor that stores a type: rejected.
 data Box : Type where
   | box : (A : Type) -> Box
+`),
+  // ---------- chapter 21: equality ----------
+  coc('eq-refl', 'Equality, declared', `
+${EQ_DECL}
+
+${PLUS}
+
+-- refl proves x = x. The checker accepts it for plus 2 2 = 4,
+-- because plus 2 2 computes to 4.
+let twoTwo : Eq Nat (plus 2 2) 4 = refl Nat 4
+
+-- plus 0 n computes to n, even for an unknown n.
+let zeroPlus (n : Nat) : Eq Nat (plus 0 n) n = refl Nat n
+
+-- Any type will do, functions included.
+let idId : Eq (Nat -> Nat) (\\n. n) (\\m. m) = refl (Nat -> Nat) (\\n. n)
+`),
+  coc('eq-refl-bad', 'Not by refl', `
+${EQ_DECL}
+
+${PLUS}
+
+-- plus n 0 is stuck on n: refl can't prove this.
+let plusZero (n : Nat) : Eq Nat (plus n 0) n = refl Nat n
+
+-- 2 + 2 is not 5: no proof by refl, and no other constructor.
+let twoTwoFive : Eq Nat (plus 2 2) 5 = refl Nat 4
+`),
+  coc('eq-j', 'J: what equality can do', `
+${EQ_DECL}
+
+-- J is elimEq. Each proof below chooses its motive.
+${J_SYM}
+
+${J_TRANS}
+
+${J_CONG}
+
+${J_TRANSPORT}
+
+${PLUS}
+
+-- On refl, J computes: this is refl Nat 4.
+sym Nat (plus 2 2) 4 (refl Nat 4)
+`),
+  coc('eq-use', 'Rewriting with a proof', `
+${EQ_DECL}
+
+${J_CONG}
+
+${J_TRANSPORT}
+
+${PLUS}
+
+-- Induction, as a function (chapter 17).
+${IND}
+
+-- n + 0 = n, by induction: the proof that refl couldn't give.
+${PLUS_ZERO}
+
+-- Chapter 19's example, rejected there. Now: rewrite with plusZero.
+postulate P : Nat -> Type
+let use (n : Nat) (x : P (plus n 0)) : P n =
+  transport Nat P (plus n 0) n (plusZero n) x
+
+${VEC_DECL}
+
+let append (A : Type) (m n : Nat) (xs : Vec A m) (ys : Vec A n) : Vec A (plus m n) =
+  elimVec A (\\m xs. Vec A (plus m n)) ys
+    (\\k x xs r. vcons A (plus k n) x r) m xs
+
+-- append xs vnil has length plus n 0, not n: rewrite its type.
+let appendNil (A : Type) (n : Nat) (xs : Vec A n) : Vec A n =
+  transport Nat (\\m. Vec A m) (plus n 0) n (plusZero n) (append A n 0 xs (vnil A))
+
+appendNil Nat 2 (vcons Nat 1 7 (vcons Nat 0 8 (vnil Nat)))
+`),
+  coc('eq-constructors', 'Different constructors, different values', `
+${EQ_DECL}
+
+${J_CONG}
+
+${J_TRANSPORT}
+
+data B : Type where
+  | yes : B
+  | no : B
+
+-- A property that yes has and no doesn't: Unit at yes, Empty at no.
+let IsYes (b : B) : Type = elimB (\\b. Type) Unit Empty b
+
+let yesNotNo (e : Eq B yes no) : Empty = transport B IsYes yes no e unit
+
+-- The same idea for numbers: 0 is not a successor.
+let IsZero (n : Nat) : Type = natrec n of 0 => Unit | succ k, r => Empty
+
+let zeroNotSucc (n : Nat) (e : Eq Nat 0 (succ n)) : Empty =
+  transport Nat IsZero 0 (succ n) e unit
+
+-- succ is injective: apply pred to both sides.
+let pred (n : Nat) : Nat = natrec n of 0 => 0 | succ k, r => k
+
+let succInj (m n : Nat) (e : Eq Nat (succ m) (succ n)) : Eq Nat m n =
+  cong Nat Nat pred (succ m) (succ n) e
+`),
+  coc('eq-leibniz', 'Leibniz equality, again', `
+${EQ_DECL}
+
+${J_TRANSPORT}
+
+-- Chapter 17's equality: every property of x is a property of y.
+let Leibniz (A : Type) (x y : A) : Type = (P : A -> Type) -> P x -> P y
+
+-- From Eq to Leibniz: transport, for every P.
+let toLeibniz (A : Type) (x y : A) (e : Eq A x y) : Leibniz A x y =
+  \\P. transport A P x y e
+
+-- From Leibniz to Eq: choose the property "x equals _".
+let fromLeibniz (A : Type) (x y : A) (l : Leibniz A x y) : Eq A x y =
+  l (\\z. Eq A x z) (refl A x)
+`),
+  coc('eq-proofs', 'Proofs about proofs', `
+${EQ_DECL}
+
+${J_SYM}
+
+${J_TRANS}
+
+-- The motive mentions the proof e itself. By J, it is enough to
+-- prove it when e is refl, where both sides compute to refl.
+let symSym (A : Type) (x y : A) (e : Eq A x y) : Eq (Eq A x y) (sym A y x (sym A x y e)) e =
+  elimEq A x (\\y e. Eq (Eq A x y) (sym A y x (sym A x y e)) e)
+    (refl (Eq A x x) (refl A x)) y e
+
+-- refl is a unit for trans, on the left.
+let transReflLeft (A : Type) (x y : A) (e : Eq A x y) : Eq (Eq A x y) (trans A x x y (refl A x) e) e =
+  elimEq A x (\\y e. Eq (Eq A x y) (trans A x x y (refl A x) e) e)
+    (refl (Eq A x x) (refl A x)) y e
+`),
+  coc('eq-k-bad', 'Is every loop refl?', `
+${EQ_DECL}
+
+-- K: a property of all proofs of x = x holds if it holds of refl.
+-- J needs a motive for every y, and here the proof's type is Eq A x x.
+let K (A : Type) (x : A) (P : Eq A x x -> Type) (d : P (refl A x)) (e : Eq A x x) : P e =
+  elimEq A x (\\y q. P q) d x e
+`),
+  coc('eq-funext', 'An axiom that doesn’t compute', `
+${EQ_DECL}
+
+${J_TRANSPORT}
+
+-- Two functions that agree on every argument are equal? J can't prove
+-- it. Postulate it:
+postulate funext : (A B : Type) -> (f g : A -> B) ->
+  ((x : A) -> Eq B (f x) (g x)) -> Eq (A -> B) f g
+
+let idEq : Eq (Nat -> Nat) (\\n. n) (\\n. n) =
+  funext Nat Nat (\\n. n) (\\n. n) (\\n. refl Nat n)
+
+-- J only computes on refl, and funext is not refl: this is stuck.
+transport (Nat -> Nat) (\\f. Nat) (\\n. n) (\\n. n) idEq 5
 `),
 ];
 

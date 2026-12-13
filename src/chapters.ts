@@ -30,7 +30,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 18, part: V, slug: '18-lf', title: 'The logical framework', blurb: 'LF: λP with nothing built in, for describing other languages. Judgments as types, binders as functions, derivations as terms, and proofs about languages checked by a machine.', ready: true },
   { n: 19, part: V, slug: '19-nbe', title: 'Normalization by evaluation', blurb: 'How the checker computes with unknown variables, when a term is stuck, how it decides that two types are equal, η, and evaluating into values and reading them back.', ready: true },
   { n: 20, part: V, slug: '20-inductive', title: 'Inductive types', blurb: 'Declaring types by their constructors: eliminators, where recursion and induction are the same thing, inductive families, and the positivity check.', ready: true },
-  { n: 21, part: V, slug: '21-equality', title: 'Equality', blurb: 'The identity type, J, transport, and a glimpse of homotopy type theory.', ready: false },
+  { n: 21, part: V, slug: '21-equality', title: 'Equality', blurb: 'One declaration for equality of every type: refl, the eliminator J, transport to rewrite types with proofs, proofs about proofs, and a glimpse of homotopy type theory.', ready: true },
   { n: 22, part: V, slug: '22-proof-assistant', title: 'A tiny proof assistant', blurb: 'Holes, goals, universes and Girard’s paradox: proving theorems in the browser.', ready: false },
   { n: 23, part: VI, slug: '23-substructural', title: 'Substructural types', blurb: 'Drop weakening and contraction: linear and affine types, and linear logic.', ready: false },
   { n: 24, part: VI, slug: '24-ownership', title: 'Ownership and borrowing', blurb: 'Rust’s model as an affine type system with regions.', ready: false },
