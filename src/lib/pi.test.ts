@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEP_EXAMPLES, depExampleById } from './examples';
 import {
-  type DDeriv, checkPi, checkPiSource, cornerByName, convertible, fold, itemError, normalize, parsePi, parsePiTerm, printD, runMain,
+  type DDeriv, checkPi, checkPiSource, cornerByName, convertible, fold, itemError, normalize, parsePi, parsePiTerm, printD, printPiChain, runMain,
 } from './pi';
 
 const typeOf = (src: string) => {
@@ -127,5 +127,15 @@ describe('chapter 16: λΠ', () => {
     expect(typeOf(`${rep}\nlet append (m n : Nat) (xs : Vec m) (ys : Vec n) : Vec (plus m n) =\n  natrec m of 0 => ys | succ k, r => (fst xs, r)`)).toBe('error: xs is not a pair: its type is Vec m');
     expect(typeOf(`${rep}\nlet append (m n : Nat) (xs : Vec m) (ys : Vec n) : Vec (plus m n) =\n  (natrec m of 0 => \\xs. ys | succ k, r => \\xs. (fst xs, r (snd xs))\n    : Vec m -> Vec (plus m n)) xs`)).toBe('(m : Nat) → (n : Nat) → Vec m → Vec n → Vec (plus m n)');
     expect(typeOf('postulate Person : Type\npostulate Loves : Person -> Person -> Type\nlet c : (forall y : Person. exists x : Person. Loves x y) -> exists x : Person. forall y : Person. Loves x y = \\f. (fst (f y), \\y. snd (f y))')).toBe('error: y is not defined');
+  });
+});
+
+describe('printPiChain', () => {
+  it('splits a type at its top-level arrows, and joins back to printD', () => {
+    for (const src of ['(A : Type) -> A -> A -> Type', '(A : Type) -> (P : A -> Type) -> (x : A) -> P x', 'Nat', '(Nat -> Nat) -> Nat', 'Type', 'Nat -> \\x. x']) {
+      const t = parsePiTerm(src);
+      expect(printPiChain(t).join(' → ')).toBe(printD(t));
+    }
+    expect(printPiChain(parsePiTerm('(A : Type) -> (P : A -> Type) -> (x : A) -> P x'))).toEqual(['(A : Type)', '(P : A → Type)', '(x : A)', 'P x']);
   });
 });

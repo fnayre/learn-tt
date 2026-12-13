@@ -498,6 +498,21 @@ export function printD(t: DTerm, opts: { ascii?: boolean } = {}): string {
   return pr(t, 0, opts.ascii ?? false, null, []);
 }
 
+/**
+ * The arrow chain of a type, one piece per binder and the final codomain last, so that a long Π
+ * type can be shown one binder per line. Joined with " → ", the pieces are printD(t).
+ */
+export function printPiChain(t: DTerm, opts: { ascii?: boolean } = {}): string[] {
+  const ascii = opts.ascii ?? false, parts: string[] = [];
+  let cur = t;
+  while (cur.tag === 'Pi') {
+    parts.push(occurs(cur.name, cur.cod) ? `(${cur.name} : ${pr(cur.dom, 0, ascii, null, [])})` : pr(cur.dom, 2, ascii, null, []));
+    cur = cur.cod;
+  }
+  parts.push(pr(cur, parts.length ? 1 : 0, ascii, null, []));
+  return parts;
+}
+
 /** Print a term, and say where the subterm at `mark` is in the text. */
 export function printMarked(t: DTerm, mark: Path): { text: string; start: number; end: number } {
   const s = pr(t, 0, false, mark, []);

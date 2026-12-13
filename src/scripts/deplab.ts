@@ -5,12 +5,12 @@
 import { DEP_EXAMPLES, depExampleById, type DepExample } from '../lib/examples';
 import {
   type Conv, type Corner, type DDeriv, type DItem, type DProgram, type DStep, type DTerm, type PiResult, CORNERS, LF, LP, PI_KEYWORDS, STAR, checkPi,
-  NormalizeError, alphaEq, cornerByName, defsOf, firstError, fold, fresh, freeVars, itemError, normalize, printCtx, printD, printMarked, runMain, stuckAt,
+  NormalizeError, alphaEq, cornerByName, defsOf, firstError, fold, fresh, freeVars, itemError, normalize, printCtx, printD, printMarked, printPiChain, runMain, stuckAt,
   trace, tryParsePi,
 } from '../lib/pi';
 import { canonicalForms } from '../lib/lf';
 import { type EqNode, type Value, Evaluator, eqNodes, printValue, readBack, vvar } from '../lib/nbe';
-import { h } from './dom';
+import { fitChains, h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { type ViewNode, renderTree } from './tree';
 
@@ -95,6 +95,13 @@ class DepLab extends HTMLElement {
     const editorBox = h('div', { class: 'editor' });
     this.controls = h('div', { class: 'controls' });
     this.panel = h('div', { class: 'panel' });
+    // long Π types go one binder per line when they do not fit the panel's width
+    let width = -1;
+    new ResizeObserver(([e]) => {
+      if (e.contentRect.width === width) return;
+      width = e.contentRect.width;
+      fitChains(this.panel);
+    }).observe(this.panel);
     toolbar.append(this.tabBar);
     this.replaceChildren(toolbar, editorBox, this.controls, this.panel);
     this.editor = createEditor(editorBox, first.source, () => {
@@ -112,6 +119,18 @@ class DepLab extends HTMLElement {
 
   /** Print a type with the program's definitions folded back in. */
   private show = (t: DTerm) => printD(this.res ? fold(t, this.res.patterns) : t);
+
+  /** A type as a code element: an arrow chain is split by binder, so that fitChains can put a long one on several lines. */
+  private typeCode(T: DTerm): HTMLElement {
+    const parts = printPiChain(this.res ? fold(T, this.res.patterns) : T);
+    if (parts.length < 2) return h('code', { class: 'j-type' }, parts[0]);
+    const code = h('code', { class: 'j-type pi-chain' });
+    parts.forEach((p, i) => {
+      if (i) code.append(' ');
+      code.append(h('span', { class: 'pi-part' }, ...(i ? [h('span', { class: 'pi-arrow' }, '→ ')] : []), p));
+    });
+    return code;
+  }
 
   private analyze() {
     const parsed = tryParsePi(this.editor.getDoc());
@@ -170,10 +189,10 @@ class DepLab extends HTMLElement {
   }
 
   /** The normal form of a type, with the definitions folded back, when it differs from the type as written. */
-  private computed(T: DTerm): string | null {
+  private computed(T: DTerm): DTerm | null {
     try {
-      const n = this.show(normalize(T, defsOf(this.res!.ctx)));
-      return n === this.show(T) ? null : n;
+      const n = normalize(T, defsOf(this.res!.ctx));
+      return this.show(n) === this.show(T) ? null : n;
     } catch { return null; }
   }
 
@@ -188,9 +207,9 @@ class DepLab extends HTMLElement {
     for (const [i, it] of res.items.entries()) {
       const li = h('li', {}, h('span', { class: 'ln' }, `line ${it.line}`), ' ', h('strong', {}, it.name ?? 'the result'), ' ');
       if (it.type) {
-        li.append(h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, this.show(it.type)));
+        li.append(h('span', { class: 'j-colon' }, ': '), this.typeCode(it.type));
         const c = this.computed(it.type);
-        if (c) li.append(h('span', { class: 'muted' }, ', which computes to '), h('code', { class: 'j-type' }, c));
+        if (c) li.append(h('span', { class: 'muted' }, ', which computes to '), this.typeCode(c));
         if (it.kind === 'postulate') li.append(h('span', { class: 'muted' }, ' (postulated)'));
         else if (it.type.tag === 'Sort' || (it.type.tag === 'Pi' && finalSort(it.type))) li.append(h('span', { class: 'muted' }, ` (${whatReturnsType(it.type)})`));
       } else {
@@ -206,6 +225,7 @@ class DepLab extends HTMLElement {
       list.append(li);
     }
     this.panel.append(list);
+    fitChains(list);
   }
 
   /** The constants a data declaration declares: its constructors, and its eliminator (chapter 20). */
@@ -213,11 +233,11 @@ class DepLab extends HTMLElement {
     const sub = h('ul', { class: 'types-list data-consts' });
     for (const c of it.cons ?? []) {
       sub.append(h('li', {}, h('span', { class: 'muted' }, 'constructor '), h('strong', {}, c.name), ' ',
-        c.type ? h('span', {}, h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, this.show(c.type))) : h('span', { class: 'bad' }, firstError(c.formation)?.error ?? 'type error')));
+        c.type ? h('span', {}, h('span', { class: 'j-colon' }, ': '), this.typeCode(c.type)) : h('span', { class: 'bad' }, firstError(c.formation)?.error ?? 'type error')));
     }
     if (it.elim) {
       sub.append(h('li', {}, h('span', { class: 'muted' }, 'eliminator '), h('strong', {}, it.elim.name), ' ',
-        h('span', { class: 'j-colon' }, ': '), h('code', { class: 'j-type' }, this.show(it.elim.type)),
+        h('span', { class: 'j-colon' }, ': '), this.typeCode(it.elim.type),
         h('span', { class: 'muted' }, ' (its motive may also return types, with Kind in place of the last Type: large elimination)')));
     } else if (it.cons) {
       sub.append(h('li', { class: 'muted' }, 'no eliminator: the declaration is rejected'));
