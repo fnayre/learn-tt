@@ -32,18 +32,19 @@ Why is that safe? A definition with an open goal is not a proof, and the checker
 1. **State the theorem** and write `= ?`.
 2. **Read the goal**: its type, and what it computes to.
 3. **Refine**: replace the hole by a term whose type fits the goal, with a `?` for each argument you don't know yet. Induction, a λ, `refl`, a lemma.
-4. Repeat until no goals are left.
+4. Repeat until no goals are left. A `?` whose term is fully determined by the rest, because the types around it leave only one choice, is not left open: unification fills it in, and the Goals tab lists it apart, with its solution.
 
 ### plusZero, step by step
 
-Here is chapter 21's `plusZero` again, written the way you'd find it. The menu has the four steps; the Goals tab shows each goal, with its context above the line and its type below.
+Here is chapter 21's `plusZero` again, written the way you'd find it. The menu has the five steps, and each one is what you'd type in the editor to go from the previous one; the Goals tab shows each goal, with its context above the line and its type below.
 
-<DepLab tabs="goals,types" example="pa-goal-1" examples="pa-goal-1,pa-goal-2,pa-goal-3,pa-goal-4" />
+<DepLab tabs="goals,types" example="pa-goal-1" examples="pa-goal-1,pa-goal-2,pa-goal-3,pa-goal-4,pa-goal-5" />
 
 1. ***Step 1: the statement.*** One goal, `?1 : Eq Nat (plus n 0) n`, with `n : Nat` in scope. `refl` won't do: `plus n 0` is stuck on `n` (chapter 19). It needs induction on `n`.
 2. ***Step 2: induction.*** Replace the hole by `ind (\x. Eq Nat (plus x 0) x) ?zero ?succ n`. The motive is the goal, with `n` turned into the motive's variable (chapter 21's recipe). Two new goals: `?zero` has type `P 0` for that motive, which computes to `Eq Nat 0 0`; `?succ` computes to `(k : Nat) → Eq Nat (plus k 0) k → Eq Nat (succ (plus k 0)) (succ k)`.
 3. ***Step 3: the two cases.*** `Eq Nat 0 0` is `refl Nat 0`. `?succ` is a function, so write a λ, `\k r. ?step`. The goal `?step` now has `k` and the induction hypothesis `r : Eq Nat (plus k 0) k` in scope, and its type is `Eq Nat (succ (plus k 0)) (succ k)`.
-4. ***Step 4: done.*** The goal is `r` with `succ` applied to both sides, which is `cong`. No goals are left, and the Run tab computes `plusZero 2` to `refl Nat 2`.
+4. ***Step 4: apply cong.*** The goal has `succ` on both sides, and `r` relates what's under them: that's `cong` with the function `\m. succ m`. Replace `?step` by `cong Nat Nat (\m. succ m) ?x ?y ?e`, with a goal for each argument not written yet. The Goals tab now shows **one** open goal, `?e : Eq Nat (plus k 0) k`, and lists `?x` and `?y` apart, as *filled in by unification*: `?x := plus k 0` and `?y := k`. Why? `cong`'s result type is `Eq Nat (succ ?x) (succ ?y)`, and it must be the goal, `Eq Nat (succ (plus k 0)) (succ k)`. Comparing the two leaves exactly one choice for each, so there is nothing left for you to decide. (The section on unification explains how the checker does it.) And `?e`, whose type is `Eq Nat ?x ?y`, becomes `Eq Nat (plus k 0) k`.
+5. ***Step 5: done.*** `Eq Nat (plus k 0) k` is the type of `r`, the induction hypothesis in the context: replace `?e` by `r`. Write out `?x` and `?y` too, with the terms the Goals tab showed (or with `_`, as the section on unification will explain). No goals are left, and the Run tab computes `plusZero 2` to `refl Nat 2`.
 
 Notice where each goal's type came from: from the theorem's statement, through `ind`'s type, into the λ. The next section explains that flow.
 

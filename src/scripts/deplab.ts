@@ -157,7 +157,8 @@ class DepLab extends HTMLElement {
             lines.set(c.line, 'cm-line-error');
           }
         }
-        const open = it.goals?.length ? `  · ${it.goals.length} open goal${it.goals.length === 1 ? '' : 's'}: ${it.goals.map((g) => g.name).join(' ')}` : '';
+        const filled = it.solvedGoals?.length ? `  · filled in by unification: ${it.solvedGoals.map((g) => g.name).join(' ')}` : '';
+        const open = (it.goals?.length ? `  · ${it.goals.length} open goal${it.goals.length === 1 ? '' : 's'}: ${it.goals.map((g) => g.name).join(' ')}` : '') + filled;
         if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.show(it.type)}${open}`, cls: 'good' });
         else if (badCon && badCon.line !== it.line && !firstError(it.formation)) ann.set(it.line, { text: `${it.name} is rejected: see ${badCon.name}`, cls: 'bad' });
         else {
@@ -430,14 +431,19 @@ class DepLab extends HTMLElement {
   private renderGoals() {
     const res = this.res!;
     const withGoals = res.items.filter((it) => it.goals?.length);
+    const solved = res.items.flatMap((it) => (it.solvedGoals ?? []).map((g) => ({ it, g })));
+    const n = withGoals.reduce((k, it) => k + it.goals!.length, 0);
     if (!withGoals.length) {
       const bad = res.items.some((it) => !it.type);
-      this.panel.append(h('p', { class: `status ${bad ? 'bad' : 'good'}` }, bad ? 'No open goals, but the program has a type error' : 'No open goals: the proof is complete'),
-        h('p', { class: 'hint' }, 'Write ? (or ?name) where a term is still to come: the checker accepts the rest, and lists here what each hole needs.'));
-      return;
-    }
-    const n = withGoals.reduce((k, it) => k + it.goals!.length, 0);
-    this.panel.append(h('p', { class: 'status' }, `${n} open goal${n === 1 ? '' : 's'}`));
+      this.panel.append(h('p', { class: `status ${bad ? 'bad' : 'good'}` }, bad ? 'No open goals, but the program has a type error' : 'No open goals: the proof is complete'));
+      if (!solved.length) this.panel.append(h('p', { class: 'hint' }, 'Write ? (or ?name) where a term is still to come: the checker accepts the rest, and lists here what each hole needs.'));
+    } else this.panel.append(h('p', { class: 'status' }, `${n} open goal${n === 1 ? '' : 's'}${solved.length ? `, and ${solved.length} filled in by unification` : ''}`));
+    // goals that the rest of the program determined: unification filled them in, so there is nothing left to choose
+    const solvedBoxes = solved.map(({ it, g }) => (h('div', { class: 'goal solved' },
+        h('p', { class: 'termhead' }, h('strong', {}, g.name), h('span', { class: 'muted' }, `  in ${it.name ?? 'the result'}, line ${it.line}: filled in by unification`)),
+        h('p', { class: 'goal-type' }, h('code', {}, `${g.name} := ${this.show(g.solution)}`), h('span', { class: 'muted' }, ' : '), this.typeCode(g.type)),
+        h('p', { class: 'muted small' }, `Not an open goal: the types around it leave only one possible term. Write ${this.show(g.solution)} there, or _ to let the checker fill it in.`))));
+    if (!withGoals.length) { this.panel.append(...solvedBoxes); return; }
     for (const it of withGoals) {
       for (const g of it.goals!) {
         const box = h('div', { class: 'goal' });
@@ -456,6 +462,7 @@ class DepLab extends HTMLElement {
         this.panel.append(box);
       }
     }
+    this.panel.append(...solvedBoxes);
     this.panel.append(h('p', { class: 'hint' }, 'Each goal is a ? in the program: above the line, the variables it may use, with their types; below it, the type the term must have, as the checker knows it from the surroundings (bidirectional checking). A definition with open goals is accepted as incomplete: the items after it may use it, but it doesn\'t compute.'));
     fitChains(this.panel);
   }

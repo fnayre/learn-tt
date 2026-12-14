@@ -2213,7 +2213,7 @@ ${IND_X}
 let plusZero (n : Nat) : Eq Nat (plus n 0) n =
   ind (\\x. Eq Nat (plus x 0) x) (refl Nat 0) (\\k r. ?step) n
 `),
-  coc('pa-goal-4', 'Step 4: done', `
+  coc('pa-goal-4', 'Step 4: apply cong', `
 ${EQ_DECL}
 
 ${PLUS}
@@ -2222,7 +2222,24 @@ ${J_CONG}
 
 ${IND_X}
 
--- Step 4: the goal is r with succ on both sides: cong. No goals left.
+-- Step 4: the goal is an equation with succ on both sides, so apply cong,
+-- with a goal for each argument we haven't written yet. Only ?e stays
+-- open: ?x and ?y are filled in by unification (see the Goals tab).
+let plusZero (n : Nat) : Eq Nat (plus n 0) n =
+  ind (\\x. Eq Nat (plus x 0) x) (refl Nat 0)
+    (\\k r. cong Nat Nat (\\m. succ m) ?x ?y ?e) n
+`),
+  coc('pa-goal-5', 'Step 5: done', `
+${EQ_DECL}
+
+${PLUS}
+
+${J_CONG}
+
+${IND_X}
+
+-- Step 5: ?e has the type of r, the induction hypothesis. ?x and ?y are
+-- written out with what unification found. No goals left.
 let plusZero (n : Nat) : Eq Nat (plus n 0) n =
   ind (\\x. Eq Nat (plus x 0) x) (refl Nat 0)
     (\\k r. cong Nat Nat (\\m. succ m) (plus k 0) k r) n

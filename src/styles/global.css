@@ -317,6 +317,7 @@ tt-deplab .goal { border-left: 3px solid var(--accent); padding: 0.2rem 0.8rem; 
 tt-deplab .goal .goal-ctx { margin: 0.2rem 0; }
 tt-deplab .goal .goal-line { border: 0; border-top: 1px solid var(--border); margin: 0.35rem 0; max-width: 24rem; }
 tt-deplab .goal .goal-type { margin: 0.2rem 0; }
+tt-deplab .goal.solved { border-left-color: var(--border); }
 tt-deplab .elab-item { margin: 0.5rem 0 1rem; }
 tt-deplab .elab-table { margin: 0.4rem 0; font-size: 0.88rem; }
 tt-deplab .elab-table th { text-align: left; font-family: var(--sans); font-weight: 600; color: var(--muted); }
