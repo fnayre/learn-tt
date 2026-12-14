@@ -86,7 +86,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 | 19 | Normalization by evaluation | λP | computing with unknown variables, neutral (stuck) terms, weak head normal form, the conversion algorithm (compare heads, recurse), η for functions and pairs, η that needs types, NbE: evaluation into values with closures and neutral values, read-back, equality on values, de Bruijn levels | ✅ |
 | 20 | Inductive types | CoC + inductives | data declarations, constructors and eliminators (the induction principle as a type), ι-reduction, recursion and induction as one eliminator, parameters and indices (inductive families), inductive predicates, large elimination, old types (Bool, Empty, sums, Σ) as declarations, structural recursion and pattern matching, positivity (and why LF doesn't need it), `unsafe data` and a proof of Empty, no types stored in constructors | ✅ |
 | 21 | Equality | CoC + inductives | the identity type as an inductive family, refl and proofs by computation, J (based path induction) and its ι rule, sym/trans/cong/transport, propositional vs definitional equality, equality reflection and extensional type theory, rewriting types with proofs (plus n 0 = n, vectors), transport hell, no confusion and injectivity of constructors, Leibniz equality vs the identity type, proofs about proofs, K and UIP (Hofmann–Streicher, Hedberg), a glimpse of HoTT and univalence, funext as an axiom and lost canonicity, cubical and observational type theory | ✅ |
-| 22 | A tiny proof assistant (capstone) | CoC + inductives + holes | holes and goals, elaboration, universes, Girard's paradox, proving theorems about lists in the browser | ⬜ |
+| 22 | A tiny proof assistant (capstone) | CoC + inductives + holes; CCω | holes and goals, refining a proof, bidirectional checking with dependent types (where goals come from), unknowns and unification, implicit arguments, Miller patterns and J's motive found by unification, postponed equations, when the inferred motive is wrong, universes (Type : Type1 : …, cumulativity, impredicative Type, predicative levels above), an equation between types, theorems about lists; going further: undecidability of higher-order unification, elaborator and kernel (de Bruijn criterion), tactics, universe polymorphism, pattern matching | ✅ |
 
 ### Part VI · Resources and the heap
 
@@ -154,6 +154,7 @@ enables a set of constructs and a set of typing rules.
 - `nbe.ts`: deciding definitional equality (chapter 19): the conversion algorithm on terms (whnf, compare heads, recurse, η), recorded as a derivation, which the checker of `pi.ts` uses for T-Conv; normalization by evaluation (values with closures and neutral values, read-back) and the same algorithm on values.
 - `inductive.ts`: inductive types (chapter 20): the eliminator of a data declaration (its type, built from the constructors), ι-reduction, and the strict positivity check. `pi.ts` parses `data` declarations into constants that carry their declaration, checks them, computes ι in `whnf` and the stepper, and allows large elimination; `nbe.ts` handles constructors and eliminators in the conversion algorithm and in NbE.
 - Chapter 21 needs no new checker code: the identity type is an ordinary data declaration, and J is its generated eliminator. Its tests are in `equality.test.ts`.
+- `elab.ts`: a tiny proof assistant (chapter 22): unknowns (metavariables) with their context and type, and unification: the conversion algorithm plus solving an unknown applied to distinct variables (Miller's patterns), with every other equation with an unknown reported as stuck. `pi.ts` turns `_` and `?` into unknowns, inserts implicit arguments (`{x : A}` binders, `f {a}`), postpones stuck equations and tries them again, reports goals, records each judgment's mode and each item's elaborated term, and adds CCω, a corner with universes `Type : Type1 : Type2 …` and cumulativity. Its tests are in `proof.test.ts`.
 - `lf.ts`: canonical forms of LF (chapter 18): a search that runs a signature as a logic
   program, Twelf style (unification for the parameters that appear in the goal, search for the
   premises), and lists the canonical terms of a type by size. Every result is checked again.
@@ -173,7 +174,7 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 | BreakIt | 4, 13 | add an unsound rule and find a well-typed program that gets stuck, or let random search (with shrinking) find one |
 | Reduce | 5 | reduce any redex, anywhere; Turing's measure; explore every reduction order |
 | Lab Unify tab | 8 | the equations of a term and unification one rule at a time |
-| Goals | 19–21 | holes and goal display for the proof assistant |
+| DepLab Goals and Elaborate tabs | 22 | each open goal with its context and its type (as written and computed); each item's elaborated term, with its unknowns, their solutions and the equations that solved them, in order; and, with `modes`, ⇒ and ⇐ in the Derivation tab |
 | HeapDiagram | 24–25 | heaps, `*` splitting, the frame rule |
 
 ### Conventions

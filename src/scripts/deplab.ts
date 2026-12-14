@@ -4,21 +4,22 @@
 
 import { DEP_EXAMPLES, depExampleById, type DepExample } from '../lib/examples';
 import {
-  type Conv, type Corner, type DDeriv, type DItem, type DProgram, type DStep, type DTerm, type PiResult, CORNERS, LF, LP, PI_KEYWORDS, STAR, checkPi,
+  type Conv, type Corner, type Ctx, type DDeriv, type DItem, type DProgram, type DStep, type DTerm, type PiResult, CCW, CORNERS, LF, LP, PI_KEYWORDS, STAR, checkPi,
   NormalizeError, alphaEq, cornerByName, defsOf, firstError, fold, fresh, freeVars, itemError, normalize, printCtx, printD, printMarked, printPiChain, runMain, stuckAt,
-  trace, tryParsePi,
+  trace, tryParsePi, whnf,
 } from '../lib/pi';
+import type { Meta } from '../lib/elab';
 import { canonicalForms } from '../lib/lf';
 import { type EqNode, type Value, Evaluator, eqNodes, printValue, readBack, vvar } from '../lib/nbe';
 import { fitChains, h } from './dom';
 import { type Annotation, createEditor } from './editor';
 import { type ViewNode, renderTree } from './tree';
 
-type Tab = 'types' | 'tree' | 'conv' | 'run' | 'cube' | 'canon' | 'eq' | 'nbe';
-const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run', cube: 'Cube', canon: 'Canonical forms', eq: 'Equality', nbe: 'NbE' };
+type Tab = 'types' | 'tree' | 'conv' | 'run' | 'cube' | 'canon' | 'eq' | 'nbe' | 'goals' | 'elab';
+const TAB_NAMES: Record<Tab, string> = { types: 'Types', tree: 'Derivation', conv: 'Conversion', run: 'Run', cube: 'Cube', canon: 'Canonical forms', eq: 'Equality', nbe: 'NbE', goals: 'Goals', elab: 'Elaborate' };
 const ALL_CORNERS = [...CORNERS, STAR];
-/** The systems of the corner menu: the cube, λ*, and LF (chapter 18). */
-const MENU_CORNERS = [...ALL_CORNERS, LF];
+/** The systems of the corner menu: the cube, λ*, LF (chapter 18), and CCω, with universes (chapter 22). */
+const MENU_CORNERS = [...ALL_CORNERS, LF, CCW];
 const SIZES = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 60];
 const cornerOf = (e: DepExample) => cornerByName(e.corner ?? 'λP') ?? LP;
 const TYPE_WORDS = new Set(['Type', 'Nat', 'Bool', 'Unit', 'Empty']);
@@ -118,11 +119,12 @@ class DepLab extends HTMLElement {
   }
 
   /** Print a type with the program's definitions folded back in. */
-  private show = (t: DTerm) => printD(this.res ? fold(t, this.res.patterns) : t);
+  /** Implicit arguments are left out, as the program wrote them (chapter 22); the Elaborate tab shows them. */
+  private show = (t: DTerm) => printD(this.res ? fold(t, this.res.patterns) : t, { implicits: false });
 
   /** A type as a code element: an arrow chain is split by binder, so that fitChains can put a long one on several lines. */
   private typeCode(T: DTerm): HTMLElement {
-    const parts = printPiChain(this.res ? fold(T, this.res.patterns) : T);
+    const parts = printPiChain(this.res ? fold(T, this.res.patterns) : T, { implicits: false });
     if (parts.length < 2) return h('code', { class: 'j-type' }, parts[0]);
     const code = h('code', { class: 'j-type pi-chain' });
     parts.forEach((p, i) => {
@@ -155,7 +157,8 @@ class DepLab extends HTMLElement {
             lines.set(c.line, 'cm-line-error');
           }
         }
-        if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.show(it.type)}`, cls: 'good' });
+        const open = it.goals?.length ? `  · ${it.goals.length} open goal${it.goals.length === 1 ? '' : 's'}: ${it.goals.map((g) => g.name).join(' ')}` : '';
+        if (it.type) ann.set(it.line, { text: `${it.name ? it.name + ' ' : ''}: ${this.show(it.type)}${open}`, cls: 'good' });
         else if (badCon && badCon.line !== it.line && !firstError(it.formation)) ann.set(it.line, { text: `${it.name} is rejected: see ${badCon.name}`, cls: 'bad' });
         else {
           ann.set(it.line, { text: itemError(it)?.error ?? 'type error', cls: 'bad' });
@@ -185,6 +188,8 @@ class DepLab extends HTMLElement {
       case 'canon': return this.renderCanon();
       case 'eq': return this.renderEq();
       case 'nbe': return this.renderNbe();
+      case 'goals': return this.renderGoals();
+      case 'elab': return this.renderElab();
     }
   }
 
@@ -202,7 +207,9 @@ class DepLab extends HTMLElement {
     const res = this.res!;
     const ok = res.items.every((it) => it.type);
     const where = this.cornerSelect ? ` in ${this.corner.name}` : '';
-    this.panel.append(h('p', { class: `status ${ok ? 'good' : 'bad'}` }, ok ? `Well typed${where}` : `Ill typed${where}`));
+    const goals = res.items.reduce((n, it) => n + (it.goals?.length ?? 0), 0);
+    const open = goals ? `, with ${goals} open goal${goals === 1 ? '' : 's'}` : '';
+    this.panel.append(h('p', { class: `status ${ok ? 'good' : 'bad'}` }, ok ? `Well typed${where}${open}` : `Ill typed${where}`));
     const list = h('ul', { class: 'types-list' });
     for (const [i, it] of res.items.entries()) {
       const li = h('li', {}, h('span', { class: 'ln' }, `line ${it.line}`), ' ', h('strong', {}, it.name ?? 'the result'), ' ');
@@ -210,6 +217,7 @@ class DepLab extends HTMLElement {
         li.append(h('span', { class: 'j-colon' }, ': '), this.typeCode(it.type));
         const c = this.computed(it.type);
         if (c) li.append(h('span', { class: 'muted' }, ', which computes to '), this.typeCode(c));
+        if (it.goals?.length) li.append(h('span', { class: 'muted' }, ` (incomplete: ${it.goals.map((g) => g.name).join(', ')} still to fill in)`));
         if (it.kind === 'postulate') li.append(h('span', { class: 'muted' }, ' (postulated)'));
         else if (it.type.tag === 'Sort' || (it.type.tag === 'Pi' && finalSort(it.type))) li.append(h('span', { class: 'muted' }, ` (${whatReturnsType(it.type)})`));
       } else {
@@ -238,7 +246,7 @@ class DepLab extends HTMLElement {
     if (it.elim) {
       sub.append(h('li', {}, h('span', { class: 'muted' }, 'eliminator '), h('strong', {}, it.elim.name), ' ',
         h('span', { class: 'j-colon' }, ': '), this.typeCode(it.elim.type),
-        h('span', { class: 'muted' }, ' (its motive may also return types, with Kind in place of the last Type: large elimination)')));
+        h('span', { class: 'muted' }, this.corner.universes ? ' (its motive returns types of the next universe: by cumulativity, it may also return values, or types of a smaller universe)' : ' (its motive may also return types, with Kind in place of the last Type: large elimination)')));
     } else if (it.cons) {
       sub.append(h('li', { class: 'muted' }, 'no eliminator: the declaration is rejected'));
     }
@@ -249,9 +257,11 @@ class DepLab extends HTMLElement {
 
   private judgment(d: DDeriv, type: DTerm | null): HTMLElement {
     const ctx = printCtx(d.ctx, this.show);
+    // chapter 22: the mode of each judgment, ⇒ synthesized and ⇐ checked
+    const colon = this.dataset.modes !== undefined && d.mode ? (d.mode === 'synth' ? ' ⇒ ' : ' ⇐ ') : ' : ';
     return h('span', { class: 'judgment' },
       h('span', { class: ctx ? 'j-ctx' : 'j-ctx muted' }, ctx || 'Γ'), ' ', h('span', { class: 'j-turn' }, '⊢'), ' ',
-      h('span', { class: 'j-term' }, printD(d.term)), h('span', { class: 'j-colon' }, ' : '),
+      h('span', { class: 'j-term' }, printD(d.term)), h('span', { class: 'j-colon' }, colon),
       h('span', { class: type ? 'j-type' : 'j-type unknown' }, type ? this.show(type) : '?'));
   }
 
@@ -305,7 +315,8 @@ class DepLab extends HTMLElement {
         h('div', { class: 'dt-scroll' }, renderTree(this.view(c.formation)))));
     }
     if (it.derivation) this.panel.append(h('div', { class: 'dt-scroll' }, renderTree(this.view(it.derivation))));
-    this.panel.append(h('p', { class: 'hint' }, 'Γ lists the variables bound by λ and by natrec; definitions and postulates are part of the context too, but are not shown. T-Conv marks each place where a term is used at a type written differently from its own: the premise ≡ says the two types compute to the same normal form. With T-App, the side [x := u] is the substitution in the result type.' + (this.cornerSelect ? ' With T-Pi, the side (s₁, s₂) names the rule used: the sort of the domain, and the sort of the body.' : '') + ' Click a judgment to fold it.'));
+    const modes = this.dataset.modes !== undefined ? 'Each judgment has a mode: Γ ⊢ t ⇒ T, the checker synthesized T; Γ ⊢ t ⇐ T, T was known, and t was checked against it. T-Hole and T-Goal turn a _ or a ? into an unknown, ?1 or ?name, shown here with what unification found for it; T-Implicit is an implicit argument the checker inserted. ' : '';
+    this.panel.append(h('p', { class: 'hint' }, modes + 'Γ lists the variables bound by λ and by natrec; definitions and postulates are part of the context too, but are not shown. T-Conv marks each place where a term is used at a type written differently from its own: the premise ≡ says the two types compute to the same normal form. With T-App, the side [x := u] is the substitution in the result type.' + (this.cornerSelect ? ' With T-Pi, the side (s₁, s₂) names the rule used: the sort of the domain, and the sort of the body.' : '') + ' Click a judgment to fold it.'));
   }
 
   // ---------- Conversion ----------
@@ -350,7 +361,13 @@ class DepLab extends HTMLElement {
     };
     side(c.shape ? 'The type' : 'Found', c.found, !!c.shape);
     if (!c.shape) side('Needed', c.expected, false);
-    if (!c.shape) {
+    if (c.cumulative) {
+      box.append(h('p', { class: 'good' }, 'A smaller universe fits in a larger one (cumulativity, chapter 22): a type of Typeᵢ is also a type of Typeⱼ for j ≥ i. T-Conv applies.'));
+    } else if (c.unify) {
+      box.append(h('p', { class: c.ok ? 'good' : 'bad' }, c.ok
+        ? `Both sides had unknowns, so the checker compared them by unification (chapter 22)${c.unify === 'postponed' ? ', after putting the equation aside until more unknowns were solved' : ''}. With the solutions filled in, as shown here, they are equal.`
+        : 'Unification found two different heads: no solution of the unknowns makes these types equal.'));
+    } else if (!c.shape) {
       box.append(h('p', { class: c.ok ? 'good' : 'bad' }, c.ok && !sameNf(c)
         ? 'Different normal forms, but equal up to η (chapter 19): one is a λ or a pair, and the other is not, but they agree on every argument, or on both projections. T-Conv applies.'
         : c.ok
@@ -384,7 +401,8 @@ class DepLab extends HTMLElement {
       return;
     }
     if (this.res!.items.some((it) => !it.type)) this.panel.append(h('p', { class: 'hint warn-note' }, '⚠ The type checker rejects this program. Computation ignores types, so you can run it anyway.'));
-    const main = this.program!.items.find((i) => i.kind === 'main')!.term!;
+    const mi = this.program!.items.findIndex((i) => i.kind === 'main');
+    const main = this.res!.items[mi]?.elab ?? this.program!.items[mi].term!;
     const stuck = r.done ? stuckAt(r.final) : null;
     this.panel.append(markedTerm(r.final, stuck, 'stuck'));
     const p = h('p', { class: `status ${r.done && !stuck ? 'good' : 'bad'}` });
@@ -398,6 +416,84 @@ class DepLab extends HTMLElement {
       h('summary', {}, `Trace (${r.steps.length} step${r.steps.length === 1 ? '' : 's'})`), this.stepList(main, r.steps, r.done)));
     this.panel.append(h('p', { class: 'hint' }, 'Normal order: the leftmost, outermost redex first, inside λs too. δ unfolds a definition, β applies a λ, and E-NatRecS turns natrec (succ k) into the succ case, with r bound to the recursion on k.' + (this.program!.items.some((i) => i.kind === 'data') ? ' ι applies an eliminator to a constructor: it takes that constructor\'s case, with the eliminator applied again to each recursive field.' : '')));
   }
+  // ---------- Goals (chapter 22) ----------
+
+  /** A type as the checker sees it after computing: its weak head normal form, then its normal form, with the definitions folded back; null when it is already that. */
+  private goalComputed(T: DTerm, ctx: Ctx): DTerm | null {
+    try {
+      const defs = defsOf(ctx);
+      const n = normalize(whnf(T, defs), defs, new Set(ctx.filter((e) => e.kind === 'var').map((e) => e.name)));
+      return this.show(n) === this.show(T) ? null : n;
+    } catch { return null; }
+  }
+
+  private renderGoals() {
+    const res = this.res!;
+    const withGoals = res.items.filter((it) => it.goals?.length);
+    if (!withGoals.length) {
+      const bad = res.items.some((it) => !it.type);
+      this.panel.append(h('p', { class: `status ${bad ? 'bad' : 'good'}` }, bad ? 'No open goals, but the program has a type error' : 'No open goals: the proof is complete'),
+        h('p', { class: 'hint' }, 'Write ? (or ?name) where a term is still to come: the checker accepts the rest, and lists here what each hole needs.'));
+      return;
+    }
+    const n = withGoals.reduce((k, it) => k + it.goals!.length, 0);
+    this.panel.append(h('p', { class: 'status' }, `${n} open goal${n === 1 ? '' : 's'}`));
+    for (const it of withGoals) {
+      for (const g of it.goals!) {
+        const box = h('div', { class: 'goal' });
+        box.append(h('p', { class: 'termhead' }, h('strong', {}, g.name), h('span', { class: 'muted' }, `  in ${it.name ?? 'the result'}, line ${it.line}`)));
+        const vars = g.ctx.filter((e) => e.kind === 'var');
+        const list = h('ul', { class: 'types-list goal-ctx' });
+        // the context's types as the checker sees them, computed (r : P k is shown as what P k computes to)
+        for (const e of vars) list.append(h('li', {}, h('strong', {}, e.name), h('span', { class: 'j-colon' }, ' : '), this.typeCode(this.goalComputed(e.type, g.ctx) ?? e.type)));
+        if (vars.length) box.append(list);
+        else box.append(h('p', { class: 'muted small' }, 'No variables in scope (the definitions above can be used).'));
+        box.append(h('hr', { class: 'goal-line' }));
+        const goal = h('p', { class: 'goal-type' }, h('span', { class: 'muted' }, 'Goal: '), this.typeCode(g.type));
+        const c = this.goalComputed(g.type, g.ctx);
+        if (c) goal.append(h('span', { class: 'muted' }, ', which computes to '), this.typeCode(c));
+        box.append(goal);
+        this.panel.append(box);
+      }
+    }
+    this.panel.append(h('p', { class: 'hint' }, 'Each goal is a ? in the program: above the line, the variables it may use, with their types; below it, the type the term must have, as the checker knows it from the surroundings (bidirectional checking). A definition with open goals is accepted as incomplete: the items after it may use it, but it doesn\'t compute.'));
+    fitChains(this.panel);
+  }
+
+  // ---------- Elaborate (chapter 22) ----------
+
+  private renderElab() {
+    const res = this.res!;
+    const items = res.items.filter((it) => it.metas?.length);
+    if (!items.length) {
+      this.panel.append(h('p', { class: 'hint' }, 'Nothing to fill in: the program has no _, no ?, and no implicit arguments.'));
+      return;
+    }
+    for (const it of items) {
+      const box = h('div', { class: 'elab-item' });
+      box.append(h('p', { class: 'termhead' }, h('strong', {}, it.name ?? 'the result'), h('span', { class: 'muted' }, `, line ${it.line}`)));
+      if (it.elab) box.append(h('div', { class: 'term' }, printD(it.elab)));
+      else box.append(h('p', { class: 'bad' }, itemError(it)?.error ?? 'type error'));
+      const metas = [...it.metas!].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity));
+      const table = h('table', { class: 'elab-table' });
+      table.append(h('thead', {}, h('tr', {}, h('th', {}, 'unknown'), h('th', {}, 'stands for'), h('th', {}, 'type'), h('th', {}, 'solution'), h('th', {}, 'found by solving'))));
+      const body = h('tbody', {});
+      for (const m of metas) body.append(this.metaRow(m));
+      table.append(body);
+      box.append(h('div', { class: 'cube-scroll' }, table));
+      this.panel.append(box);
+    }
+    this.panel.append(h('p', { class: 'hint' }, 'Each _, each ?, and each implicit argument left out becomes an unknown. The table lists them in the order unification solved them; the last column is the equation that solved each one, with the solutions found so far filled in. An unknown applied to distinct variables, ?P y e ≡ T, is solved by ?P := λy e. T; any other equation with an unknown is put aside, and tried again later.'));
+  }
+
+  private metaRow(m: Meta): HTMLElement {
+    const sol = m.solution ? h('code', {}, printD(m.solution)) : h('span', { class: m.kind === 'goal' ? 'muted' : 'bad' }, m.kind === 'goal' ? 'open goal' : 'not found');
+    const by = h('span', {});
+    if (m.solvedBy) by.append(h('code', {}, `${printD(m.solvedBy.left)} ≡ ${printD(m.solvedBy.right)}`));
+    if (m.solvedIn) by.append(h('br', {}), h('span', { class: 'muted small' }, 'inside ', h('code', {}, `${printD(m.solvedIn.left, { implicits: false })} ≡ ${printD(m.solvedIn.right, { implicits: false })}`)));
+    return h('tr', {}, h('td', {}, h('code', {}, m.name)), h('td', {}, m.label), h('td', {}, h('code', {}, this.show(m.type))), h('td', {}, sol), h('td', {}, by));
+  }
+
   // ---------- Canonical forms ----------
 
   private renderCanon() {

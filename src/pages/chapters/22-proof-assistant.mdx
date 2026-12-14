@@ -1,0 +1,338 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 22-proof-assistant
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import DepLab from '../../components/DepLab.astro';
+
+Chapter 21 ended with a complaint. To rewrite `plus n 0` into `n` inside a vector type, we wrote `transport Nat (\m. Vec A m) (plus n 0) n (plusZero n) ...`: the type, both sides of the equation and the motive, all things the checker could have worked out from the proof's type and from the type it expected. And to write a proof at all, we had to write all of it before the checker said anything.
+
+A **proof assistant** (Rocq, Lean, Agda, Idris…) is a type checker with four more things:
+
+1. **Holes and goals.** You can leave part of a proof unwritten, and the checker tells you what that part must prove.
+2. **Bidirectional checking**, which is where goals come from: the checker knows the type each part of a term must have before it looks at that part.
+3. **Unification**, which fills in the arguments you leave out: an unknown, compared with a type, gets solved.
+4. **Universes**, so that types can be values too (an equation between two types, say) without the paradox of chapter 17.
+
+This chapter adds all four to the Lab's checker. Each section starts with the idea and why it's safe, gives a short recipe, then works through one example step by step. The last section puts them together on lists, and *Going further* is a short tour of what real proof assistants do beyond this; you can skip it.
+
+The programs are checked in λC with data declarations, as in chapters 20 and 21, except the section on universes, which uses a new system, CCω.
+
+## Holes and goals
+
+Write `?` (or `?name`) wherever a term is still to come. The checker accepts the rest of the program and, for each hole, reports a **goal**: the variables in scope, with their types, and the type that the missing term must have. You then replace the hole by a term that has the right shape, with new holes for its parts, and look at the new goals. Proving a theorem becomes a conversation with the checker.
+
+Why is that safe? A definition with an open goal is not a proof, and the checker doesn't pretend it is. It accepts the definition as *incomplete*: the items below may use it, as if it were postulated, but it doesn't compute, and the Types tab says which goals are left. Agda writes holes with `?` too; Lean has `sorry`, and Rocq `admit`.
+
+### A recipe for proving with holes
+
+1. **State the theorem** and write `= ?`.
+2. **Read the goal**: its type, and what it computes to.
+3. **Refine**: replace the hole by a term whose type fits the goal, with a `?` for each argument you don't know yet. Induction, a λ, `refl`, a lemma.
+4. Repeat until no goals are left.
+
+### plusZero, step by step
+
+Here is chapter 21's `plusZero` again, written the way you'd find it. The menu has the four steps; the Goals tab shows each goal, with its context above the line and its type below.
+
+<DepLab tabs="goals,types" example="pa-goal-1" examples="pa-goal-1,pa-goal-2,pa-goal-3,pa-goal-4" />
+
+1. ***Step 1: the statement.*** One goal, `?1 : Eq Nat (plus n 0) n`, with `n : Nat` in scope. `refl` won't do: `plus n 0` is stuck on `n` (chapter 19). It needs induction on `n`.
+2. ***Step 2: induction.*** Replace the hole by `ind (\x. Eq Nat (plus x 0) x) ?zero ?succ n`. The motive is the goal, with `n` turned into the motive's variable (chapter 21's recipe). Two new goals: `?zero` has type `P 0` for that motive, which computes to `Eq Nat 0 0`; `?succ` computes to `(k : Nat) → Eq Nat (plus k 0) k → Eq Nat (succ (plus k 0)) (succ k)`.
+3. ***Step 3: the two cases.*** `Eq Nat 0 0` is `refl Nat 0`. `?succ` is a function, so write a λ, `\k r. ?step`. The goal `?step` now has `k` and the induction hypothesis `r : Eq Nat (plus k 0) k` in scope, and its type is `Eq Nat (succ (plus k 0)) (succ k)`.
+4. ***Step 4: done.*** The goal is `r` with `succ` applied to both sides, which is `cong`. No goals are left, and the Run tab computes `plusZero 2` to `refl Nat 2`.
+
+Notice where each goal's type came from: from the theorem's statement, through `ind`'s type, into the λ. The next section explains that flow.
+
+## Where goals come from: bidirectional checking
+
+Chapter 15 split type checking into two **modes**. **Synthesis**, written $\Gamma \vdash t \Rightarrow A$, finds the type of `t`. **Checking**, written $\Gamma \vdash t \Leftarrow A$, is given `A` and checks `t` against it. The checker of chapters 16 to 21 has worked this way all along; it just didn't show it. Here is step 2 again, with the modes shown in the Derivation tab:
+
+<DepLab tabs="tree,goals" example="pa-goal-2" modes />
+
+Read it from the bottom:
+
+- The definition has a signature, so its body is *checked* against it: `\n. …` ⇐ `(n : Nat) → Eq Nat (plus n 0) n`. A λ checked against a Π type gets the type of its variable for free, and its body is checked against the Π's result: `ind … n` ⇐ `Eq Nat (plus n 0) n`.
+- An application can't be checked directly: the checker *synthesizes* the type of the function, `ind`, from its declaration, and then checks each argument against the domain it finds there. **With dependent types, that domain depends on the arguments before it.** The second argument of `ind` must have type `P 0`, where `P` is the first argument. So `?zero` is checked against `(\x. Eq Nat (plus x 0) x) 0`, which is its goal.
+- At the end, T-Conv compares the type the application synthesized, `P n` with that motive, with the type it should have. That is where the two modes meet.
+
+Here are the rules of chapters 16 to 21, by mode:
+
+| checked (⇐), the type is known | synthesized (⇒), the type is found |
+|---|---|
+| `\x. t`, against a Π type: `t` ⇐ the result, with `x` in scope | variables and definitions: from the context |
+| pairs, against a Σ type | `f a`: `f` ⇒ `(x : A) → B`, then `a` ⇐ `A`, and the result is `B[x := a]` |
+| `natrec n of …` and `if`, against the motive | `Type`, `Nat`, Π and Σ types: their sort |
+| `?` and `_`: the goal *is* the type | `(t : A)`: `t` ⇐ `A` |
+| anything else: synthesize, then compare (T-Conv) | |
+
+This is why a goal has an informative type: a hole is checked, so its type is known before the hole is looked at. Where nothing says what a term's type should be, a hole can't become a goal: `let x = ?`, with no signature, is rejected, because nothing in the program says what `x` is for.
+
+<Insight title="Terms that can only be checked">
+An unannotated λ, `\x. t`, can't synthesize its type: nothing in it says what `x` is. It can only be checked, against a Π type that says. That's why chapter 16's checker asks for a signature (or an annotation), and why an unannotated motive like `\x. Eq Nat (plus x 0) x` is fine as an argument: the eliminator's type says what `x` is. A goal is the extreme case: it has no content at all, so *everything* about it comes from checking.
+</Insight>
+
+## Letting the checker find arguments: unification
+
+Many arguments are determined by the others. In `refl Nat (plus 2 2) : Eq Nat (plus 2 2) 4`, both arguments of `refl` can be read off the type the checker expects. So let the program say "you work it out", with `_`:
+
+```
+let twoTwo : Eq Nat (plus 2 2) 4 = refl _ _
+```
+
+Each `_` becomes an **unknown**, written `?1`, `?2`… (the checker's own names, which programs can't write). `refl ?1 ?2` synthesizes `Eq ?1 ?2 ?2`, and T-Conv must compare it with `Eq Nat (plus 2 2) 4`. Compare it the way chapter 19 compares types, head first, then argument by argument, with one new case: **when one side is an unknown, solve it with the other side.**
+
+$$
+\mathsf{Eq}\ {?1}\ {?2}\ {?2} \equiv \mathsf{Eq}\ \mathsf{Nat}\ (\mathsf{plus}\ 2\ 2)\ 4
+\quad\leadsto\quad {?1} := \mathsf{Nat},\quad {?2} := \mathsf{plus}\ 2\ 2,\quad \mathsf{plus}\ 2\ 2 \equiv 4\ \checkmark
+$$
+
+The third comparison has no unknown left in it: `?2` is solved, so it's `plus 2 2 ≡ 4`, which computes. That's **unification**: the conversion algorithm, plus solving unknowns. The Elaborate tab shows each unknown, what it stands for, and the equation that solved it, in order; at the top of each item, the **elaborated** term, with the solutions filled in.
+
+<DepLab tabs="elab,types" example="pa-holes" examples="pa-holes,pa-holes-bad" />
+
+Why is this safe? Unification never decides that a program is correct. It only picks values for the unknowns, and every equation it solves is one that T-Conv needed to hold anyway. The elaborated program, the one in the Elaborate tab, is an ordinary fully explicit program, of the kind chapter 21 wrote by hand, and the checker accepts it on its own. If no choice of unknowns works, the program is rejected: switch to *Unknowns that can't be found*. `twoTwoFive` needs `?2 ≡ plus 2 2` and `?2 ≡ 5`, and `4` isn't `5`. `mystery` is rejected for the opposite reason: nothing constrains `?1` and `?2`, so any solution works, and the checker won't pick one for you.
+
+### Implicit arguments
+
+Writing `_` is still writing. A function can declare that some of its parameters are **implicit**, with braces:
+
+```
+let cong {A B : Type} {x y : A} (f : A -> B) (e : Eq A x y) : Eq B (f x) (f y) = ...
+```
+
+A caller leaves the implicit arguments out entirely, and the checker inserts a `_` for each: `cong (\m. succ m) r` is read as `cong {?1} {?2} {?3} {?4} (\m. succ m) r`. You can still pass one explicitly, in braces: `cong {Nat} {Nat} (\x. succ x) e`. The Types tab shows implicit parameters in braces too.
+
+### A recipe for unification by hand
+
+1. **Replace each `_`** (written or inserted) by a new unknown.
+2. **Check the arguments in order**, as bidirectional checking does. Each time T-Conv compares two types, compare them as in chapter 19: compute both to weak head normal form, compare the heads, then the arguments.
+3. **When one side is an unknown**, solve it with the other side, and use the solution from then on.
+4. **At the end**, every unknown must be solved; otherwise the program is rejected (give that argument explicitly).
+
+### cong, with its arguments left out
+
+Here is `plusZero` with the implicit `cong`:
+
+<DepLab tabs="elab,types,run" example="pa-implicit" />
+
+In the Elaborate tab, `plusZero` has four unknowns, one for each implicit argument of `cong`. Follow the recipe on `cong (\m. succ m) r`, which is checked against `Eq Nat (succ (plus k 0)) (succ k)` (the goal `?step` from the previous section):
+
+1. `cong` becomes `cong {?1} {?2} {?3} {?4}`, of type `(f : ?1 → ?2) → Eq ?1 ?3 ?4 → Eq ?2 (f ?3) (f ?4)`.
+2. The first argument, `\m. succ m`, is checked against `?1 → ?2`. So `m : ?1`, and `succ m` needs `m : Nat`: T-Conv compares `?1 ≡ Nat`, and solves **`?1 := Nat`**. Then `succ m : Nat` is compared with the λ's result type: **`?2 := Nat`**.
+3. The second argument, `r`, is checked against `Eq ?1 ?3 ?4`, which is now `Eq Nat ?3 ?4`. Its type is `P k` for the motive of `ind`, which computes to `Eq Nat (plus k 0) k`. Heads `Eq`, arguments one by one: **`?3 := plus k 0`** and **`?4 := k`**.
+4. The result type, `Eq ?2 (f ?3) (f ?4)`, is now `Eq Nat ((\m. succ m) (plus k 0)) ((\m. succ m) k)`. No unknowns are left; it computes to `Eq Nat (succ (plus k 0)) (succ k)`, the goal.
+
+The elaborated term is chapter 21's `cong Nat Nat (\m. succ m) (plus k 0) k r`, with the four implicit arguments in braces.
+
+## Finding the motive
+
+The hardest argument to write by hand was J's motive. Can unification find it? Here is `cong` itself, with every argument of `elimEq` but the last left to the checker:
+
+```
+let cong {A B : Type} {x y : A} (f : A -> B) (e : Eq A x y) : Eq B (f x) (f y) =
+  elimEq _ _ _ (refl _ _) _ e
+```
+
+The third `_` is the motive, `?P`. At the end, T-Conv must compare the type `elimEq` returns, `?P y e`, with the goal:
+
+$$
+{?P}\ y\ e \equiv \mathsf{Eq}\ B\ (f\ x)\ (f\ y)
+$$
+
+This is a new kind of equation: an unknown *applied to arguments*. What can `?P` be? It's a function of two arguments that, given `y` and `e`, returns `Eq B (f x) (f y)`. The obvious solution is to take the right side and make `y` and `e` the function's parameters:
+
+$$
+{?P} := \lambda y\ e.\ \mathsf{Eq}\ B\ (f\ x)\ (f\ y)
+$$
+
+That's chapter 21's recipe, step 1, done by a machine: "take the goal, and turn the `y`s into the motive's variable". An unknown applied to **distinct variables** is called a **pattern**, and the checker solves exactly those equations, this way. Dale Miller showed in 1991 that for patterns this solution is the most general one: when the unknown can't see the variables otherwise, every solution is an instance of it. (Here it can: `y` is a parameter of `cong`, so `λy' e'. Eq B (f x) (f y)`, which ignores its first argument, is another solution, and a useless one, since no base case fits it. Always abstracting is the useful choice, and the one Lean makes for eliminators too.)
+
+### The base case waits
+
+The arguments are checked in order, and the base case comes first. `refl _ _` synthesizes `Eq ?b ?c ?c`, and must have type `?P x (refl A x)`. That equation has the unknown `?P` applied to `x` and to `refl A x`, which is not a variable. Is it a pattern? No, and for a good reason: it has many solutions. `?P` could be `λy e. Eq B (f x) (f x)`, or `λy e. Eq B (f x) (f y)`, or `λy e. Eq B (f y) (f y)`… All of them give `Eq B (f x) (f x)` at `y := x`. Guessing would be wrong, so the checker **postpones** the equation, and tries it again whenever another unknown is solved.
+
+<DepLab tabs="elab,types,run" example="pa-motive" />
+
+Here is the order in which the Elaborate tab shows `cong`'s unknowns being solved (the tab numbers them; here they're named after what they stand for):
+
+1. The target `e : Eq A x y` is checked against `Eq ?A ?x ?y`: **`?A := A`**, **`?x := x`**, **`?y := y`**.
+2. The result: `?P y e ≡ Eq B (f x) (f y)` is a pattern now that `?y` is `y`: **`?P := λy e. Eq B (f x) (f y)`**.
+3. The postponed base case: `?P x (refl A x)` computes, by β, to `Eq B (f x) (f x)`, and `Eq ?b ?c ?c ≡ Eq B (f x) (f x)` gives **`?b := B`** and **`?c := f x`**.
+
+`sym`, `trans` and `transport` work the same way. In each one the goal, with the varying side turned into a variable, *is* the motive, so the program only says which proof to eliminate, and what to return in the base case.
+
+### When the motive is not what you meant
+
+Unification abstracts **every** occurrence of the variable, which is usually, but not always, what you want:
+
+<DepLab tabs="elab,types" example="pa-motive-bad" />
+
+`flip` wants to turn `e : Eq Nat (plus n 0) n` around. The goal is `Eq Nat n (plus n 0)`, and the index of `e` is `n`, so unification solves `?P n e ≡ Eq Nat n (plus n 0)` with `?P := λn e. Eq Nat n (plus n 0)`. That abstracts *both* `n`s, including the one inside `plus n 0`, which should stay. The base case then has to prove `Eq Nat (plus n 0) (plus (plus n 0) 0)`, which `refl` can't. The right motive, `λy e. Eq Nat y (plus n 0)`, is one you have to write yourself (exercise 3).
+
+`one` fails differently: the index of `e` is the number `1`, not a variable, so `?P 1 e ≡ Eq Nat 1 1` is not a pattern, and stays stuck: should `?P` return `Eq Nat 1 1`, or `Eq Nat y y`, or `Eq Nat 1 y`? The checker says it can't decide, and asks for the argument.
+
+## Universes
+
+Chapter 21 couldn't state an equation between two types: `Eq Type Nat Nat` is rejected, because `Eq A x y` needs `A : Type`, and `Type` is not a `Type` (it's a `Kind`). Chapter 17 showed why the fix can't be `Type : Type`: Girard's paradox then proves `Empty`.
+
+The fix that proof assistants use is a tower of **universes**. `Type` is a type, but in the next universe up, `Type1`; `Type1` is in `Type2`; and so on, forever:
+
+$$
+\mathsf{Type} : \mathsf{Type1} : \mathsf{Type2} : \cdots
+$$
+
+No universe contains itself, so there is no "type of all types", and Girard's paradox, which needs one, can't be written. The universes replace `Kind`: the system, called **CCω**, is λC with this tower on top. Its rules:
+
+- **Each universe is in the next one**: $\mathsf{Type}_i : \mathsf{Type}_{i+1}$.
+- **A Π type is in the larger of its two universes**: if $A : \mathsf{Type}_i$ and $B : \mathsf{Type}_j$, then $(x : A) \to B : \mathsf{Type}_{\max(i, j)}$. The one exception is $j = 0$: a Π whose result is in `Type` is in `Type`, whatever its domain, as in λC. `Type` stays impredicative (chapter 17), like Rocq's `Prop`; the universes above it are predicative, like Agda's.
+- **Cumulativity**: a smaller universe fits in a larger one, so a type of `Type` can be used where a type of `Type1` is expected.
+- **A data type in $\mathsf{Type}_i$ can only store values of types in $\mathsf{Type}_i$ or below.** A type in `Type` can't have a field of type `Type`: it would be a type of all types again.
+
+### A recipe: which universe?
+
+To find the universe of a type, find the universe of each of its parts, and take the largest. `Nat`, and every type of values, is in `Type` (level 0); `Type` itself is at level 1, `Type1` at level 2. A Π whose result is in `Type` stays in `Type`.
+
+### An equation between types
+
+<DepLab tabs="types,tree,run" example="pa-universes" examples="pa-universes,pa-universes-bad" />
+
+1. `T0 : Type1 = Type` and `T1 : Type2 = Type1`: each universe is in the next.
+2. `N : Type1 = Nat`: `Nat : Type`, and `Type ≤ Type1` by cumulativity. The Derivation tab shows it as a T-Conv with `≤`.
+3. `Eq` is now declared in `Type1`: `(A : Type1)`, and its result is in `Type1`. By cumulativity, it still works for values: `twoTwo : Eq Nat 2 2` has `A := Nat`, and `Nat : Type ≤ Type1`.
+4. `natNat : Eq Type Nat Nat = refl Type Nat`: here `A := Type`, which is in `Type1`. That's the equation chapter 21 couldn't write.
+5. `coe` transports along an equation between types: from `e : Eq Type A B` and `a : A`, it gets a `B`. The motive `\Y e. Y` returns the type itself (large elimination). The Run tab computes `coe Nat Nat natNat 3` to `3`: `natNat` is `refl`, so J computes.
+
+Univalence, from chapter 21's *Going further*, can now be stated: it says that `Eq Type A B` is the same as an equivalence between `A` and `B`. Postulated, it blocks computation the way funext did.
+
+Now switch to *What universes forbid*. `U : Type = Type` is rejected: `Type` is in `Type1`, not in `Type`. `Box` is rejected for storing a `Type`, while `Box1`, declared in `Type1`, can: `Box1` is not in `Type`, so it is not one of the types it stores.
+
+## Putting it together: lists
+
+Here is a small development, with everything this chapter added: implicit arguments, `_` for the parameters and motives of eliminators, and goals.
+
+<DepLab tabs="goals,types,elab,run" example="pa-lists" />
+
+`append` and `length` take their type argument implicitly, and pass `_` to `elimList` for it. `appendNil` and `appendAssoc` are proved by induction on `xs`, with `elimList _ _`: the motive comes from the goal, by the same pattern unification as J's. In both, the `cons` case is `cong (cons A x) r`, with `cong` finding its four implicit arguments.
+
+`lengthAppend` is left open, with two goals: in the Goals tab, `?nil` computes to `Eq Nat (length ys) (length ys)`, and `?cons` to a function from the induction hypothesis to `Eq Nat (succ (length (append xs' ys))) (succ (plus (length xs') (length ys)))`. Filling them in is exercise 1.
+
+## What this buys
+
+- **Goals**: write `?`, and the checker says what's missing, with its context and its type. A proof is written by refining goals.
+- **Bidirectional checking** is where a goal's type comes from: signatures are pushed into λs, and the type of a function into its arguments, each one's type depending on the arguments before it.
+- **Unification** fills in `_` and implicit arguments: the conversion algorithm, plus solving unknowns. An unknown applied to distinct variables is solved by abstracting them, which finds J's motive and induction's; any other equation with an unknown waits.
+- **Universes**, `Type : Type1 : Type2 …`, let types be compared and stored without a type of all types.
+
+None of this changes what is provable: every program the Lab accepts elaborates to a fully explicit program of chapter 21, or of CCω. What changes is how much you write, and how much the checker tells you while you write it.
+
+## Going further
+
+This section is a short tour of what real proof assistants add. None of it is used elsewhere in the course.
+
+### Unification is undecidable in general
+
+The equations this chapter postponed and then rejected, like `?P 1 e ≡ Eq Nat 1 1`, are **higher-order unification** problems: find a function that makes two terms equal. Gérard Huet showed in 1973 that it's undecidable whether such a problem has a solution, and Warren Goldfarb in 1981 that this stays true even for second-order unknowns. Miller's pattern fragment is a decidable piece of it, with a single most general solution. Real systems use patterns, postponement, and a bag of extra tricks: **pruning** (when `?m x` must not depend on `x`, make a new unknown that doesn't take it), first-order approximations (solve `?f ?a ≡ g b` by `?f := g`, `?a := b`, even though other solutions exist), and, for eliminators, special-purpose motive inference: Lean's `elab_as_elim` abstracts the target's indices and the target itself in the expected type, which is what our patterns did here.
+
+### Elaboration and the kernel
+
+Real proof assistants split the checker in two. The **elaborator** handles holes, implicit arguments, unification, overloading, notation, and tactics; it is large and complicated. Its output is a fully explicit term, which a small **kernel** checks again, with rules like those of chapters 16 to 21. Only the kernel needs to be trusted: a bug in unification can make the elaborator fail, but not make the kernel accept a false proof. This is the **de Bruijn criterion**, after the Automath system (1968), which already worked this way. The Elaborate tab shows the term a kernel would check.
+
+### Tactics
+
+A goal in the Goals tab is exactly what a **tactic** works on. In Rocq and Lean, a proof is often a script: `induction n`, `reflexivity`, `rewrite plusZero`, `apply cong`… Each tactic takes a goal and builds part of the term, leaving new goals, which is the recipe of the first section, automated. Tactics are programs that run inside the elaborator; the kernel only sees the terms they build.
+
+### Universe polymorphism
+
+Our `Eq` had to be declared in `Type1` to compare types, and it would have to be declared again in `Type2` to compare `Type1`s. Agda, Lean and Rocq avoid that with **universe polymorphism**: a declaration can take a universe level as a parameter (in Lean, `Eq : {α : Sort u} → α → α → Prop`, for every level `u`; in Agda, a parameter `{ℓ : Level}`). Rocq, by default, lets you write `Type` everywhere and infers consistent levels behind the scenes (**typical ambiguity**, from Robert Harper and Robert Pollack, 1991).
+
+### Pattern matching
+
+The programs in this course use eliminators. Agda, Lean and Idris also let you define functions by **dependent pattern matching**: one equation per constructor, with recursive calls. Pattern matching is more convenient, and, without K (chapter 21), it can be compiled to eliminators: Healfdene Goguen, Conor McBride and James McKinna showed how in 2006. Lean compiles its `match` to its eliminators (`recOn`, `casesOn`), so the kernel only ever sees terms like ours.
+
+## Exercises
+
+<Exercise n="1" title="Fill in the goals">
+In *Putting it together: lists*, replace `?nil` and `?cons` in `lengthAppend`. Use the Goals tab to see what each one needs.
+
+<Fragment slot="solution">
+```
+let lengthAppend {A : Type} (xs ys : List A)
+  : Eq Nat (length (append xs ys)) (plus (length xs) (length ys)) =
+  elimList _ _ (refl _ _) (\x xs r. cong (\n. succ n) r) xs
+```
+`?nil` computes to `Eq Nat (length ys) (length ys)`: both `append (nil A) ys` and `plus 0 (length ys)` compute to something with `length ys`, so `refl _ _` proves it. `?cons` gets `r : Eq Nat (length (append xs ys)) (plus (length xs) (length ys))`, and must prove the same with `succ` on both sides, because `length (cons A x l)` computes to `succ (length l)` and `plus (succ m) n` to `succ (plus m n)`. That's `cong (\n. succ n) r`.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Leave things out">
+In *Rewriting with a proof* (chapter 21), `use` is `transport Nat P (plus n 0) n (plusZero n) x`. With the implicit `transport` of *Finding the motive*, it is `transport P (plusZero n) x`. Which unknowns does the checker make for it, and which equation solves each one?
+
+<Fragment slot="solution">
+Three: `?A`, `?x` and `?y`, the implicit arguments of `transport`. The arguments are checked in order, and `P`, which is explicit, comes first: it is checked against `?A → Type`, and its type is `Nat → Type`, so `?A := Nat`. Then `plusZero n` is checked against `Eq Nat ?x ?y`, and its type is `Eq Nat (plus n 0) n`: `?x := plus n 0` and `?y := n`. Last, `x : P (plus n 0)` is checked against `P ?x`, which is now `P (plus n 0)`, with nothing left to solve. The Elaborate tab of *Rewriting, with less to write* shows the same.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Fix flip">
+In *When the motive is not what you meant*, make `flip` work by writing the motive yourself, keeping `_` for the other arguments.
+
+<Fragment slot="solution">
+```
+let flip (n : Nat) (e : Eq Nat (plus n 0) n) : Eq Nat n (plus n 0) =
+  elimEq _ _ (\y e. Eq Nat y (plus n 0)) (refl _ _) _ e
+```
+The base case is the motive at `y := plus n 0`, `Eq Nat (plus n 0) (plus n 0)`, and `refl _ _` proves it. The result is the motive at `y := n`, the goal. This is `sym`: `flip n e` is `sym e`.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Which ones can the checker find?">
+In *Unknowns, found by unification*, predict which of these the checker accepts, then try them.
+```
+let a (n : Nat) : Eq Nat (plus 1 n) (succ n) = refl _ _
+let b (f : Nat -> Nat) : Eq Nat (f 2) (f 2) = refl _ _
+let c (f : Nat -> Nat) (e : Eq Nat (f 2) 3) : Eq Nat (f 2) 3 = e
+let d = refl Nat _
+```
+
+<Fragment slot="solution">
+`a`, `b` and `c` are accepted, `d` is rejected. In `a`, `?2 := plus 1 n` from the left side, and then `plus 1 n ≡ succ n` computes. In `b`, `?2 := f 2`, and the right side is the same. `c` has no unknowns at all. In `d`, nothing says what `?1` is: `refl Nat ?1` has type `Eq Nat ?1 ?1` for every `?1`, and `d` has no signature to compare it with.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Which universe?">
+In CCω, give the smallest universe of each type, then check your answers in *A tower of universes* with definitions like `let t : Type = Nat -> Type`.
+```
+Nat -> Type        (A : Type) -> A        Type -> Type        (A : Type1) -> A        Type1 -> Nat
+```
+
+<Fragment slot="solution">
+- `Nat -> Type`: `Type1`. Its result, `Type`, is in `Type1`, and `max(0, 1) = 1`.
+- `(A : Type) -> A`: `Type`. Its result is in `Type`, so the Π is in `Type` whatever its domain: impredicativity.
+- `Type -> Type`: `Type1`.
+- `(A : Type1) -> A`: `Type2`. `A : Type1`, so the result is in `Type1`, and the domain, `Type1`, is in `Type2`; `max(2, 1) = 2`.
+- `Type1 -> Nat`: `Type`. The result `Nat` is in `Type`, so impredicativity again, even though the domain is in `Type2`.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Dale Miller, *A logic programming language with lambda-abstraction, function variables, and simple unification* (Journal of Logic and Computation, 1991): the pattern fragment of higher-order unification.
+- Gérard Huet, *The undecidability of unification in third order logic* (Information and Control, 1973); and *A unification algorithm for typed λ-calculus* (TCS, 1975), the semi-decision procedure behind most higher-order unification.
+- Ulf Norell, *Towards a practical programming language based on dependent type theory* (PhD thesis, Chalmers, 2007): Agda 2's elaborator, with metavariables, implicit arguments and postponed constraints.
+- Andreas Abel and Brigitte Pientka, *Higher-order dynamic pattern unification for dependent types and records* (TLCA 2011): pattern unification for a full dependent type theory, with pruning.
+- András Kovács, *elaboration-zoo* (GitHub): small, complete elaborators with holes, implicit arguments and pattern unification, from which this chapter's design borrows.
+- Leonardo de Moura, Jeremy Avigad, Soonho Kong and Cody Roux, *Elaboration in dependent type theory* (2015): Lean's elaborator, including motive inference for eliminators.
+- Zhaohui Luo, *An Extended Calculus of Constructions* (PhD thesis, Edinburgh, 1990): the Calculus of Constructions with a cumulative hierarchy of predicative universes above an impredicative one.
+- Robert Harper and Robert Pollack, *Type checking with universes* (TCS, 1991): typical ambiguity, Rocq's way of inferring universe levels.
+- Healfdene Goguen, Conor McBride and James McKinna, *Eliminating dependent pattern matching* (2006): pattern matching compiled to eliminators.
+- Edwin Brady, *Type-Driven Development with Idris* (Manning, 2017): programming by refining holes, in a language built around it.
+</Deeper>
+
+<InTheCode>
+- `src/lib/elab.ts`: unknowns (metavariables) and unification: solving patterns, `?P y e ≡ T` gives `?P := λy e. T`, and reporting the rest as stuck.
+- `src/lib/pi.ts`: holes `_` and goals `?` in the parser and the checker, implicit binders `{x : A}` and arguments `f {a}`, the insertion of implicit arguments, postponed equations tried again (`retry`), the elaborated term of each item (`elabOf`), and CCω (`universes` in the corner, the levels of `Type`, cumulativity).
+- `src/scripts/deplab.ts`: the Goals and Elaborate tabs, and the modes in the Derivation tab.
+- `src/lib/proof.test.ts`: the tests, including the solutions to the exercises, and a check that every elaborated program is accepted again as it is.
+</InTheCode>

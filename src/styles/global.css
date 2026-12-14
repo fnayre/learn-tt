@@ -311,3 +311,14 @@ tt-deplab .conv-detail li::before { content: none !important; counter-increment:
 .cube-table .cur { background: var(--accent-soft); }
 .cube-table .linkish.on { font-weight: 700; text-decoration: none; }
 .cube-table td span[title] { cursor: help; }
+
+/* DepLab: goals and elaboration (chapter 22) */
+tt-deplab .goal { border-left: 3px solid var(--accent); padding: 0.2rem 0.8rem; margin: 0.6rem 0 0.9rem; }
+tt-deplab .goal .goal-ctx { margin: 0.2rem 0; }
+tt-deplab .goal .goal-line { border: 0; border-top: 1px solid var(--border); margin: 0.35rem 0; max-width: 24rem; }
+tt-deplab .goal .goal-type { margin: 0.2rem 0; }
+tt-deplab .elab-item { margin: 0.5rem 0 1rem; }
+tt-deplab .elab-table { margin: 0.4rem 0; font-size: 0.88rem; }
+tt-deplab .elab-table th { text-align: left; font-family: var(--sans); font-weight: 600; color: var(--muted); }
+tt-deplab .elab-table th, tt-deplab .elab-table td { padding: 0.2em 0.6em; vertical-align: top; }
+tt-deplab .elab-table td:nth-child(2) { font-family: var(--sans); }

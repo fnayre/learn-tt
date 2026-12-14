@@ -148,10 +148,10 @@ export function elimNames(data: DataSig) {
 }
 
 /** The type of the motive: (is : indices) -> D ps is -> sort, with the parameters as variables. */
-export function motiveType(data: DataSig, sort: 'Type' | 'Kind' = 'Type'): DTerm {
+export function motiveType(data: DataSig, sort: 'Type' | 'Kind' | DTerm = 'Type'): DTerm {
   const { target } = elimNames(data);
   const D = dapp(typeConst(data), ...data.params.map((p) => dv(p.name)), ...data.indices.map((i) => dv(i.name)));
-  const body = pi(target, D, sort === 'Type' ? TYPE : KIND);
+  const body = pi(target, D, sort === 'Type' ? TYPE : sort === 'Kind' ? KIND : sort);
   return data.indices.reduceRight((b, i) => pi(i.name, i.type, b), body);
 }
 
@@ -187,7 +187,7 @@ export function caseType(data: DataSig, j: number, motive: string): DTerm {
 }
 
 /** The type of the eliminator: the induction principle of the type. */
-export function elimType(data: DataSig, sort: 'Type' | 'Kind' = 'Type'): DTerm {
+export function elimType(data: DataSig, sort: 'Type' | 'Kind' | DTerm = 'Type'): DTerm {
   const { motive, cases, target } = elimNames(data);
   const D = dapp(typeConst(data), ...data.params.map((p) => dv(p.name)), ...data.indices.map((i) => dv(i.name)));
   const result = pi(target, D, dapp(dv(motive), ...data.indices.map((i) => dv(i.name)), dv(target)));
