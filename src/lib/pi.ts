@@ -1145,6 +1145,8 @@ export interface DItem {
   elab?: DTerm;
   /** Chapter 22: the goals (? holes) left open; the item is accepted, but incomplete. */
   goals?: Goal[];
+  /** Chapter 22: the goals that unification filled in, because the rest of the program determined them. */
+  solvedGoals?: (Goal & { solution: DTerm })[];
   /** Chapter 22: the metavariables made while checking the item, in the order they were made. */
   metas?: Meta[];
 }
@@ -1489,8 +1491,12 @@ class Checker {
     this.postponed = this.postponed.filter((q) => q.item !== this.item);
     // unknowns that nothing determined
     const goals: Goal[] = [];
+    const solvedGoals: (Goal & { solution: DTerm })[] = [];
     for (const m of mine) {
-      if (this.metas.solutions.has(m.name)) continue;
+      if (this.metas.solutions.has(m.name)) {
+        if (m.kind === 'goal') solvedGoals.push({ name: m.name, ctx: m.ctx, type: m.type, line: it.line, solution: m.solution! });
+        continue;
+      }
       if (m.kind === 'goal') { goals.push({ name: m.name, ctx: m.ctx, type: m.type, line: it.line }); continue; }
       const leaf = roots.map((r) => findLeaf(r, m.name)).find(Boolean);
       const msg = `the checker couldn't find ${m.label} (${m.name} : ${this.show(m.type)}): nothing in the program determines it. Give it explicitly`;
@@ -1519,6 +1525,8 @@ class Checker {
       }
     }
     for (const g of goals) { g.ctx = zctx(g.ctx); g.type = z(g.type); }
+    for (const g of solvedGoals) { g.ctx = zctx(g.ctx); g.type = z(g.type); g.solution = z(g.solution); }
+    if (solvedGoals.length) it.solvedGoals = solvedGoals;
     // the equations that solved them stay as they were then, with the unknowns not solved yet
     it.metas = mine.map((m) => ({ ...m, ctx: zctx(m.ctx), type: z(m.type), ...(m.solution ? { solution: z(m.solution) } : {}) }));
     if (goals.length) it.goals = goals;

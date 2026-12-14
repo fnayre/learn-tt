@@ -29,7 +29,7 @@ const goals = (s: string, name: string) => item(s, name).goals!.map((g) => `${g.
 describe('chapter 22: a tiny proof assistant', () => {
   it('checks every example of the chapter, and rejects the bad ones', () => {
     const ex = DEP_EXAMPLES.filter((e) => e.id.startsWith('pa-'));
-    expect(ex.length).toBe(13);
+    expect(ex.length).toBe(14);
     for (const e of ex) {
       const r = checkPiSource(e.source, cornerByName(e.corner!));
       const bad = r.items.filter((it) => !it.type).map((it) => it.name);
@@ -54,8 +54,19 @@ describe('chapter 22: a tiny proof assistant', () => {
     const it = item(s3, 'plusZero');
     expect(printD(it.type!)).toBe('(n : Nat) → Eq Nat (plus n 0) n');
     expect(check(s3).ctx.find((e) => e.name === 'plusZero')!.kind).toBe('postulate');
-    expect(item(src('pa-goal-4'), 'plusZero').goals).toBeUndefined();
-    expect(run(src('pa-goal-4'))).toBe('refl Nat 2');
+    // step 4: ?x and ?y are determined by the goal, so unification fills them in; only ?e stays open
+    const s4 = src('pa-goal-4');
+    expect(goals(s4, 'plusZero')).toEqual(['?e : Eq Nat (plus k 0) k']);
+    // as the Goals tab shows them, with the definitions folded back (unification computed plus k 0 to a natrec)
+    const pats = check(s4).patterns;
+    expect(item(s4, 'plusZero').solvedGoals!.map((g) => `${g.name} := ${printD(fold(g.solution, pats))} : ${printD(g.type)}`)).toEqual(['?x := plus k 0 : Nat', '?y := k : Nat']);
+    expect(item(src('pa-goal-5'), 'plusZero').goals).toBeUndefined();
+    expect(item(src('pa-goal-5'), 'plusZero').solvedGoals).toBeUndefined();
+    expect(run(src('pa-goal-5'))).toBe('refl Nat 2');
+    // the same with the user's own names: every goal that unification solves is reported as solved
+    const mine = s4.replace('?x ?y ?e', '?a ?b ?c');
+    expect(goals(mine, 'plusZero')).toEqual(['?c : Eq Nat (plus k 0) k']);
+    expect(item(mine, 'plusZero').solvedGoals!.map((g) => g.name)).toEqual(['?a', '?b']);
     // a hole with nothing to say what it is for
     expect(typeOf(`let x = ?`, 'x')).toMatch(/couldn't find the type of \?/);
   });
