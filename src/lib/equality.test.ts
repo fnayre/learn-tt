@@ -17,12 +17,13 @@ const run = (s: string) => {
 describe('chapter 21: equality', () => {
   it('checks every example of the chapter, and rejects the bad ones', () => {
     const ex = DEP_EXAMPLES.filter((e) => e.id.startsWith('eq-'));
-    expect(ex.length).toBe(9);
+    expect(ex.length).toBe(11);
     for (const e of ex) {
       const r = checkPiSource(e.source, cornerByName(e.corner!));
       const bad = r.items.filter((it) => !it.type).map((it) => it.name);
       if (e.id === 'eq-refl-bad') expect(bad).toEqual(['plusZero', 'twoTwoFive']);
       else if (e.id === 'eq-k-bad') expect(bad).toEqual(['K']);
+      else if (e.id === 'eq-cong-bad') expect(bad).toEqual(['cong']);
       else expect(bad, e.id).toEqual([]);
     }
   });
@@ -41,6 +42,15 @@ describe('chapter 21: equality', () => {
     expect(typeOf(src('eq-refl-bad'), 'twoTwoFive')).toContain('which computes to Eq Nat 4 5');
     // Eq is for values: Type is not a Type
     expect(typeOf(`${src('eq-refl')}\nlet natNat : Eq Type Nat Nat = refl Type Nat`, 'natNat')).toMatch(/^error/);
+  });
+
+  it('cong, step by step: motive, base case, J', () => {
+    const s = src('eq-cong-steps');
+    expect(typeOf(s, 'base')).toBe('P x (refl A x)');
+    expect(typeOf(s, 'cong')).toBe('(y : A) → (e : Eq A x y) → P y e');
+    expect(run(s)!.final).toBe('refl B (f x)');
+    expect(run(s)!.rules).toContain('ι');
+    expect(typeOf(src('eq-cong-bad'), 'cong')).toBe('error: refl B (f y) has type Eq B (f y) (f y), but it should have type P x (refl A x) (which computes to Eq B (f x) (f x))');
   });
 
   it('J computes on refl, and transport rewrites types with proofs', () => {

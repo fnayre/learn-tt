@@ -43,7 +43,7 @@ const RULE_NAMES: Partial<Record<DTerm['tag'], string>> = {
 export function headOf(t: DTerm): string {
   switch (t.tag) {
     case 'Var': return `the variable ${t.name}`;
-    case 'Sort': case 'Base': return t.tag === 'Sort' ? t.sort : t.name;
+    case 'Sort': case 'Base': return t.tag === 'Sort' ? (t.level ? `Type${t.level}` : t.sort) : t.name;
     case 'Pi': return 'a Π type';
     case 'Sigma': return 'a Σ type';
     case 'Lam': return 'a λ';
@@ -222,7 +222,7 @@ export type Elim =
   | { tag: 'EElim'; info: ConstInfo; args: Value[] };
 
 export type Value =
-  | { tag: 'VSort'; sort: 'Type' | 'Kind' }
+  | { tag: 'VSort'; sort: 'Type' | 'Kind'; level?: number }
   | { tag: 'VBase'; name: BaseName }
   | { tag: 'VPi' | 'VSigma'; name: string; dom: Value; cod: Closure }
   | { tag: 'VLam'; name: string; body: Closure }
@@ -275,7 +275,8 @@ export class Evaluator {
         if (!g) { this.tick(); g = this.eval(d); this.globals.set(t.name, g); }
         return g;
       }
-      case 'Sort': return { tag: 'VSort', sort: t.sort };
+      case 'Sort': return t.level ? { tag: 'VSort', sort: t.sort, level: t.level } : { tag: 'VSort', sort: t.sort };
+      case 'Hole': throw new NormalizeError('a hole has no value: fill it in first');
       case 'Base': return { tag: 'VBase', name: t.name };
       case 'Pi': case 'Sigma':
         return { tag: t.tag === 'Pi' ? 'VPi' : 'VSigma', name: t.name, dom: this.eval(t.dom, env), cod: { env, names: [t.name], body: t.cod } };
@@ -375,7 +376,7 @@ export function readBack(ev: Evaluator, v: Value, scope: Set<string>): DTerm {
     return f(body, xs);
   };
   switch (v.tag) {
-    case 'VSort': return { tag: 'Sort', sort: v.sort };
+    case 'VSort': return v.level ? { tag: 'Sort', sort: v.sort, level: v.level } : { tag: 'Sort', sort: v.sort };
     case 'VBase': return { tag: 'Base', name: v.name };
     case 'VPi': case 'VSigma': {
       const dom = readBack(ev, v.dom, scope);
@@ -431,7 +432,7 @@ export function valuesEqual(ev: Evaluator, a: Value, b: Value, scope: Set<string
       return eq(ev.fst(a), ev.fst(b)) && eq(ev.snd(a), ev.snd(b));
     }
     switch (a.tag) {
-      case 'VSort': return b.tag === 'VSort' && a.sort === b.sort;
+      case 'VSort': return b.tag === 'VSort' && a.sort === b.sort && (a.level ?? 0) === (b.level ?? 0);
       case 'VBase': return b.tag === 'VBase' && a.name === b.name;
       case 'VZero': case 'VTrue': case 'VFalse': case 'VUnit': return a.tag === b.tag;
       case 'VSucc': return b.tag === 'VSucc' && eq(a.arg, b.arg);
@@ -500,7 +501,7 @@ function pv(v: Value, prec: number): string {
     return used.length ? `${body} [${used.map((x) => `${x} ↦ ${pv(c.env.get(x)!, 0)}`).join(', ')}]` : body;
   };
   switch (v.tag) {
-    case 'VSort': return v.sort;
+    case 'VSort': return v.level ? `Type${v.level}` : v.sort;
     case 'VBase': return v.name;
     case 'VZero': return '0';
     case 'VTrue': return 'true';

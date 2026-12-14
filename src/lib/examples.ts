@@ -1268,6 +1268,18 @@ const PLUS_ZERO = `let plusZero (n : Nat) : Eq Nat (plus n 0) n =
   ind (\\n. Eq Nat (plus n 0) n) (refl Nat 0)
     (\\k r. cong Nat Nat (\\m. succ m) (plus k 0) k r) n`;
 
+const IND_X = `let ind (P : Nat -> Type) (z : P 0) (s : (k : Nat) -> P k -> P (succ k)) (n : Nat) : P n =
+  natrec n of 0 => z | succ k, r => s k r`;
+// chapter 22: the lemmas of chapter 21, with implicit arguments, and J's motive found by unification
+const IMP_SYM = `let sym {A : Type} {x y : A} (e : Eq A x y) : Eq A y x =
+  elimEq _ _ _ (refl _ _) _ e`;
+const IMP_TRANS = `let trans {A : Type} {x y z : A} (p : Eq A x y) (q : Eq A y z) : Eq A x z =
+  elimEq _ _ _ p _ q`;
+const IMP_CONG = `let cong {A B : Type} {x y : A} (f : A -> B) (e : Eq A x y) : Eq B (f x) (f y) =
+  elimEq _ _ _ (refl _ _) _ e`;
+const IMP_TRANSPORT = `let transport {A : Type} {x y : A} (P : A -> Type) (e : Eq A x y) (p : P x) : P y =
+  elimEq _ _ _ p _ e`;
+
 export const DEP_EXAMPLES: DepExample[] = [
   // ---------- chapter 16: λΠ ----------
   dex('pi-answer', 'A type computed from a value', `
@@ -1987,6 +1999,42 @@ let plusZero (n : Nat) : Eq Nat (plus n 0) n = refl Nat n
 -- 2 + 2 is not 5: no proof by refl, and no other constructor.
 let twoTwoFive : Eq Nat (plus 2 2) 5 = refl Nat 4
 `),
+  coc('eq-cong-steps', 'cong, step by step', `
+${EQ_DECL}
+
+-- Fixed names, so that each step can be its own line.
+postulate A : Type
+postulate B : Type
+postulate f : A -> B
+postulate x : A
+
+-- Step 1. The goal is Eq B (f x) (f y). Make y (and the proof e) the
+-- inputs: that's the motive.
+let P (y : A) (e : Eq A x y) : Type = Eq B (f x) (f y)
+
+-- Step 2. The base case: the motive at y := x, e := refl A x.
+-- P x (refl A x) computes to Eq B (f x) (f x), and refl proves that.
+let base : P x (refl A x) = refl B (f x)
+
+-- Step 3. J turns the base case into a proof for any y and e.
+let cong (y : A) (e : Eq A x y) : P y e = elimEq A x P base y e
+
+-- When e really is refl, J computes: the result is the base case.
+cong x (refl A x)
+`),
+  coc('eq-cong-bad', 'A wrong base case', `
+${EQ_DECL}
+
+postulate A : Type
+postulate B : Type
+postulate f : A -> B
+postulate x : A
+
+let P (y : A) (e : Eq A x y) : Type = Eq B (f x) (f y)
+
+-- The base case is checked at y := x, so it can't mention y.
+let cong (y : A) (e : Eq A x y) : P y e = elimEq A x P (refl B (f y)) y e
+`),
   coc('eq-j', 'J: what equality can do', `
 ${EQ_DECL}
 
@@ -2121,6 +2169,235 @@ let idEq : Eq (Nat -> Nat) (\\n. n) (\\n. n) =
 
 -- J only computes on refl, and funext is not refl: this is stuck.
 transport (Nat -> Nat) (\\f. Nat) (\\n. n) (\\n. n) idEq 5
+`),
+
+  // ---------- chapter 22: a tiny proof assistant ----------
+  coc('pa-goal-1', 'Step 1: the statement', `
+${EQ_DECL}
+
+${PLUS}
+
+${J_CONG}
+
+${IND_X}
+
+-- Step 1: state the theorem, and leave the whole proof as a goal, ?.
+-- The Goals tab says what it needs.
+let plusZero (n : Nat) : Eq Nat (plus n 0) n = ?
+`),
+  coc('pa-goal-2', 'Step 2: induction', `
+${EQ_DECL}
+
+${PLUS}
+
+${J_CONG}
+
+${IND_X}
+
+-- Step 2: by induction on n. ind takes the motive, then a proof for 0
+-- and one for succ k: two new goals.
+let plusZero (n : Nat) : Eq Nat (plus n 0) n =
+  ind (\\x. Eq Nat (plus x 0) x) ?zero ?succ n
+`),
+  coc('pa-goal-3', 'Step 3: the two cases', `
+${EQ_DECL}
+
+${PLUS}
+
+${J_CONG}
+
+${IND_X}
+
+-- Step 3: the zero case computes to Eq Nat 0 0, so refl proves it.
+-- The succ case is a function of k and r: a λ, with a goal for its body.
+let plusZero (n : Nat) : Eq Nat (plus n 0) n =
+  ind (\\x. Eq Nat (plus x 0) x) (refl Nat 0) (\\k r. ?step) n
+`),
+  coc('pa-goal-4', 'Step 4: done', `
+${EQ_DECL}
+
+${PLUS}
+
+${J_CONG}
+
+${IND_X}
+
+-- Step 4: the goal is r with succ on both sides: cong. No goals left.
+let plusZero (n : Nat) : Eq Nat (plus n 0) n =
+  ind (\\x. Eq Nat (plus x 0) x) (refl Nat 0)
+    (\\k r. cong Nat Nat (\\m. succ m) (plus k 0) k r) n
+
+-- A finished proof computes.
+plusZero 2
+`),
+  coc('pa-holes', 'Unknowns, found by unification', `
+${EQ_DECL}
+
+${PLUS}
+
+-- Each _ is an unknown, ?1, ?2…, that the checker finds by unification.
+let twoTwo : Eq Nat (plus 2 2) 4 = refl _ _
+let zeroPlus (n : Nat) : Eq Nat (plus 0 n) n = refl _ _
+
+-- A _ can be in a type, too.
+let three : Eq _ 3 3 = refl Nat 3
+`),
+  coc('pa-holes-bad', 'Unknowns that can’t be found', `
+${EQ_DECL}
+
+${PLUS}
+
+-- No solution: refl ?1 ?2 has the same thing on both sides, and plus 2 2
+-- computes to 4, not 5.
+let twoTwoFive : Eq Nat (plus 2 2) 5 = refl _ _
+
+-- Every solution works: nothing says what ?1 and ?2 are.
+let mystery = refl _ _
+`),
+  coc('pa-implicit', 'Implicit arguments', `
+${EQ_DECL}
+
+${PLUS}
+
+${IND_X}
+
+-- {A B : Type} {x y : A}: implicit parameters. Callers leave them out,
+-- and the checker inserts an unknown for each.
+let cong {A B : Type} {x y : A} (f : A -> B) (e : Eq A x y) : Eq B (f x) (f y) =
+  elimEq A x (\\y e. Eq B (f x) (f y)) (refl B (f x)) y e
+
+-- cong (\\m. succ m) r: two arguments instead of six.
+let plusZero (n : Nat) : Eq Nat (plus n 0) n =
+  ind (\\x. Eq Nat (plus x 0) x) (refl Nat 0) (\\k r. cong (\\m. succ m) r) n
+
+-- An implicit argument can still be given, in braces.
+let congSucc (m n : Nat) (e : Eq Nat m n) : Eq Nat (succ m) (succ n) =
+  cong {Nat} {Nat} (\\x. succ x) e
+
+plusZero 2
+`),
+  coc('pa-motive', 'Finding the motive', `
+${EQ_DECL}
+
+-- The parameters, the motive and the index of J, all left to
+-- unification: ?P y e ≡ the goal gives ?P := λy e. the goal.
+${IMP_SYM}
+
+${IMP_TRANS}
+
+${IMP_CONG}
+
+${IMP_TRANSPORT}
+
+-- sym, on refl, computes as before.
+sym (refl Nat 4)
+`),
+  coc('pa-motive-use', 'Rewriting, with less to write', `
+${EQ_DECL}
+
+${PLUS}
+
+${IND_X}
+
+${IMP_CONG}
+
+${IMP_TRANSPORT}
+
+let plusZero (n : Nat) : Eq Nat (plus n 0) n =
+  ind (\\x. Eq Nat (plus x 0) x) (refl _ _) (\\k r. cong (\\m. succ m) r) n
+
+-- Chapter 21's two examples. transport keeps P explicit: it's the one
+-- argument that says what to rewrite.
+postulate P : Nat -> Type
+let use (n : Nat) (x : P (plus n 0)) : P n = transport P (plusZero n) x
+
+${VEC_DECL}
+
+let append {A : Type} {m n : Nat} (xs : Vec A m) (ys : Vec A n) : Vec A (plus m n) =
+  elimVec _ (\\m xs. Vec A (plus m n)) ys (\\k x xs r. vcons _ _ x r) _ xs
+
+let appendNil {A : Type} {n : Nat} (xs : Vec A n) : Vec A n =
+  transport (\\m. Vec A m) (plusZero n) (append xs (vnil A))
+
+appendNil (vcons Nat 1 7 (vcons Nat 0 8 (vnil Nat)))
+`),
+  coc('pa-motive-bad', 'When the motive is not what you meant', `
+${EQ_DECL}
+
+${PLUS}
+
+-- The goal mentions n twice, and unification abstracts both: the motive
+-- it finds is λn e. Eq Nat n (plus n 0), and the base case doesn't fit.
+let flip (n : Nat) (e : Eq Nat (plus n 0) n) : Eq Nat n (plus n 0) =
+  elimEq _ _ _ (refl _ _) _ e
+
+-- The index is 1, not a variable: ?P 1 e ≡ Eq Nat 1 1 has many solutions.
+let one (e : Eq Nat 1 1) : Eq Nat 1 1 =
+  elimEq _ _ _ (refl _ _) _ e
+`),
+  dex('pa-universes', 'A tower of universes', `
+-- Type is a type, one universe up; and so on, forever.
+let T0 : Type1 = Type
+let T1 : Type2 = Type1
+
+-- Cumulativity: a type of Type is also a type of Type1.
+let N : Type1 = Nat
+
+-- Equality for anything in Type1: values, and types too.
+data Eq (A : Type1) (x : A) : (y : A) -> Type1 where
+  | refl : Eq A x x
+
+let natNat : Eq Type Nat Nat = refl Type Nat
+let twoTwo : Eq Nat 2 2 = refl Nat 2
+
+-- Transport along an equation between two types: from A to B.
+let coe (A B : Type) (e : Eq Type A B) (a : A) : B =
+  elimEq Type A (\\Y e. Y) a B e
+
+coe Nat Nat natNat 3
+`, 'CCω'),
+  dex('pa-universes-bad', 'What universes forbid', `
+-- Type is not a Type: there is no type of all types, so Girard's
+-- paradox can't be written.
+let U : Type = Type
+
+-- A type in Type can't store a Type: Box would be a type of all types.
+data Box : Type where
+  | box : Type -> Box
+
+-- One universe up, it can: Box1 is not in Type, so it is not among
+-- the types it stores.
+data Box1 : Type1 where
+  | box1 : Type -> Box1
+`, 'CCω'),
+  coc('pa-lists', 'Theorems about lists', `
+${EQ_DECL}
+
+${PLUS}
+
+${IMP_CONG}
+
+${LIST_DECL}
+
+let append {A : Type} (xs ys : List A) : List A =
+  elimList _ (\\_. List A) ys (\\x xs r. cons _ x r) xs
+
+let length {A : Type} (xs : List A) : Nat =
+  elimList _ (\\_. Nat) 0 (\\x xs r. succ r) xs
+
+-- By induction on xs: the motive comes from the goal, as for J.
+let appendNil {A : Type} (xs : List A) : Eq (List A) (append xs (nil A)) xs =
+  elimList _ _ (refl _ _) (\\x xs r. cong (cons A x) r) xs
+
+let appendAssoc {A : Type} (xs ys zs : List A)
+  : Eq (List A) (append (append xs ys) zs) (append xs (append ys zs)) =
+  elimList _ _ (refl _ _) (\\x xs r. cong (cons A x) r) xs
+
+let lengthAppend {A : Type} (xs ys : List A)
+  : Eq Nat (length (append xs ys)) (plus (length xs) (length ys)) =
+  elimList _ _ ?nil ?cons xs
+
+length (append (cons Nat 1 (nil Nat)) (cons Nat 2 (nil Nat)))
 `),
 ];
 

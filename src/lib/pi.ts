@@ -41,18 +41,29 @@
 import { ParseError } from './parser';
 import { type EqNode, convert } from './nbe';
 import { constArity, elimType, iotaStep, motiveType, positivity, spineOf } from './inductive';
+import { type Meta, Metas } from './elab';
 
 export type BaseName = 'Nat' | 'Bool' | 'Unit' | 'Empty';
 
 export type DTerm =
   | { tag: 'Var'; name: string }
-  | { tag: 'Sort'; sort: 'Type' | 'Kind' }
-  /** (x : dom) → cod; x is bound in cod. A non-dependent arrow binds a variable that does not occur. */
-  | { tag: 'Pi'; name: string; dom: DTerm; cod: DTerm }
+  /** Type, Kind; with universes (chapter 22), Type1, Type2… (level 0 is Type). */
+  | { tag: 'Sort'; sort: 'Type' | 'Kind'; level?: number }
+  /**
+   * (x : dom) → cod; x is bound in cod. A non-dependent arrow binds a variable that does not occur.
+   * {x : dom} → cod is an implicit Π (chapter 22): its argument is left out, and found by unification.
+   */
+  | { tag: 'Pi'; name: string; dom: DTerm; cod: DTerm; implicit?: true }
   /** (x : dom) × cod; x is bound in cod. */
   | { tag: 'Sigma'; name: string; dom: DTerm; cod: DTerm }
-  | { tag: 'Lam'; name: string; ann: DTerm | null; body: DTerm }
-  | { tag: 'App'; fn: DTerm; arg: DTerm }
+  | { tag: 'Lam'; name: string; ann: DTerm | null; body: DTerm; implicit?: true }
+  /** f a; f {a} passes an implicit argument explicitly (chapter 22). */
+  | { tag: 'App'; fn: DTerm; arg: DTerm; implicit?: true }
+  /**
+   * A hole (chapter 22): _ asks the checker to find the term by unification; ? or ?name is a goal,
+   * a part of a proof still to write, whose type and context the checker reports.
+   */
+  | { tag: 'Hole'; goal: boolean; name: string | null }
   | { tag: 'Pair'; fst: DTerm; snd: DTerm }
   | { tag: 'Fst'; arg: DTerm }
   | { tag: 'Snd'; arg: DTerm }
@@ -143,7 +154,7 @@ export function children(t: DTerm): { key: string; term: DTerm; binds: string[] 
 }
 
 /** Replace the children of a term (in the order `children` lists them). */
-function withChildren(t: DTerm, kids: DTerm[]): DTerm {
+export function withChildren(t: DTerm, kids: DTerm[]): DTerm {
   const r: Record<string, unknown> = { ...t };
   children(t).forEach((c, i) => { r[c.key] = kids[i]; });
   return r as DTerm;
@@ -191,7 +202,7 @@ export function substMany(t: DTerm, m: ReadonlyMap<string, DTerm>): DTerm {
 }
 
 /** Replace the children of a term and the names of the variables it binds. */
-function withChildrenAndBinders(t: DTerm, kids: { term: DTerm; binds: string[] }[]): DTerm {
+export function withChildrenAndBinders(t: DTerm, kids: { term: DTerm; binds: string[] }[]): DTerm {
   const r = withChildren(t, kids.map((k) => k.term)) as DTerm & Record<string, unknown>;
   const binds = kids.flatMap((k) => k.binds);
   if (t.tag === 'Pi' || t.tag === 'Sigma' || t.tag === 'Lam') r.name = binds[0];
@@ -231,8 +242,9 @@ function aeq(a: DTerm, b: DTerm, ea: Map<string, number>, eb: Map<string, number
     return i === undefined && j === undefined ? a.name === b.name : i === j;
   }
   if (a.tag !== b.tag) return false;
-  if (a.tag === 'Sort') return a.sort === (b as typeof a).sort;
+  if (a.tag === 'Sort') return a.sort === (b as typeof a).sort && (a.level ?? 0) === ((b as typeof a).level ?? 0);
   if (a.tag === 'Base' || a.tag === 'Const') return a.name === (b as typeof a).name;
+  if (a.tag === 'Hole') return a.goal === (b as typeof a).goal && a.name === (b as typeof a).name;
   const ka = children(a).filter((c) => c.key !== 'ann'), kb = children(b).filter((c) => c.key !== 'ann');
   if (ka.length !== kb.length) return false;
   return ka.every((c, i) => {
@@ -401,6 +413,8 @@ export function subtermAt(t: DTerm, path: Path): DTerm {
 /** A definition with parameters, seen as a pattern: its body, normalized, with the parameters free. */
 export interface FoldPattern {
   name: string; params: string[]; body: DTerm;
+  /** Which parameters are implicit (chapter 22): folded back as f {a}. */
+  implicit?: boolean[];
   /** The definitions the body mentions. */
   free: string[];
 }
@@ -414,9 +428,9 @@ export function foldPatterns(defs: { name: string; term: DTerm; type: DTerm | nu
   const env = new Map<string, DTerm>();
   for (const d of defs) {
     env.set(d.name, d.term);
-    const params: string[] = [];
+    const params: string[] = [], implicit: boolean[] = [];
     let body = d.term;
-    while (body.tag === 'Lam') { params.push(body.name); body = body.body; }
+    while (body.tag === 'Lam') { params.push(body.name); implicit.push(!!body.implicit); body = body.body; }
     if (new Set(params).size !== params.length) continue;
     const isType = d.type?.tag === 'Sort';
     if (!params.length && !isType) continue;
@@ -430,7 +444,7 @@ export function foldPatterns(defs: { name: string; term: DTerm; type: DTerm | nu
     const fv = freeVars(nf);
     if (!params.every((p) => fv.has(p))) continue;
     const body2 = fold(nf, pats, new Set(params));
-    pats.push({ name: d.name, params, body: body2, free: [...freeVars(body2)].filter((x) => !params.includes(x)) });
+    pats.push({ name: d.name, params, body: body2, free: [...freeVars(body2)].filter((x) => !params.includes(x)), ...(implicit.some(Boolean) ? { implicit } : {}) });
   }
   return pats;
 }
@@ -447,7 +461,8 @@ export function fold(t: DTerm, pats: readonly FoldPattern[], bound: ReadonlySet<
     const p = pats[i];
     if (bound.has(p.name) || p.free.some((x) => bound.has(x))) continue;
     const sub = new Map<string, DTerm>();
-    if (matchPat(p.body, t2, new Set(p.params), sub, new Map(), new Map(), 0)) return dapp(dv(p.name), ...p.params.map((x) => sub.get(x)!));
+    if (matchPat(p.body, t2, new Set(p.params), sub, new Map(), new Map(), 0))
+      return p.params.reduce<DTerm>((f, x, i) => ({ tag: 'App', fn: f, arg: sub.get(x)!, ...(p.implicit?.[i] ? { implicit: true } : {}) }), dv(p.name));
   }
   return t2;
 }
@@ -493,9 +508,35 @@ function matchPat(p: DTerm, t: DTerm, params: ReadonlySet<string>, sub: Map<stri
 
 const MARK_START = '\u0001', MARK_END = '\u0002';
 
-/** Print a term with as few parentheses as possible. */
-export function printD(t: DTerm, opts: { ascii?: boolean } = {}): string {
-  return pr(t, 0, opts.ascii ?? false, null, []);
+/** Leave out the implicit arguments f {a} (chapter 22), as the program wrote them: set while printing. */
+let hidingImplicits = false;
+function hiding<T>(hide: boolean | undefined, f: () => T): T {
+  const old = hidingImplicits;
+  hidingImplicits = !!hide;
+  try { return f(); } finally { hidingImplicits = old; }
+}
+
+/** Print a term with as few parentheses as possible; `implicits: false` leaves out the implicit arguments (chapter 22). */
+export function printD(t: DTerm, opts: { ascii?: boolean; implicits?: boolean } = {}): string {
+  return hiding(opts.implicits === false, () => pr(t, 0, opts.ascii ?? false, null, []));
+}
+
+/**
+ * The arrow chain of a type, one piece per binder and the final codomain last, so that a long Π
+ * type can be shown one binder per line. Joined with " → ", the pieces are printD(t).
+ */
+export function printPiChain(t: DTerm, opts: { ascii?: boolean; implicits?: boolean } = {}): string[] {
+  return hiding(opts.implicits === false, () => piChain(t, opts));
+}
+function piChain(t: DTerm, opts: { ascii?: boolean }): string[] {
+  const ascii = opts.ascii ?? false, parts: string[] = [];
+  let cur = t;
+  while (cur.tag === 'Pi') {
+    parts.push(cur.implicit ? `{${cur.name} : ${pr(cur.dom, 0, ascii, null, [])}}` : occurs(cur.name, cur.cod) ? `(${cur.name} : ${pr(cur.dom, 0, ascii, null, [])})` : pr(cur.dom, 2, ascii, null, []));
+    cur = cur.cod;
+  }
+  parts.push(pr(cur, parts.length ? 1 : 0, ascii, null, []));
+  return parts;
 }
 
 /** Print a term, and say where the subterm at `mark` is in the text. */
@@ -518,7 +559,8 @@ function pr1(t: DTerm, prec: number, ascii: boolean, mark: Path | null, path: Pa
   const arrow = ascii ? '->' : '→', times = ascii ? '*' : '×', lam = ascii ? '\\' : 'λ', darrow = ascii ? '=>' : '⇒';
   switch (t.tag) {
     case 'Var': case 'Const': return t.name;
-    case 'Sort': return t.sort;
+    case 'Sort': return t.level ? `Type${t.level}` : t.sort;
+    case 'Hole': return t.goal ? `?${t.name ?? ''}` : '_';
     case 'Base': return t.name;
     case 'Zero': return '0';
     case 'True': return 'true';
@@ -530,7 +572,9 @@ function pr1(t: DTerm, prec: number, ascii: boolean, mark: Path | null, path: Pa
     }
     case 'Fst': case 'Snd': case 'Absurd':
       return paren(`${t.tag.toLowerCase()} ${sub('arg', t.arg, 4)}`, 3);
-    case 'App': return paren(`${sub('fn', t.fn, 3)} ${sub('arg', t.arg, 4)}`, 3);
+    case 'App':
+      if (t.implicit && hidingImplicits) return sub('fn', t.fn, prec);
+      return paren(`${sub('fn', t.fn, 3)} ${t.implicit ? `{${sub('arg', t.arg, 0)}}` : sub('arg', t.arg, 4)}`, 3);
     case 'Pair': {
       // (a, (b, c)) is printed (a, b, c)
       const parts: string[] = [];
@@ -545,6 +589,7 @@ function pr1(t: DTerm, prec: number, ascii: boolean, mark: Path | null, path: Pa
     }
     case 'Ann': return `(${sub('term', t.term, 0)} : ${sub('type', t.type, 0)})`;
     case 'Pi':
+      if (t.implicit) return paren(`{${t.name} : ${sub('dom', t.dom, 0)}} ${arrow} ${sub('cod', t.cod, 1)}`, 1);
       if (occurs(t.name, t.cod)) return paren(`(${t.name} : ${sub('dom', t.dom, 0)}) ${arrow} ${sub('cod', t.cod, 1)}`, 1);
       return paren(`${sub('dom', t.dom, 2)} ${arrow} ${sub('cod', t.cod, 1)}`, 1);
     case 'Sigma':
@@ -552,11 +597,12 @@ function pr1(t: DTerm, prec: number, ascii: boolean, mark: Path | null, path: Pa
       return paren(`${sub('dom', t.dom, 3)} ${times} ${sub('cod', t.cod, 2)}`, 2);
     case 'Lam': {
       // λx y. t for nested λs without annotations
+      if (t.implicit) return paren(`${lam}{${t.name}${t.ann ? ` : ${sub('ann', t.ann, 0)}` : ''}}. ${sub('body', t.body, 0)}`, 0);
       if (t.ann) return paren(`${lam}${t.name}:${sub('ann', t.ann, 1)}. ${sub('body', t.body, 0)}`, 0);
       const names = [t.name];
       let body: DTerm = t.body, p: Path = [...path, 'body'];
       const marked = (q: Path) => mark && mark.length === q.length && mark.every((k, i) => k === q[i]);
-      while (body.tag === 'Lam' && !body.ann && !marked(p)) { names.push(body.name); body = body.body; p = [...p, 'body']; }
+      while (body.tag === 'Lam' && !body.ann && !body.implicit && !marked(p)) { names.push(body.name); body = body.body; p = [...p, 'body']; }
       return paren(`${lam}${names.join(' ')}. ${pr(body, 0, ascii, mark, p)}`, 0);
     }
     case 'If': return paren(`if ${sub('cond', t.cond, 0)} then ${sub('then', t.then, 0)} else ${sub('else', t.else, 0)}`, 0);
@@ -567,7 +613,7 @@ function pr1(t: DTerm, prec: number, ascii: boolean, mark: Path | null, path: Pa
 
 // ---------- parsing ----------
 
-type TokKind = 'ident' | 'num' | 'kw' | 'sym' | 'eof';
+type TokKind = 'ident' | 'num' | 'kw' | 'sym' | 'hole' | 'eof';
 interface Token { kind: TokKind; text: string; line: number; col: number }
 
 export const PI_KEYWORDS: ReadonlySet<string> = new Set(['let', 'postulate', 'Type', 'Nat', 'Bool', 'Unit', 'Empty', 'succ', 'true', 'false', 'if', 'then', 'else',
@@ -589,15 +635,25 @@ function tokenize(src: string): Token[] {
       if (num) { tok('num', num[0]); continue; }
       if (s.startsWith('->', i)) { tok('sym', '->'); continue; }
       if (s.startsWith('=>', i)) { tok('sym', '=>'); continue; }
+      if (c === '?') {
+        // a goal: ? or ?name (chapter 22)
+        const g = /^\?([A-Za-z][A-Za-z0-9_']*)?/.exec(s.slice(i))!;
+        tok('hole', g[0]);
+        continue;
+      }
       if (c === '∀') { tok('kw', 'forall', 1); continue; }
       if (c === '∃') { tok('kw', 'exists', 1); continue; }
       if (SYMS[c]) { tok('sym', SYMS[c], 1); continue; }
-      if ('\\.():=,*|'.includes(c)) { tok('sym', c); continue; }
+      if ('\\.():=,*|{}'.includes(c)) { tok('sym', c); continue; }
       throw new ParseError(`unexpected character '${c}'`, ln + 1, i);
     }
   }
   return toks;
 }
+
+/** A binder of a Π, a λ or a definition's parameters; implicit for {x : A} (chapter 22). */
+interface Binder { name: string; type: DTerm; implicit?: true }
+const piOf = (x: Binder, cod: DTerm): DTerm => x.implicit ? { tag: 'Pi', name: x.name, dom: x.type, cod, implicit: true } : pi(x.name, x.type, cod);
 
 const describe = (t: Token) => t.kind === 'eof' ? 'the end of the input' : `'${t.text}'`;
 const ATOM_START = new Set(['(', 'Type', 'Nat', 'Bool', 'Unit', 'Empty', 'true', 'false', 'unit']);
@@ -638,26 +694,26 @@ class DParser {
     return this.arrow();
   }
 
-  /** Groups of binders (x y : A) (z : B) … */
-  groups(): { name: string; type: DTerm }[] {
-    const out: { name: string; type: DTerm }[] = [];
-    while (this.is('(') && this.peek(1).kind === 'ident') {
+  /** Groups of binders (x y : A) (z : B) …, and implicit ones {A : Type} (chapter 22). */
+  groups(): Binder[] {
+    const out: Binder[] = [];
+    while ((this.is('(') || this.is('{')) && this.peek(1).kind === 'ident') {
       let j = 1;
       while (this.peek(j).kind === 'ident') j++;
       if (!this.is(':', j)) break;
-      this.next();
+      const implicit = this.next().text === '{';
       const names: string[] = [];
       while (this.peek().kind === 'ident') names.push(this.next().text);
       this.expect(':');
       const type = this.term();
-      this.expect(')');
-      for (const name of names) out.push({ name, type });
+      this.expect(implicit ? '}' : ')');
+      for (const name of names) out.push(implicit ? { name, type, implicit } : { name, type });
     }
     return out;
   }
 
   /** Binder groups followed by one of `follow`, or null (and nothing consumed). */
-  tryGroups(follow: string): { name: string; type: DTerm }[] | null {
+  tryGroups(follow: string): Binder[] | null {
     const save = this.i;
     try {
       const g = this.groups();
@@ -674,7 +730,7 @@ class DParser {
     if (g) {
       this.next();
       const cod = this.term();
-      return g.reduceRight((b, { name, type }) => pi(name, type, b), cod);
+      return g.reduceRight((b, x) => piOf(x, b), cod);
     }
     const left = this.product();
     if (this.is('->')) { this.next(); return pi('_', left, this.term()); }
@@ -683,6 +739,7 @@ class DParser {
 
   product(): DTerm {
     const g = this.tryGroups('*');
+    if (g?.some((x) => x.implicit)) this.fail('a Σ type has no implicit components');
     if (g) {
       this.next();
       const cod = this.product();
@@ -695,7 +752,7 @@ class DParser {
 
   startsAtom(): boolean {
     const t = this.peek();
-    return t.kind === 'ident' || t.kind === 'num' || ((t.kind === 'kw' || t.kind === 'sym') && ATOM_START.has(t.text));
+    return t.kind === 'ident' || t.kind === 'num' || t.kind === 'hole' || ((t.kind === 'kw' || t.kind === 'sym') && ATOM_START.has(t.text));
   }
 
   application(): DTerm {
@@ -710,13 +767,28 @@ class DParser {
       if (!this.startsAtom()) this.fail(`expected a term, found ${describe(this.peek())}`);
       t = this.atom();
     }
-    while (this.startsAtom()) t = { tag: 'App', fn: t, arg: this.atom() };
-    return t;
+    for (;;) {
+      if (this.is('{')) {
+        // an implicit argument, given explicitly (chapter 22)
+        this.next();
+        const arg = this.term();
+        this.expect('}');
+        t = { tag: 'App', fn: t, arg, implicit: true };
+      } else if (this.startsAtom()) t = { tag: 'App', fn: t, arg: this.atom() };
+      else return t;
+    }
   }
 
   atom(): DTerm {
     const t = this.next();
-    if (t.kind === 'ident') return dv(t.text);
+    if (t.kind === 'ident') {
+      if (t.text === '_') return { tag: 'Hole', goal: false, name: null };
+      // universes (chapter 22): Type1, Type2, …
+      const u = /^Type([1-9][0-9]*)$/.exec(t.text);
+      if (u) return { tag: 'Sort', sort: 'Type', level: Number(u[1]) };
+      return dv(t.text);
+    }
+    if (t.kind === 'hole') return { tag: 'Hole', goal: true, name: t.text.length > 1 ? t.text.slice(1) : null };
     if (t.kind === 'num') return numeral(Number(t.text));
     switch (t.text) {
       case 'Type': return TYPE;
@@ -743,8 +815,19 @@ class DParser {
 
   lambda(): DTerm {
     this.next();
-    const binders: { name: string; type: DTerm | null }[] = [];
-    if (this.is('(')) {
+    const binders: { name: string; type: DTerm | null; implicit?: true }[] = [];
+    // \{x}. t, an implicit function with its type left to checking (chapter 22), as the Elaborate tab prints it
+    while (this.is('{') && this.peek(1).kind === 'ident' && (this.is('}', 2) || (this.peek(2).kind === 'ident' && !this.is(':', 2)))) {
+      this.next();
+      while (this.peek().kind === 'ident') binders.push({ name: this.next().text, type: null, implicit: true });
+      this.expect('}');
+    }
+    if (binders.length && this.is('.')) {
+      this.next();
+      const body = this.term();
+      return binders.reduceRight<DTerm>((b, { name, type, implicit }) => ({ tag: 'Lam', name, ann: type, body: b, ...(implicit ? { implicit } : {}) }), body);
+    }
+    if (this.is('(') || this.is('{')) {
       binders.push(...this.groups());
       if (!binders.length) this.fail("expected parameters (x : A)");
     } else {
@@ -757,12 +840,12 @@ class DParser {
     }
     this.expect('.', "'.' after the parameters");
     const body = this.term();
-    return binders.reduceRight<DTerm>((b, { name, type }) => ({ tag: 'Lam', name, ann: type, body: b }), body);
+    return binders.reduceRight<DTerm>((b, { name, type, implicit }) => ({ tag: 'Lam', name, ann: type, body: b, ...(implicit ? { implicit } : {}) }), body);
   }
 
   quantifier(): DTerm {
     const all = this.next().text === 'forall';
-    let bs: { name: string; type: DTerm }[];
+    let bs: Binder[];
     if (this.is('(')) bs = this.groups();
     else {
       const names: string[] = [];
@@ -932,6 +1015,7 @@ export function parsePi(src: string): DProgram {
       if (unsafe) p.expect('data', "'data' after unsafe");
       const name = p.ident('the name of the type');
       const params = p.groups();
+      if (params.some((x) => x.implicit)) throw new ParseError('the parameters of a data declaration are explicit: write (x : A)', first.line, first.col);
       const sig = parseData(p, name, params, unsafe, first.line, consts);
       for (const n of [name, ...sig.cons.map((c) => c.name), sig.elim]) declare(n);
       consts.set(name, { kind: 'type', data: sig });
@@ -950,8 +1034,8 @@ export function parsePi(src: string): DProgram {
       done();
       declare(name);
       // let f (x : A) : B = t  is  let f : (x : A) -> B = \x. t; without B, the λs keep their annotations
-      const term = params.reduceRight<DTerm>((b, { name, type: A }) => ({ tag: 'Lam', name, ann: type ? null : A, body: b }), body);
-      const full = type && params.reduceRight((b, { name, type: A }) => pi(name, A, b), type);
+      const term = params.reduceRight<DTerm>((b, { name, type: A, implicit }) => ({ tag: 'Lam', name, ann: type ? null : A, body: b, ...(implicit ? { implicit } : {}) }), body);
+      const full = type && params.reduceRight((b, x) => piOf(x, b), type);
       items.push({ kind: 'def', name, type: res(full), term: res(term), line: first.line });
     } else {
       if (k !== groups.length - 1) throw new ParseError('only the last item of a program can be an expression (did you forget to indent a line, or to write let?)', first.line, first.col);
@@ -1018,6 +1102,10 @@ export interface Conv {
   item?: number;
   /** How the conversion algorithm decided found ≡ expected (chapter 19); not set for `shape`. */
   eq?: EqNode;
+  /** Chapter 22: decided by unification, which solved unknowns (or put the equation aside, `postponed`). */
+  unify?: 'ok' | 'postponed';
+  /** Chapter 22: equal because of cumulativity, Type_i ≤ Type_j. */
+  cumulative?: boolean;
 }
 
 export interface DDeriv {
@@ -1031,6 +1119,10 @@ export interface DDeriv {
   premises: DDeriv[];
   error?: string;
   conv?: Conv;
+  /** Chapter 22: whether the term's type was synthesized (⇒) or checked (⇐). */
+  mode?: 'synth' | 'check';
+  /** Chapter 22: the term with its holes and implicit arguments filled in, where it differs from the term. */
+  elab?: DTerm;
 }
 
 export interface DItem {
@@ -1049,7 +1141,16 @@ export interface DItem {
   cons?: { name: string; line: number; type: DTerm | null; formation: DDeriv }[];
   /** For a data declaration that is accepted: its eliminator and the eliminator's type. */
   elim?: { name: string; type: DTerm };
+  /** Chapter 22: the definition with its holes and implicit arguments filled in. */
+  elab?: DTerm;
+  /** Chapter 22: the goals (? holes) left open; the item is accepted, but incomplete. */
+  goals?: Goal[];
+  /** Chapter 22: the metavariables made while checking the item, in the order they were made. */
+  metas?: Meta[];
 }
+
+/** A goal (chapter 22): a ? hole, with the context and the type it was checked in. */
+export interface Goal { name: string; ctx: Ctx; type: DTerm; line: number }
 
 /** Where a closed term is stuck: an elimination applied to the wrong kind of value (the path to it), or null. */
 export function stuckAt(t: DTerm, path: Path = []): Path | null {
@@ -1080,6 +1181,24 @@ export function stuckAt(t: DTerm, path: Path = []): Path | null {
 
 export interface PiResult { items: DItem[]; convs: Conv[]; ctx: Ctx; patterns: FoldPattern[] }
 
+/** The term a derivation elaborated (chapter 22): its term, with the elaborations of its premises put back in. */
+export function elabOf(d: DDeriv): DTerm {
+  if (d.elab) return d.elab;
+  if (d.rule === 'T-Conv' && d.premises.length === 1) return elabOf(d.premises[0]);
+  const kids = children(d.term);
+  if (!kids.length) return d.term;
+  if (d.term.tag === 'Ann' && d.premises.length === 2) return { ...d.term, term: elabOf(d.premises[1]), type: elabOf(d.premises[0]) };
+  if (d.premises.length !== kids.length) return d.term;
+  return withChildren(d.term, d.premises.map(elabOf));
+}
+
+/** The leaf of a derivation where an unknown was made. */
+function findLeaf(d: DDeriv, meta: string): DDeriv | null {
+  if (!d.premises.length && d.elab?.tag === 'Var' && d.elab.name === meta) return d;
+  for (const p of d.premises) { const r = findLeaf(p, meta); if (r) return r; }
+  return null;
+}
+
 export function firstError(d: DDeriv | undefined): DDeriv | null {
   if (!d) return null;
   if (d.error) return d;
@@ -1106,6 +1225,8 @@ export interface Corner {
   typeInType?: boolean;
   /** LF (chapter 18): λP with nothing built in. No Nat, Bool, Unit, Empty or Σ, and no natrec or if: only Type, Π, λ, application and postulates. */
   pure?: boolean;
+  /** CCω (chapter 22): λC with a cumulative hierarchy of universes, Type : Type1 : Type2 …, in place of Kind. */
+  universes?: boolean;
 }
 
 const corner = (name: string, poly: boolean, ops: boolean, dep: boolean, typeInType = false): Corner => ({ name, poly, ops, dep, ...(typeInType ? { typeInType } : {}) });
@@ -1119,7 +1240,9 @@ export const STAR: Corner = corner('λ*', true, true, true, true);
 export const LP = CORNERS[4], LC = CORNERS[7];
 /** The logical framework: λP, and nothing else (chapter 18). */
 export const LF: Corner = { ...LP, name: 'LF', pure: true };
-export const cornerByName = (name: string): Corner | undefined => [...CORNERS, STAR, LF].find((c) => c.name === name || c.name.normalize('NFD').replace(/\u0332/g, '_') === name);
+/** The Calculus of Constructions with universes (chapter 22): Type : Type1 : Type2 …, Type impredicative, the others predicative. */
+export const CCW: Corner = { ...LC, name: 'CCω', universes: true };
+export const cornerByName = (name: string): Corner | undefined => [...CORNERS, STAR, LF, CCW].find((c) => c.name === name || c.name.normalize('NFD').replace(/\u0332/g, '_') === name);
 
 const RULES: Record<string, { key: 'poly' | 'ops' | 'dep'; what: string }> = {
   'Kind,Type': { key: 'poly', what: 'polymorphism, a term that depends on a type' },
@@ -1149,15 +1272,59 @@ function builtIn(t: DTerm): { rule: string; what: string } | null {
   }
 }
 
+/** Type_i, the universe at level i (chapter 22); level 0 is Type. */
+export const typeAt = (level: number): DTerm => level ? { tag: 'Sort', sort: 'Type', level } : TYPE;
+const typeName = (level: number) => level ? `Type${level}` : 'Type';
+
+/** Rename, everywhere in a term, the binders whose names are in `avoid`. */
+function freshenBinders(t: DTerm, avoid: ReadonlySet<string>): DTerm {
+  const kids = children(t);
+  if (!kids.length) return t;
+  return withChildrenAndBinders(t, kids.map((c) => {
+    let term = c.term;
+    const binds = c.binds.map((b) => {
+      if (!avoid.has(b)) return b;
+      const b2 = fresh(b, new Set([...avoid, ...freeVars(term), ...c.binds]));
+      term = subst(term, b, dv(b2));
+      return b2;
+    });
+    return { term: freshenBinders(term, avoid), binds };
+  }));
+}
+
+/** Does a term have a hole? */
+export function hasHole(t: DTerm): boolean {
+  return t.tag === 'Hole' || children(t).some((c) => hasHole(c.term));
+}
+
+/** Does a term use implicit arguments ({x : A} binders, or f {a})? */
+function usesImplicit(t: DTerm): boolean {
+  if ((t.tag === 'Pi' || t.tag === 'Lam' || t.tag === 'App') && t.implicit) return true;
+  return children(t).some((c) => usesImplicit(c.term));
+}
+
 class Checker {
   convs: Conv[] = [];
   item = 0;
   patterns: FoldPattern[] = [];
+  /** The unknowns of chapter 22: holes, goals and implicit arguments. */
+  metas = new Metas();
+  /** Equations with unknowns that unification couldn't decide yet: tried again when more unknowns are solved. */
+  postponed: { ctx: Ctx; found: DTerm; expected: DTerm; node: DDeriv; conv: Conv; item: number }[] = [];
+  /** Does the program use implicit arguments? Then the checker inserts them (chapter 22). */
+  implicits = false;
   constructor(readonly corner: Corner = LP) {}
+
+  /**
+   * The definitions computing may unfold. Solved unknowns are not among them: their solutions may
+   * mention local variables, so they are filled in (zonked) before computing, never unfolded under a binder.
+   */
+  private defs(ctx: Ctx): Map<string, DTerm> { return defsOf(ctx); }
+  private z = (t: DTerm) => this.metas.zonk(t);
 
   /** Why the corner has no rule (s1, s2), or null if it has it. */
   private noRule(s1: SortName, s2: SortName): string | null {
-    if (this.corner.typeInType || (s1 === 'Type' && s2 === 'Type')) return null;
+    if (this.corner.typeInType || this.corner.universes || (s1 === 'Type' && s2 === 'Type')) return null;
     const r = RULES[`${s1},${s2}`];
     if (this.corner[r.key]) return null;
     return `${r.what} needs the rule (${s1}, ${s2}), which ${this.corner.name} doesn't have (${cornersWith(r.key)} do)`;
@@ -1167,7 +1334,8 @@ class Checker {
   private large(ctx: Ctx, A: DTerm): boolean {
     if (this.corner.typeInType) return false;
     if (A.tag === 'Sort') return true;
-    return this.quietly(() => this.sortOf(ctx, A).sort) === 'Kind';
+    const s = this.quietly(() => this.sortOf(ctx, A));
+    return s.sort === 'Kind' || (s.level ?? 0) >= 1;
   }
 
   /** Run a side check whose conversions are not worth listing. */
@@ -1182,21 +1350,39 @@ class Checker {
     return `${what} computes a type from a value: ${RULES['Type,Kind'].what} needs the rule (Type, Kind), which ${this.corner.name} doesn't have (${cornersWith('dep')} do)`;
   }
 
-  show = (t: DTerm) => printD(fold(t, this.patterns));
+  show = (t: DTerm) => printD(fold(this.metas.zonk(t), this.patterns), { implicits: false });
 
   /**
    * The weak head normal form of a type, with the definitions folded back inside it (Vec (succ n)
    * becomes Nat × Vec n rather than Nat × natrec n of …): convertible, and easier to read.
    */
   private head(ctx: Ctx, A: DTerm): DTerm {
-    return foldInside(whnf(A, defsOf(ctx)), patternsIn(ctx, this.patterns));
+    return foldInside(whnf(this.z(A), this.defs(ctx)), patternsIn(ctx, this.patterns));
   }
 
   /** Compare the type a term has with the type it needs. */
-  private conv(ctx: Ctx, d: DDeriv, expected: DTerm): DDeriv {
-    const found = d.type!;
+  private conv(ctx: Ctx, d: DDeriv, expected0: DTerm): DDeriv {
+    const found0 = d.type!;
+    if (alphaEq(found0, expected0)) return { ...d, type: expected0 };
+    const found = this.z(found0), expected = this.z(expected0);
     if (alphaEq(found, expected)) return { ...d, type: expected };
-    const defs = defsOf(ctx);
+    const defs = this.defs(ctx);
+    // chapter 22: a smaller universe fits in a larger one (cumulativity)
+    if (this.corner.universes && this.cumulative(ctx, found, expected)) {
+      const c: Conv = { ctx, term: d.term, found, expected, nfFound: null, nfExpected: null, ok: true, cumulative: true, item: this.item };
+      this.convs.push(c);
+      return { ctx, term: d.term, type: expected, rule: 'T-Conv', side: `${this.show(found)} ≤ ${this.show(expected)}`, premises: [d], conv: c, mode: 'check' };
+    }
+    // chapter 22: with unknowns, compare by unification, which may solve them
+    if (this.metas.mentionsUnsolved(found) || this.metas.mentionsUnsolved(expected)) {
+      const r = this.metas.unify(ctx, defs, found, expected);
+      const c: Conv = { ctx, term: d.term, found, expected, nfFound: null, nfExpected: null, ok: r !== 'fail', unify: r === 'stuck' ? 'postponed' : 'ok', item: this.item };
+      this.convs.push(c);
+      const node: DDeriv = { ctx, term: d.term, type: r === 'fail' ? null : expected, rule: 'T-Conv', side: `${this.show(found)} ≡ ${this.show(expected)}`, premises: [d], conv: c, mode: 'check' };
+      if (r === 'fail') node.error = this.mismatch(ctx, d.term, found, expected);
+      if (r === 'stuck') this.postponed.push({ ctx, found, expected, node, conv: c, item: this.item });
+      return node;
+    }
     let nfFound: DTerm | null = null, nfExpected: DTerm | null = null, ok = false, error: string | undefined, eq: EqNode | undefined;
     try {
       // decided by the conversion algorithm (chapter 19), which is lazier than normalizing and knows η;
@@ -1219,6 +1405,154 @@ class Checker {
       ctx, term: d.term, type: ok ? expected : null, rule: 'T-Conv', side: ok ? `${this.show(found)} ≡ ${this.show(expected)}` : undefined,
       premises: [d], conv: c, ...(error ? { error } : {}),
     };
+  }
+
+  /** The error for a term of type `found` used where `expected` is needed. */
+  private mismatch(ctx: Ctx, term: DTerm, found: DTerm, expected: DTerm): string {
+    const nf = (T: DTerm) => { try { return normalize(this.metas.zonk(T), this.defs(ctx)); } catch { return null; } };
+    const tell = (T: DTerm) => { const N = nf(T); return N && this.show(T) !== this.show(N) ? ` (which computes to ${this.show(N)})` : ''; };
+    return `${printD(term)} has type ${this.show(found)}${tell(found)}, but it should have type ${this.show(expected)}${tell(expected)}`;
+  }
+
+  /** Is a ≤ b by cumulativity: Type_i ≤ Type_j when i ≤ j, and covariantly in the result of a Π (chapter 22)? */
+  private cumulative(ctx: Ctx, a: DTerm, b: DTerm): boolean {
+    const defs = this.defs(ctx);
+    try {
+      const wa = whnf(this.z(a), defs), wb = whnf(this.z(b), defs);
+      if (wa.tag === 'Sort' && wb.tag === 'Sort') return wa.sort === 'Type' && wb.sort === 'Type' && (wa.level ?? 0) <= (wb.level ?? 0);
+      if (wa.tag === 'Pi' && wb.tag === 'Pi' && !wa.implicit === !wb.implicit) {
+        if (!convert(wa.dom, wb.dom, defs).ok) return false;
+        const avoid = new Set(ctx.map((e) => e.name));
+        freeVars(wa, avoid); freeVars(wb, avoid);
+        const xn = fresh(wa.name, avoid), x = dv(xn);
+        const ctx2: Ctx = [...ctx, { name: xn, type: wa.dom, kind: 'var' }];
+        const ca = subst(wa.cod, wa.name, x), cb = subst(wb.cod, wb.name, x);
+        return convert(ca, cb, defs).ok || this.cumulative(ctx2, ca, cb);
+      }
+    } catch (e) { if (!(e instanceof NormalizeError)) throw e; }
+    return false;
+  }
+
+  /** Try the postponed equations again, until none of them makes progress (chapter 22). */
+  retry() {
+    let progress = true;
+    while (progress && this.postponed.length) {
+      progress = false;
+      for (const p of [...this.postponed]) {
+        const r = this.metas.unify(p.ctx, this.defs(p.ctx), p.found, p.expected);
+        if (r === 'stuck') continue;
+        this.postponed.splice(this.postponed.indexOf(p), 1);
+        progress = true;
+        p.conv.unify = 'ok';
+        if (r === 'fail') {
+          p.conv.ok = false;
+          p.node.type = null;
+          p.node.error = this.mismatch(p.ctx, p.node.term, p.found, p.expected);
+        }
+      }
+    }
+  }
+
+  /**
+   * Insert the implicit arguments a term's type starts with, as unknowns (chapter 22): cong, whose
+   * type is {A B : Type} → …, becomes cong {?1} {?2} …
+   */
+  private insertImplicits(ctx: Ctx, d: DDeriv): DDeriv {
+    if (!this.implicits) return d;
+    for (;;) {
+      let T = d.type!;
+      if (T.tag !== 'Pi') { try { T = this.head(ctx, T); } catch { return d; } }
+      if (T.tag !== 'Pi' || !T.implicit) return d;
+      let h = d.term;
+      while (h.tag === 'App') h = h.fn;
+      const m = this.metas.fresh(ctx, T.dom, 'implicit', `the implicit argument ${T.name.replace(/'+$/, '')} of ${printD(h)}`, this.item), mn = printD(m);
+      const leaf: DDeriv = { ctx, term: m, type: T.dom, rule: 'T-Implicit', side: 'an unknown, found by unification', premises: [], mode: 'check', elab: m };
+      d = { ctx, term: { tag: 'App', fn: d.term, arg: m, implicit: true }, type: this.instantiate(ctx, T.cod, T.name, m), rule: 'T-App', side: `inserted {${T.name} := ${mn}}`, premises: [d, leaf], mode: 'synth' };
+    }
+  }
+
+  /**
+   * The end of an item (chapter 22): try the postponed equations once more, report what is still
+   * unknown (an error for a _ or an implicit argument, a goal for a ?), and fill the solutions in
+   * everywhere.
+   */
+  finish(it: DItem, metasBefore: number, convsBefore: number) {
+    this.retry();
+    const mine = [...this.metas.metas.values()].slice(metasBefore);
+    const roots = [it.formation, it.derivation].filter((d): d is DDeriv => !!d);
+    // equations that are still stuck
+    for (const p of this.postponed.filter((q) => q.item === this.item)) {
+      const unknown = this.metas.unsolvedIn(p.found).concat(this.metas.unsolvedIn(p.expected));
+      p.node.type = null;
+      p.node.error = `the checker couldn't solve ${this.show(p.found)} ≡ ${this.show(p.expected)}: ${unknown.length ? `${[...new Set(unknown)].join(', ')} ${unknown.length > 1 ? 'are' : 'is'} applied to arguments that are not distinct variables, so there is more than one way to solve it` : 'it is stuck'}. Give more arguments explicitly`;
+    }
+    this.postponed = this.postponed.filter((q) => q.item !== this.item);
+    // unknowns that nothing determined
+    const goals: Goal[] = [];
+    for (const m of mine) {
+      if (this.metas.solutions.has(m.name)) continue;
+      if (m.kind === 'goal') { goals.push({ name: m.name, ctx: m.ctx, type: m.type, line: it.line }); continue; }
+      const leaf = roots.map((r) => findLeaf(r, m.name)).find(Boolean);
+      const msg = `the checker couldn't find ${m.label} (${m.name} : ${this.show(m.type)}): nothing in the program determines it. Give it explicitly`;
+      if (leaf) { leaf.error = msg; leaf.type = null; } else if (roots[0]) roots[0].error ??= msg;
+    }
+    // fill the solutions in
+    const z = (t: DTerm) => this.metas.zonk(t);
+    const ctxs = new Map<Ctx, Ctx>();
+    const zctx = (c: Ctx): Ctx => {
+      let r = ctxs.get(c);
+      if (!r) { r = c.map((e) => ({ ...e, type: z(e.type), ...(e.value ? { value: z(e.value) } : {}) })); ctxs.set(c, r); }
+      return r;
+    };
+    const walk = (d: DDeriv) => {
+      d.ctx = zctx(d.ctx);
+      d.term = z(d.term);
+      if (d.type) d.type = z(d.type);
+      if (d.elab) d.elab = z(d.elab);
+      d.premises.forEach(walk);
+    };
+    roots.forEach(walk);
+    for (const c of this.convs.slice(convsBefore)) {
+      c.ctx = zctx(c.ctx); c.found = z(c.found); c.expected = z(c.expected); c.term = z(c.term);
+      if (c.unify && c.ok) {
+        try { c.nfFound = normalize(c.found, this.defs(c.ctx)); c.nfExpected = normalize(c.expected, this.defs(c.ctx)); } catch { /* too large to show */ }
+      }
+    }
+    for (const g of goals) { g.ctx = zctx(g.ctx); g.type = z(g.type); }
+    // the equations that solved them stay as they were then, with the unknowns not solved yet
+    it.metas = mine.map((m) => ({ ...m, ctx: zctx(m.ctx), type: z(m.type), ...(m.solution ? { solution: z(m.solution) } : {}) }));
+    if (goals.length) it.goals = goals;
+    if (it.type) it.type = z(it.type);
+    if (roots.some((r) => firstError(r))) it.type = null;
+  }
+
+  /**
+   * cod[x := u], for the result type of an application. When u has unknowns, whose solutions may
+   * mention the variables of the context, the binders of cod that reuse those names are renamed
+   * first (chapter 22): ?8 := y must not be captured by a (y : A) inside cod.
+   */
+  private instantiate(ctx: Ctx, cod: DTerm, x: string, u: DTerm): DTerm {
+    if (!this.metas.metas.size) return subst(cod, x, u);
+    const u2 = this.z(u);
+    if (!this.metas.mentionsUnsolved(u2)) return subst(cod, x, u2);
+    const avoid = new Set(ctx.map((e) => e.name));
+    return subst(freshenBinders(this.z(cod), avoid), x, u2);
+  }
+
+  /** The goals still open in an elaborated term, written back as ? holes, so that the term can be checked again. */
+  openGoals(t: DTerm): DTerm {
+    if (t.tag === 'Var') {
+      const m = this.metas.metas.get(t.name);
+      return m?.kind === 'goal' && this.metas.unsolved(t.name) ? { tag: 'Hole', goal: true, name: /^\?\d+$/.test(m.name) ? null : m.name.slice(1) } : t;
+    }
+    const kids = children(t);
+    return kids.length ? withChildren(t, kids.map((k) => this.openGoals(k.term))) : t;
+  }
+
+  /** A hole: _ or a goal ?, of type A, becomes an unknown (chapter 22). */
+  private hole(ctx: Ctx, t: Extract<DTerm, { tag: 'Hole' }>, A: DTerm, mode: 'synth' | 'check', what?: string): DDeriv {
+    const m = this.metas.fresh(ctx, A, t.goal ? 'goal' : 'hole', t.goal ? `the goal ${printD(t)}` : what ? `a _, ${what}` : 'a _', this.item, t.goal ? t.name : null);
+    return { ctx, term: t, type: A, rule: t.goal ? 'T-Goal' : 'T-Hole', side: t.goal ? `a goal, ${printD(m)}` : `an unknown, ${printD(m)}`, premises: [], mode, elab: m };
   }
 
   /** Make the outermost constructor of a term's type visible, by computing it (T-Conv) if needed. */
@@ -1244,6 +1578,7 @@ class Checker {
    * rather than Type. Null when t is not such an application, or the motive returns values.
    */
   private largeMotive(ctx: Ctx, t: Extract<DTerm, { tag: 'App' }>, dom: DTerm): DDeriv | null {
+    if (this.corner.universes || hasHole(t.arg)) return null;
     const sp = spineOf(t.fn);
     if (sp.head.tag !== 'Const' || sp.head.info.kind !== 'elim' || sp.args.length !== sp.head.info.data.params.length) return null;
     const data = sp.head.info.data;
@@ -1270,6 +1605,7 @@ class Checker {
     if (!f.sort) return ctx;
     let end = sig.arity;
     while (end.tag === 'Pi') end = end.cod;
+    const dataLevel = end.tag === 'Sort' ? end.level ?? 0 : 0;
     if (!(end.tag === 'Sort' && end.sort === 'Type')) {
       it.formation = this.fail(ctx, src.type!, 'T-Ind', [f.d], `the type of ${sig.name} must end in Type: ${sig.name} is a type, or a family of types`);
       return ctx;
@@ -1289,8 +1625,9 @@ class Checker {
         let fctx = pctx;
         for (const fl of c.fields) {
           if (error) break;
-          const s = this.quietly(() => this.sortOf(fctx, fl.type).sort);
-          if (s === 'Kind' && !this.corner.typeInType) error = `the field ${fl.name} of ${c.name} has type ${printD(fl.type)}, a kind: a constructor can only store values, not types (a type that stores types, with large elimination, makes the logic inconsistent)`;
+          const fs = this.quietly(() => this.sortOf(fctx, fl.type)), s = fs.sort;
+          if (this.corner.universes && (fs.level ?? 0) > dataLevel) error = `the field ${fl.name} of ${c.name} has type ${printD(fl.type)}, which is in ${typeName(fs.level ?? 0)}: a type in ${typeName(dataLevel)} can only store values of types in ${typeName(dataLevel)}${dataLevel ? ' or below' : ''} (declare ${sig.name} in a larger universe)`;
+          else if (s === 'Kind' && !this.corner.typeInType) error = `the field ${fl.name} of ${c.name} has type ${printD(fl.type)}, a kind: a constructor can only store values, not types (a type that stores types, with large elimination, makes the logic inconsistent)`;
           if (!error && !sig.unsafe) {
             let T = fl.type;
             try { T = normalize(fl.type, defsOf(fctx), new Set(fctx.filter((e) => e.kind === 'var').map((e) => e.name))); } catch (e) { if (!(e instanceof NormalizeError)) throw e; }
@@ -1306,7 +1643,8 @@ class Checker {
       else allOk = false;
     }
     if (allOk) {
-      const E = elimType(sig);
+      // with universes, the motive may return types of the next universe up: large elimination
+      const E = elimType(sig, this.corner.universes ? typeAt(dataLevel + 1) : 'Type');
       it.elim = { name: sig.elim, type: E };
       ctx2 = [...ctx2, { name: sig.elim, type: E, kind: 'constant' }];
       it.type = src.type;
@@ -1315,12 +1653,12 @@ class Checker {
   }
 
   /** Check that a term is a type (or a kind): its type computes to a sort. */
-  sortOf(ctx: Ctx, A: DTerm): { d: DDeriv; sort: 'Type' | 'Kind' | null } {
+  sortOf(ctx: Ctx, A: DTerm): { d: DDeriv; sort: 'Type' | 'Kind' | null; level?: number } {
     const d = this.synth(ctx, A);
     if (!d.type) return { d, sort: null };
     const e = this.expose(ctx, d, 'Sort');
     if (!e.type) return { d: { ...d, type: null, error: `${printD(A)} is not a type: it is a term of type ${this.show(d.type)}` }, sort: null };
-    return { d: e.d, sort: e.type.sort };
+    return { d: e.d, sort: e.type.sort, level: e.type.level ?? 0 };
   }
 
   /** Add a variable to a context, renaming the binder of `t` if the name is taken. */
@@ -1337,12 +1675,31 @@ class Checker {
   }
 
   synth(ctx: Ctx, t: DTerm): DDeriv {
+    const d = this.synth0(ctx, t);
+    if (!d.mode) d.mode = 'synth';
+    return d;
+  }
+
+  check(ctx: Ctx, t: DTerm, A: DTerm): DDeriv {
+    const d = this.check0(ctx, t, A);
+    if (!d.mode) d.mode = 'check';
+    return d;
+  }
+
+  private synth0(ctx: Ctx, t: DTerm): DDeriv {
     const no = this.notInLF(ctx, t);
     if (no) return no;
     const ok = (type: DTerm, rule: string, premises: DDeriv[] = [], side?: string): DDeriv => ({ ctx, term: t, type, rule, premises, ...(side ? { side } : {}) });
     switch (t.tag) {
+      case 'Hole': {
+        // its type is unknown too
+        const T = this.metas.fresh(ctx, TYPE, 'hole', `the type of ${printD(t)}`, this.item);
+        return this.hole(ctx, t, T, 'synth');
+      }
       case 'Sort':
         if (t.sort === 'Kind') return this.fail(ctx, t, 'T-Type', [], 'Kind has no type');
+        if (this.corner.universes) return ok(typeAt((t.level ?? 0) + 1), 'T-Type', [], `${typeName(t.level ?? 0)} : ${typeName((t.level ?? 0) + 1)}`);
+        if (t.level) return this.fail(ctx, t, 'T-Type', [], `${printD(t)} is a universe of CCω (chapter 22): in ${this.corner.name}, Type has type Kind, and nothing is above Kind`);
         if (this.corner.typeInType) return ok(TYPE, 'T-Type', [], 'Type : Type');
         return ok(KIND, 'T-Type');
       case 'Var': {
@@ -1370,41 +1727,56 @@ class Checker {
         const u = this.bindFresh(ctx, t) as typeof t;
         const a = this.sortOf(ctx, u.dom);
         if (!a.sort) return this.fail(ctx, t, rule, [a.d], '');
-        if (t.tag === 'Sigma' && a.sort === 'Kind' && !this.corner.typeInType)
+        if (t.tag === 'Sigma' && a.sort === 'Kind' && !this.corner.typeInType && !this.corner.universes)
           return this.fail(ctx, t, rule, [a.d], `${printD(u.dom)} is not a type of values (its type is Kind): a Σ pairs two values. A pair of a type and a value, with fst to get the type back, can't be a Type without making the logic inconsistent: encode ∃ with ∀ instead (chapter 17)`);
-        const ctx2 = [...ctx, { name: u.name, type: u.dom, kind: 'var' as const }];
+        const ctx2 = [...ctx, { name: u.name, type: elabOf(a.d), kind: 'var' as const }];
         const b = this.sortOf(ctx2, u.cod);
         if (!b.sort) return this.fail(ctx, t, rule, [a.d, b.d], '');
+        if (this.corner.universes) {
+          // Type is impredicative, as in λC; the universes above it are predicative
+          const i = a.level ?? 0, j = b.level ?? 0, l = t.tag === 'Pi' && j === 0 ? 0 : Math.max(i, j);
+          return { ...ok(typeAt(l), rule, [a.d, b.d], `(${typeName(i)}, ${typeName(j)}) ↦ ${typeName(l)}`), term: u };
+        }
         if (t.tag === 'Sigma' && b.sort === 'Kind') return this.fail(ctx, t, rule, [a.d, b.d], `${printD(u.cod)} is not a type of values: a Σ pairs two values`);
         const no = t.tag === 'Pi' ? this.noRule(a.sort, b.sort) : null;
         if (no) return this.fail(ctx, t, rule, [a.d, b.d], `${printD(t)}: ${no}`);
-        return ok(b.sort === 'Kind' ? KIND : TYPE, rule, [a.d, b.d], t.tag === 'Pi' && !this.corner.typeInType ? `(${a.sort}, ${b.sort})` : undefined);
+        return { ...ok(b.sort === 'Kind' ? KIND : TYPE, rule, [a.d, b.d], t.tag === 'Pi' && !this.corner.typeInType ? `(${a.sort}, ${b.sort})` : undefined), term: u };
       }
       case 'Lam': {
         if (!t.ann) return this.fail(ctx, t, 'T-Abs', [], `the type of ${t.name} is unknown: annotate it (\\${t.name}:A. …), or give the definition a type`);
         const u = this.bindFresh(ctx, t) as typeof t;
         const a = this.sortOf(ctx, u.ann!);
         if (!a.sort) return this.fail(ctx, t, 'T-Abs', [a.d], '');
-        const ctx2: Ctx = [...ctx, { name: u.name, type: u.ann!, kind: 'var' }];
+        const ann = elabOf(a.d);
+        const ctx2: Ctx = [...ctx, { name: u.name, type: ann, kind: 'var' }];
         const b = this.synth(ctx2, u.body);
         if (!b.type) return this.fail(ctx, t, 'T-Abs', [a.d, b], '');
         if (b.type.tag === 'Sort' && b.type.sort === 'Kind') return this.fail(ctx, t, 'T-Abs', [a.d, b], `the body ${printD(u.body)} has type Kind, and Kind has no type: a function can't return Type itself`);
         const s2 = this.quietly(() => this.sortOf(ctx2, b.type!).sort);
         const no = s2 && this.noRule(a.sort, s2);
-        if (no) return this.fail(ctx, t, 'T-Abs', [a.d, b], `${printD(t)} has type ${this.show(pi(u.name, u.ann!, b.type))}: ${no}`);
-        return { ctx, term: u, type: pi(u.name, u.ann!, b.type), rule: 'T-Abs', premises: [a.d, b] };
+        if (no) return this.fail(ctx, t, 'T-Abs', [a.d, b], `${printD(t)} has type ${this.show(pi(u.name, ann, b.type))}: ${no}`);
+        const P: DTerm = u.implicit ? { tag: 'Pi', name: u.name, dom: ann, cod: b.type, implicit: true } : pi(u.name, ann, b.type);
+        return { ctx, term: u, type: P, rule: 'T-Abs', premises: [a.d, b] };
       }
       case 'App': {
-        const f = this.synth(ctx, t.fn);
+        let f = this.synth(ctx, t.fn);
         if (!f.type) return this.fail(ctx, t, 'T-App', [f], '');
+        // chapter 22: f a passes the implicit arguments f's type starts with as unknowns; f {a} passes one explicitly
+        if (!t.implicit) f = this.insertImplicits(ctx, f);
         const e = this.expose(ctx, f, 'Pi');
-        if (!e.type) return this.fail(ctx, t, 'T-App', [f], `${printD(t.fn)} is not a function: its type is ${this.show(f.type)}`);
+        if (!e.type) return this.fail(ctx, t, 'T-App', [f], `${printD(t.fn)} is not a function: its type is ${this.show(f.type!)}`);
         const P = e.type;
+        if (t.implicit && !P.implicit) return this.fail(ctx, t, 'T-App', [e.d], `${printD(t.fn)} takes no implicit argument here: its type is ${this.show(f.type!)}`);
         const large = this.largeMotive(ctx, t, P.dom);
-        const a = large ?? this.check(ctx, t.arg, P.dom);
+        let head: DTerm = t.fn;
+        while (head.tag === 'App') head = head.fn;
+        const a = large ?? (t.arg.tag === 'Hole' && !t.arg.goal
+          ? this.hole(ctx, t.arg, P.dom, 'check', `${P.name === '_' || !occurs(P.name, P.cod) ? 'an argument' : `the argument ${P.name.replace(/'+$/, '')}`} of ${printD(head)}`)
+          : this.check(ctx, t.arg, P.dom));
         if (!a.type) return this.fail(ctx, t, 'T-App', [e.d, a], '');
         const dep = occurs(P.name, P.cod);
-        return ok(dep ? subst(P.cod, P.name, t.arg) : P.cod, 'T-App', [e.d, a], dep ? `[${P.name} := ${printD(t.arg)}]` : undefined);
+        const arg = elabOf(a);
+        return ok(dep ? this.instantiate(ctx, P.cod, P.name, arg) : P.cod, 'T-App', [e.d, a], dep ? `[${P.name} := ${printD(arg)}]` : undefined);
       }
       case 'Pair': {
         const a = this.synth(ctx, t.fst);
@@ -1422,7 +1794,8 @@ class Checker {
         const S = e.type;
         if (t.tag === 'Fst') return ok(S.dom, rule, [e.d]);
         const dep = occurs(S.name, S.cod);
-        return ok(dep ? subst(S.cod, S.name, { tag: 'Fst', arg: t.arg }) : S.cod, rule, [e.d], dep ? `[${S.name} := fst ${printD(t.arg)}]` : undefined);
+        const arg = elabOf(p);
+        return ok(dep ? this.instantiate(ctx, S.cod, S.name, { tag: 'Fst', arg }) : S.cod, rule, [e.d], dep ? `[${S.name} := fst ${printD(arg)}]` : undefined);
       }
       case 'If': {
         const c = this.check(ctx, t.cond, BOOL);
@@ -1454,14 +1827,15 @@ class Checker {
       case 'Ann': {
         const A = this.sortOf(ctx, t.type);
         if (!A.sort) return this.fail(ctx, t, 'T-Ann', [A.d], '');
-        const d = this.check(ctx, t.term, t.type);
+        const T = elabOf(A.d);
+        const d = this.check(ctx, t.term, T);
         if (!d.type) return this.fail(ctx, t, 'T-Ann', [A.d, d], '');
-        return ok(t.type, 'T-Ann', [A.d, d]);
+        return ok(T, 'T-Ann', [A.d, d]);
       }
     }
   }
 
-  check(ctx: Ctx, t: DTerm, A: DTerm): DDeriv {
+  private check0(ctx: Ctx, t: DTerm, A: DTerm): DDeriv {
     const no = this.notInLF(ctx, t);
     if (no) return no;
     const ok = (rule: string, premises: DDeriv[], side?: string, term = t): DDeriv => ({ ctx, term, type: A, rule, premises, ...(side ? { side } : {}) });
@@ -1469,10 +1843,24 @@ class Checker {
       if (A.tag === tag) return A;
       try { const w = this.head(ctx, A); return w.tag === tag ? w : null; } catch { return null; }
     };
+    // chapter 22: checked against {x : B} → C, a term that is not λ{x}. … gets one: λ-insertion
+    if (this.implicits && !(t.tag === 'Lam' && t.implicit)) {
+      const P = shape('Pi');
+      if (P?.tag === 'Pi' && P.implicit) {
+        const avoid = new Set(ctx.map((e) => e.name));
+        freeVars(t, avoid); freeVars(A, avoid);
+        const x = fresh(P.name, avoid);
+        const b = this.check([...ctx, { name: x, type: P.dom, kind: 'var' }], t, subst(P.cod, P.name, dv(x)));
+        if (!b.type) return this.fail(ctx, t, 'T-Abs', [b], '');
+        return { ctx, term: t, type: A, rule: 'T-Abs', side: `inserted λ{${x}}`, premises: [b], mode: 'check', elab: { tag: 'Lam', name: x, ann: null, body: elabOf(b), implicit: true } };
+      }
+    }
     switch (t.tag) {
+      case 'Hole': return this.hole(ctx, t, A, 'check');
       case 'Lam': {
         const P = shape('Pi');
         if (!P) return this.fail(ctx, t, 'T-Abs', [], `${printD(t)} is a function, but it should have type ${this.show(A)}, which is not a function type`);
+        if (t.implicit && !(P as Extract<DTerm, { tag: 'Pi' }>).implicit) return this.fail(ctx, t, 'T-Abs', [], `${printD(t)} takes an implicit argument, but its type ${this.show(A)} starts with an explicit one`);
         const u = this.bindFresh(ctx, t, [A]) as typeof t;
         const prem: DDeriv[] = [];
         if (u.ann) {
@@ -1480,7 +1868,7 @@ class Checker {
           prem.push(a.d);
           if (!a.sort) return this.fail(ctx, t, 'T-Abs', prem, '');
           let same = false;
-          try { same = convertible(u.ann, P.dom, defsOf(ctx)); } catch (e) { if (!(e instanceof NormalizeError)) throw e; }
+          try { same = convertible(this.z(u.ann), this.z(P.dom), this.defs(ctx)); } catch (e) { if (!(e instanceof NormalizeError)) throw e; }
           if (!same) return this.fail(ctx, t, 'T-Abs', prem, `the parameter ${u.name} is annotated with ${this.show(u.ann)}, but the type says ${this.show(P.dom)}`);
         }
         const b = this.check([...ctx, { name: u.name, type: P.dom, kind: 'var' }], u.body, subst(P.cod, P.name, dv(u.name)));
@@ -1493,7 +1881,7 @@ class Checker {
         const a = this.check(ctx, t.fst, S.dom);
         if (!a.type) return this.fail(ctx, t, 'T-Pair', [a], '');
         const dep = occurs(S.name, S.cod);
-        const b = this.check(ctx, t.snd, dep ? subst(S.cod, S.name, t.fst) : S.cod);
+        const b = this.check(ctx, t.snd, dep ? this.instantiate(ctx, S.cod, S.name, elabOf(a)) : S.cod);
         if (!b.type) return this.fail(ctx, t, 'T-Pair', [a, b], '');
         return ok('T-Pair', [a, b], dep ? `[${S.name} := ${printD(t.fst)}]` : undefined);
       }
@@ -1535,8 +1923,9 @@ class Checker {
       }
     }
     // no checking rule: synthesize, then compare (T-Conv when the types are written differently)
-    const d = this.synth(ctx, t);
+    let d = this.synth(ctx, t);
     if (!d.type) return d;
+    d = this.insertImplicits(ctx, d);
     return this.conv(ctx, d, A);
   }
 }
@@ -1544,11 +1933,13 @@ class Checker {
 /** Check a program, item by item, in a corner of the λ-cube (λP by default). */
 export function checkPi(prog: DProgram, corner: Corner = LP): PiResult {
   const c = new Checker(corner);
+  c.implicits = prog.items.some((it) => [it.type, it.term, ...(it.data?.cons.map((k) => k.type) ?? [])].some((t) => t && usesImplicit(t)));
   const items: DItem[] = [];
   let ctx: Ctx = [];
   const defsSoFar: { name: string; term: DTerm; type: DTerm | null }[] = [];
   for (const [i, src] of prog.items.entries()) {
     c.item = i;
+    const metasBefore = c.metas.metas.size, convsBefore = c.convs.length;
     const it: DItem = { kind: src.kind, name: src.name, line: src.line, type: null, term: src.term };
     if (src.kind === 'data') {
       ctx = c.data(ctx, it, src);
@@ -1559,7 +1950,7 @@ export function checkPi(prog: DProgram, corner: Corner = LP): PiResult {
     if (src.type) {
       const f = c.sortOf(ctx, src.type);
       it.formation = f.d;
-      if (f.sort) declared = src.type;
+      if (f.sort) declared = c.metas.zonk(elabOf(f.d));
       else if (!firstError(f.d)) f.d.error = `${printD(src.type)} is not a type`;
     }
     if (src.kind === 'postulate') {
@@ -1575,13 +1966,21 @@ export function checkPi(prog: DProgram, corner: Corner = LP): PiResult {
         it.type = it.derivation.type;
       }
     }
+    // chapter 22: an item with unknowns (holes, implicit arguments) is elaborated: its value is the term with them filled in
+    if (c.metas.metas.size > metasBefore || c.postponed.length) {
+      c.finish(it, metasBefore, convsBefore);
+      if (it.type && src.term && it.derivation) it.elab = c.openGoals(c.metas.zonk(elabOf(it.derivation)));
+    }
+    if (declared) declared = c.metas.zonk(declared);
     items.push(it);
-    // a definition that doesn't check still declares its name, if its type is known, so that the rest can be checked
-    const T = it.type ?? declared;
+    // a definition that doesn't check still declares its name, if its type is known, so that the rest can be checked;
+    // one with goals left open is assumed, like a postulate
+    const T = it.type ?? (declared && !c.metas.mentionsUnsolved(declared) ? declared : null);
     if (src.name && T) {
-      ctx = [...ctx, src.kind === 'postulate' ? { name: src.name, type: T, kind: 'postulate' } : { name: src.name, type: T, value: it.type ? src.term! : undefined, kind: it.type ? 'def' : 'postulate' }];
-      if (src.kind === 'def' && it.type) {
-        defsSoFar.push({ name: src.name, term: src.term!, type: T });
+      const value = it.type && !it.goals?.length ? it.elab ?? src.term! : undefined;
+      ctx = [...ctx, src.kind === 'postulate' ? { name: src.name, type: T, kind: 'postulate' } : { name: src.name, type: T, value, kind: value ? 'def' : 'postulate' }];
+      if (src.kind === 'def' && value) {
+        defsSoFar.push({ name: src.name, term: value, type: T });
         c.patterns = foldPatterns(defsSoFar);
       }
     }
@@ -1594,9 +1993,11 @@ export const checkPiSource = (src: string, corner: Corner = LP) => checkPi(parse
 
 /** The main expression's normal-order trace, in the context of the program's definitions. */
 export function runMain(prog: DProgram, res: PiResult, max = 3000) {
-  const main = prog.items.find((i) => i.kind === 'main');
+  const i = prog.items.findIndex((it) => it.kind === 'main');
+  const main = prog.items[i];
   if (!main?.term) return null;
-  return trace(main.term, defsOf(res.ctx), max);
+  // the program as the checker elaborated it, with its implicit arguments filled in (chapter 22)
+  return trace(res.items[i]?.elab ?? main.term, defsOf(res.ctx), max);
 }
 
 /** A context, as text: the variables bound by λ and the recursors (definitions are not shown). */
