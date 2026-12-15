@@ -1,0 +1,28 @@
+---
+// The Lab of the linear λ-calculus (chapter 23): types, derivations with their contexts split, and
+// the program checked with every combination of weakening and contraction.
+interface Props {
+  example?: string;
+  /** Comma-separated example ids for the menu; defaults to every example of chapter 23. */
+  examples?: string;
+  /** Comma-separated tabs among types, tree, disc. */
+  tabs?: string;
+  tab?: string;
+  /** The structural rules to start with: linear, affine, relevant or unrestricted (default: the example's, or linear). */
+  discipline?: 'linear' | 'affine' | 'relevant' | 'unrestricted';
+  /** The item whose derivation the Derivation tab starts with (an index into the program's items). */
+  item?: number;
+  caption?: string;
+}
+const { example, examples, tabs, tab, discipline, item, caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-linlab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-discipline={discipline} data-item={item}>
+    <noscript>This widget needs JavaScript.</noscript>
+  </tt-linlab>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/linlab';
+</script>

@@ -92,7 +92,7 @@ Status: ✅ written · 🚧 in progress · ⬜ planned
 
 | # | Chapter | Language | Key ideas | Status |
 |---|---------|----------|-----------|--------|
-| 23 | Substructural types | linear λ | structural rules (weakening, contraction, exchange), linear and affine types, linear logic's ⊗ ⅋ ! | ⬜ |
+| 23 | Substructural types | linear λ | structural rules (weakening, contraction, exchange) and where the STLC uses them, linear, affine and relevant types, context splitting, resources (files: leaks and double use), multiplicative and additive connectives (⊗ vs &, ⊕), ! and Γ ; Δ contexts, Girard's translation A → B = !A ⊸ B, linear logic (⊗ & ⊕ ⊸ !, and ⅋ ? ⊥ in classical linear logic), updates in place, Rust, Linear Haskell, Idris 2, Move; ordered types and the Lambek calculus | ✅ |
 | 24 | Ownership and borrowing | affine λ + regions | Rust's model as an affine type system, borrows and lifetimes as regions | ⬜ |
 | 25 | Hoare logic | imperative | pre/postconditions, weakest preconditions, loop invariants | ⬜ |
 | 26 | Separation logic | imperative + heap | `*` and the frame rule, heap diagrams, verifying in-place list reversal, connection to linear types | ⬜ |
@@ -155,6 +155,7 @@ enables a set of constructs and a set of typing rules.
 - `inductive.ts`: inductive types (chapter 20): the eliminator of a data declaration (its type, built from the constructors), ι-reduction, and the strict positivity check. `pi.ts` parses `data` declarations into constants that carry their declaration, checks them, computes ι in `whnf` and the stepper, and allows large elimination; `nbe.ts` handles constructors and eliminators in the conversion algorithm and in NbE.
 - Chapter 21 needs no new checker code: the identity type is an ordinary data declaration, and J is its generated eliminator. Its tests are in `equality.test.ts`.
 - `elab.ts`: a tiny proof assistant (chapter 22): unknowns (metavariables) with their context and type, and unification: the conversion algorithm plus solving an unknown applied to distinct variables (Miller's patterns), with every other equation with an unknown reported as stuck. `pi.ts` turns `_` and `?` into unknowns, inserts implicit arguments (`{x : A}` binders, `f {a}`), postpones stuck equations and tries them again, reports goals, records each judgment's mode and each item's elaborated term, and adds CCω, a corner with universes `Type : Type1 : Type2 …` and cumulativity. Its tests are in `proof.test.ts`.
+- `linear.ts`: the linear λ-calculus (chapter 23), a language of its own: ⊸, ⊗, Unit, &, ⊕, ! and Bool, atomic types, and axioms. Contexts are Γ ; Δ (unrestricted ; linear). The checker is parameterized by a discipline, which structural rules it allows (linear, affine, relevant, unrestricted); each premise's Δ is the linear variables its term uses, rules split it or share it, and each use of Weakening or Contraction is a node of the derivation.
 - `lf.ts`: canonical forms of LF (chapter 18): a search that runs a signature as a logic
   program, Twelf style (unification for the parameters that appear in the goal, search for the
   premises), and lists the canonical terms of a type by size. Every result is checked again.
@@ -175,6 +176,7 @@ Later levels will add modules next to these (`unify.ts`, `systemf.ts`,
 | Reduce | 5 | reduce any redex, anywhere; Turing's measure; explore every reduction order |
 | Lab Unify tab | 8 | the equations of a term and unification one rule at a time |
 | DepLab Goals and Elaborate tabs | 22 | each open goal with its context and its type (as written and computed); each item's elaborated term, with its unknowns, their solutions and the equations that solved them, in order; and, with `modes`, ⇒ and ⇐ in the Derivation tab |
+| LinLab | 23 | the Lab of the linear λ-calculus: **Types**, **Derivation** (contexts split between premises, Weakening and Contraction nodes) and **Disciplines** (the program checked as linear, affine, relevant and unrestricted types, item by item), with a menu for the discipline |
 | HeapDiagram | 24–25 | heaps, `*` splitting, the frame rule |
 
 ### Conventions

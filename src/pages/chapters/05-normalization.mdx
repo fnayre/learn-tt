@@ -92,7 +92,7 @@ A function is in $R$ when it halts and maps arguments in $R$ to results in $R$. 
 <Insight title="Why “logical” relation">
 Read $R_{T_1 \to T_2}$ as: "if $s$ is good at $T_1$, then $t\ s$ is good at $T_2$". The arrow type is interpreted as an implication between the interpretations of its two sides. Each type constructor is interpreted by the corresponding logical connective, hence the name.
 
-This is a **unary** logical relation: a predicate on terms. **Binary** logical relations, which relate two terms at each type, are the standard way to prove that two programs are equivalent, that a compiler preserves meaning, or that a polymorphic function can't inspect its type argument (parametricity, chapter 10). For languages with recursive types and mutable state, the definition at smaller types no longer suffices, and the modern versions index the relation by a number of steps or by possible worlds. That's the basis of Iris (chapter 26).
+This is a **unary** logical relation: a predicate on terms. **Binary** logical relations, which relate two terms at each type, are the standard way to prove that two programs are equivalent, that a compiler preserves meaning, or that a polymorphic function can't inspect its type argument (parametricity, chapter 10). For languages with recursive types and mutable state, the definition at smaller types no longer suffices, and the modern versions index the relation by a number of steps or by possible worlds. That's the basis of Iris (chapter 27).
 </Insight>
 
 The proof then has three parts.

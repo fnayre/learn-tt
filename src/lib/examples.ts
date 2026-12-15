@@ -2418,6 +2418,83 @@ length (append (cons Nat 1 (nil Nat)) (cons Nat 2 (nil Nat)))
 `),
 ];
 
+/** Chapter 23: programs of the linear λ-calculus, checked with the structural rules of `discipline` (linear unless said otherwise). */
+export interface LinExample { id: string; title: string; source: string; discipline?: string }
+const lex = (id: string, title: string, source: string, discipline?: string): LinExample => ({ id, title, source: source.trim() + '\n', ...(discipline ? { discipline } : {}) });
+
+export const LIN_EXAMPLES: LinExample[] = [
+  lex('lin-first', 'Each variable, exactly once', `
+-- A -o B (shown A ⊸ B) is a function that uses its argument exactly once.
+-- A * B (shown A ⊗ B) is a pair, taken apart with let (x, y) = … in …
+let swap = \\p : A * B. let (a, b) = p in (b, a)
+let compose = \\f : B -o C. \\g : A -o B. \\x : A. f (g x)
+-- Both are fine in the STLC, but not here:
+let dup = \\x : A. (x, x)
+let kill = \\x : A. \\y : B. x
+`),
+  lex('lin-files', 'Files', `
+-- An interface for files. Each operation takes the handle,
+-- and the ones that leave the file open give a handle back.
+axiom open : Unit -o File
+axiom write : File -o File
+axiom close : File -o Unit
+
+-- Open, write twice, close.
+let good = let f = open () in let f = write f in let f = write f in close f
+-- Forgets to close the file.
+let leak = let f = open () in let f = write f in ()
+-- Writes after closing.
+let useAfterClose = let f = open () in let () = close f in close (write f)
+-- Closes twice.
+let doubleClose = let f = open () in let () = close f in close f
+`),
+  lex('lin-with', 'Two kinds of and', `
+axiom coffee : Coin -o Coffee
+axiom tea : Coin -o Tea
+
+-- A & B: both are on offer, and you get one of them.
+-- Both sides use the same coin.
+let menu = \\c : Coin. <coffee c, tea c>
+let breakfast = \\c : Coin. fst (menu c)
+-- A * B: you get both, so it takes two coins.
+let both = \\c : Coin. \\d : Coin. (coffee c, tea d)
+let cheat = \\c : Coin. (coffee c, tea c)
+`),
+  lex('lin-plus', 'One or the other', `
+axiom write : File -o File
+axiom close : File -o Unit
+
+-- Both branches of an if must use the same variables.
+let maybeWrite = \\b : Bool. \\f : File. if b then close (write f) else close f
+let forget = \\b : Bool. \\f : File. if b then close f else ()
+-- A + B (shown A ⊕ B): one of the two, and case handles both.
+let finish = \\s : File + Unit. case s of inl f => close f | inr u => u
+`),
+  lex('lin-bang', 'As many as you like', `
+-- !A: a value that can be copied and dropped.
+-- let !x = … in … gives an unrestricted variable x.
+let twice = \\f : !(A -o A). \\x : A. let !g = f in g (g x)
+let copy = \\x : !A. let !y = x in (!y, !y)
+let drop = \\x : !A. let !y = x in ()
+-- Only a term that uses no linear variable can be made unrestricted.
+let promote = \\x : A. !x
+`),
+  lex('lin-logic', 'Provable, or not', `
+-- Each type is a proposition of linear logic, and each term its proof.
+let comm = \\p : A * B. let (a, b) = p in (b, a)
+let pick = \\p : A & B. fst p
+let curry = \\f : A * B -o C. \\a : A. \\b : B. f (a, b)
+let distrib = \\p : A * (B + C). let (a, s) = p in
+  case s of inl b => inl (a, b) as A * B + A * C
+          | inr c => inr (a, c) as A * B + A * C
+-- Not provable: no proof of these is linear.
+let contract = \\a : A. (a, a)
+let weaken = \\p : A * B. let (a, b) = p in a
+`),
+];
+
+export const linExampleById = (id: string) => LIN_EXAMPLES.find((e) => e.id === id);
+
 export const depExampleById = (id: string) => DEP_EXAMPLES.find((e) => e.id === id);
 
 export const exampleById = (id: string) => EXAMPLES.find((e) => e.id === id);

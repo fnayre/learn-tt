@@ -31,7 +31,12 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 16 | Types that depend on values | ✅ |
 | 17 | The λ-cube and the Calculus of Constructions | ✅ |
 | 18 | The logical framework | ✅ |
-| 19–27 | Implementing dependent types … beyond | planned (see PLAN.md) |
+| 19 | Normalization by evaluation | ✅ |
+| 20 | Inductive types | ✅ |
+| 21 | Equality | ✅ |
+| 22 | A tiny proof assistant | ✅ |
+| 23 | Substructural types | ✅ |
+| 24–27 | Ownership and borrowing … beyond | planned (see PLAN.md) |
 
 ## Development
 
@@ -72,6 +77,7 @@ src/lib/              the languages, framework-free TypeScript with tests
   bidi.ts             bidirectional checking with elaboration, and which annotations a program needs (chapter 15)
   consistency.ts      gradual typing: consistency and ground types (chapter 15)
   pi.ts               λΠ (chapter 16): one syntax for terms and types, normalization, a checker with conversion
+  linear.ts           the linear λ-calculus (chapter 23): Γ ; Δ contexts, and a checker with or without weakening and contraction
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
   lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify / Erase /
@@ -83,8 +89,9 @@ src/scripts/          browser widgets (custom elements)
   reduce.ts           the "any order" reduction widget of chapter 5
   prover.ts           the natural deduction prover of chapter 6
   deplab.ts           the Lab of the dependently typed languages (chapter 16 on): Types / Derivation / Conversion / Run
+  linlab.ts           the Lab of the linear λ-calculus (chapter 23): Types / Derivation / Disciplines
   tree.ts             derivation tree rendering
   editor.ts           CodeMirror setup
-src/components/       Astro wrappers: Lab, DepLab, SafetyGrid, RuleGame, BreakIt, Reduce, Prover, Insight, Exercise, Proof, Deeper, InTheCode
+src/components/       Astro wrappers: Lab, DepLab, LinLab, SafetyGrid, RuleGame, BreakIt, Reduce, Prover, Insight, Exercise, Proof, Deeper, InTheCode
 src/pages/chapters/   the chapters, in MDX
 ```

@@ -1,0 +1,407 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 23-substructural
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import LinLab from '../../components/LinLab.astro';
+
+Every type system in this course so far lets you use a variable as often as you like: once, twice, or not at all. For a number, that's exactly right. Using `n` twice doesn't use it up, and forgetting it costs nothing.
+
+Some values are not like numbers. A **file handle** must be closed exactly once: forget to close it and you leak it, close it twice or write to it after closing and the program goes wrong. The same goes for a block of memory (freed once), a lock (released once), a network connection, or a coin (spent once). These values are **resources**, and the bugs that come with them, leaks, use after free, double free, are among the most common and expensive in practice. A type system that only checks *what* a value is can't catch them. It has to count *how many times* each value is used.
+
+This chapter builds such a type system. Part VI of the course is about resources, and this is where it starts:
+
+1. First, the three rules that the simply typed λ-calculus uses silently to copy and drop variables: the **structural rules**.
+2. Then the **linear λ-calculus**, which drops two of them, so that every variable is used exactly once. Each section has the idea, a short recipe, and one example worked step by step.
+3. Then what you get by putting one of the rules back: **affine** types (Rust's), and **relevant** types.
+4. Then the connectives that this finer view reveals: two kinds of "and", and `!`, which turns copying back on for one value at a time.
+5. And last, as in chapter 6, the logic behind the types: Girard's **linear logic**.
+
+## The rules you never noticed
+
+Recall chapter 3's rules for variables and application:
+
+$$
+\textsf{T-Var}\ \dfrac{x : T \in \Gamma}{\Gamma \vdash x : T}
+\qquad\qquad
+\textsf{T-App}\ \dfrac{\Gamma \vdash t_1 : T_1 \to T_2 \quad \Gamma \vdash t_2 : T_1}{\Gamma \vdash t_1\ t_2 : T_2}
+$$
+
+Two things are going on here that are easy to miss.
+
+- T-Var only asks that $x$ is *somewhere* in $\Gamma$. All the other variables of $\Gamma$ are simply ignored. So a variable can go unused: `λx:Nat. λy:Nat. x` never uses `y`.
+- T-App gives the *whole* context $\Gamma$ to both premises. So the function and the argument can both use the same variable: in `λx:Nat. plus x x`, `x` is used twice.
+
+Both are instances of general rules about contexts, which hold in the STLC whatever the term is. They're called **structural rules**, because they're about the structure of the context, not about any type or term:
+
+$$
+\textsf{Weakening}\ \dfrac{\Gamma \vdash t : T}{\Gamma, x : S \vdash t : T}
+\qquad
+\textsf{Contraction}\ \dfrac{\Gamma, x : S, x : S \vdash t : T}{\Gamma, x : S \vdash t : T}
+$$
+
+$$
+\textsf{Exchange}\ \dfrac{\Gamma, x : S, y : U, \Gamma' \vdash t : T}{\Gamma, y : U, x : S, \Gamma' \vdash t : T}
+$$
+
+- **Weakening**: an extra assumption doesn't hurt. A variable can go **unused**. (Chapter 3 stated it as a lemma.)
+- **Contraction**: two copies of the same assumption can be merged into one. Read from the bottom up: a variable can be **used twice**, each copy by a different part of the term.
+- **Exchange**: the order of the context doesn't matter.
+
+A type system is **substructural** when it drops some of them. Dropping one is not a restriction for its own sake: each one you drop turns a property of *every* variable into something the checker enforces.
+
+| Weakening | Contraction | Each variable is used | Called |
+|---|---|---|---|
+| yes | yes | any number of times | unrestricted (the STLC) |
+| yes | no | at most once | **affine** |
+| no | yes | at least once | **relevant** |
+| no | no | exactly once | **linear** |
+
+Dropping Exchange too gives **ordered** types, where variables must be used in the order they were bound; this chapter keeps Exchange everywhere, and *Going further* says a word about ordered types.
+
+The two rules match the two families of resource bugs exactly. **Weakening is a leak**: a file you never close is a variable you never use. **Contraction is a double use**: closing a file twice, or writing to it after closing it, uses the same handle twice. Linear types forbid both.
+
+## Linear types
+
+### The language
+
+The Lab of this chapter has a small language of its own, the **linear λ-calculus**. Its types are:
+
+| Type | Written | Meaning |
+|---|---|---|
+| $A \multimap B$ | `A -o B` | a function that uses its argument exactly once (read "A lollipop B") |
+| $A \otimes B$ | `A * B` | a pair: both an A and a B ("A tensor B") |
+| `Unit` | `Unit` | the empty pair, with one value `()` |
+| $A \mathbin{\&} B$ | `A & B` | a choice: an A or a B, whichever you pick ("A with B") |
+| $A \oplus B$ | `A + B` | a sum: an A or a B, whichever was built ("A plus B") |
+| $!A$ | `!A` | as many A's as you like ("of course A", or "bang A") |
+| `Bool` | `Bool` | `true` or `false`, used by `if` |
+| `A`, `File`, `Coin`… | | atomic types: any name with a capital letter |
+
+The Lab shows types with the symbols in the first column; you can type either. `⊗` binds tighter than `&`, then `⊕`, then `⊸`, which associates to the right: `A * B -o C` is $(A \otimes B) \multimap C$.
+
+Each type has a way to build a value and a way to use one:
+
+| Type | Build | Use |
+|---|---|---|
+| $A \multimap B$ | `\x : A. t` | `f a` |
+| $A \otimes B$ | `(a, b)` | `let (x, y) = p in t` |
+| `Unit` | `()` | `let () = u in t` |
+| $A \mathbin{\&} B$ | `<a, b>` | `fst p`, `snd p` |
+| $A \oplus B$ | `inl a as A + B`, `inr b as A + B` | `case s of inl x => t \| inr y => u` |
+| $!A$ | `!a` | `let !x = b in t` |
+
+There is also `let x = t in u`, `if`, and two kinds of top-level items: `let f = t` defines `f`, and `axiom c : T` declares a constant `c` of type `T`, for an interface whose implementation we don't care about (like a file system). Axioms and definitions can be used any number of times, like the functions of any program; only the variables bound *inside* a term are counted.
+
+Notice what's missing: there is no `fst` and `snd` for $\otimes$. Taking only the first half of a pair would drop the second half, which is weakening. To use a pair `p : A ⊗ B`, you take it apart, `let (a, b) = p in …`, and then you must use both `a` and `b`.
+
+### The rules
+
+The context is now a list of **linear** variables, written $\Delta$, each of which must be used exactly once. The rules say so by **splitting** the context: when a rule has several premises, each linear variable goes to exactly one of them.
+
+$$
+\textsf{T-Var}\ \dfrac{}{x : A \vdash x : A}
+\qquad
+\textsf{T-Abs}\ \dfrac{\Delta, x : A \vdash t : B}{\Delta \vdash \lambda x{:}A.\ t : A \multimap B}
+\qquad
+\textsf{T-App}\ \dfrac{\Delta_1 \vdash t : A \multimap B \quad \Delta_2 \vdash u : A}{\Delta_1, \Delta_2 \vdash t\ u : B}
+$$
+
+$$
+\textsf{T-Pair}\ \dfrac{\Delta_1 \vdash a : A \quad \Delta_2 \vdash b : B}{\Delta_1, \Delta_2 \vdash (a, b) : A \otimes B}
+\qquad
+\textsf{T-LetPair}\ \dfrac{\Delta_1 \vdash p : A \otimes B \quad \Delta_2, x : A, y : B \vdash t : C}{\Delta_1, \Delta_2 \vdash \mathsf{let}\ (x, y) = p\ \mathsf{in}\ t : C}
+$$
+
+Compare with chapter 3:
+
+- **T-Var** has *only* $x$ in its context. Nothing else is allowed, so nothing can be dropped at a leaf: no weakening.
+- **T-App** and **T-Pair** have $\Delta_1, \Delta_2$ below the bar, and each half goes to one premise. A variable can't go to both: no contraction.
+- **T-Abs** puts $x$ in the context of the body, which then has to use it, once.
+
+`T-Let` and `T-LetUnit` split the same way as `T-LetPair`, and `()` is typed in the empty context.
+
+### A recipe: checking linearity by hand
+
+1. **Find each binder**: the parameter of each λ, and the variables of each `let` and `case`.
+2. **Count its uses** in the body. In an application, a pair, or a `let`, the uses of the parts add up.
+3. **Exactly one**, or the program is rejected. Zero is a leak (no weakening), two or more is a double use (no contraction).
+
+The branches of `if`, `case` and `<a, b>` are an exception, explained in *Two kinds of and*: each branch counts on its own.
+
+### swap, step by step
+
+<LinLab tabs="tree,types,disc" example="lin-first" item={0} />
+
+The Derivation tab shows `swap`, which takes a pair apart and builds it again the other way around. Each judgment lists **only the variables its term uses**: that's what a context is, without weakening. Read it from the bottom:
+
+1. **T-Abs.** The conclusion is $\cdot \vdash \lambda p{:}A \otimes B.\ \ldots : A \otimes B \multimap B \otimes A$: no variables, since `swap` is closed (`·` is the empty context). Its premise adds the parameter: `p : A ⊗ B ⊢ let (a, b) = p in (b, a) : B ⊗ A`.
+2. **T-LetPair.** The context, `p : A ⊗ B`, is split in two. `p` goes to the left premise, `p : A ⊗ B ⊢ p : A ⊗ B`, a T-Var. The right premise gets nothing from below, but the `let` adds `a` and `b`: `a : A, b : B ⊢ (b, a) : B ⊗ A`.
+3. **T-Pair.** `a : A, b : B` is split again: `b : B` to the left premise, `b : B ⊢ b : B`, and `a : A` to the right one, `a : A ⊢ a : A`. (The order of the context doesn't matter: Exchange is still allowed.)
+
+Every leaf is a T-Var with exactly its variable, and every variable went to exactly one leaf: `swap` is linear. `compose` is too: each of `f`, `g` and `x` is used once.
+
+`dup` and `kill` are rejected, and the editor says why. In `dup`, `(x, x)` would need `x` in both premises of T-Pair: *x is used in both `x` and `x`: a linear variable can't be used twice (no contraction)*. In `kill`, the body `x` doesn't use `y`: *y is never used in the body of the λ: a linear variable must be used (no weakening)*.
+
+## Files, safely
+
+Here is the file interface from the introduction, as axioms:
+
+<LinLab tabs="types,tree,disc" example="lin-files" />
+
+`open` gives a new handle, and `close` takes it away for good: it returns `Unit`, not a `File`. `write` takes the handle and **gives it back**: the old handle is used up, and the program continues with the new one. That's the usual style of a linear interface: since each variable is used once, an operation that keeps a resource alive must return it. Here, `let f = write f in …` reuses the name `f` for the new handle, which hides the old one.
+
+The first program, `good`, opens a file, writes twice and closes it, using each handle once. The other three are rejected, each with one of the bugs of the introduction:
+
+- **`leak`** never closes the file. The last handle, the `f` returned by the second `write`, is bound by `let` and never used: *f is never used after the let: a linear variable must be used (no weakening)*.
+- **`useAfterClose`** closes `f`, then writes to it. `let () = close f in close (write f)` is a T-LetUnit, which splits its context in two: `f` would have to go to `close f` *and* to `close (write f)`: *f is used in both `close f` and `close (write f)`: a linear variable can't be used twice (no contraction)*.
+- **`doubleClose`** is the same, with `close f` twice.
+
+Select `useAfterClose` in the Derivation tab: the error is on the T-LetUnit node, and both of its premises have `f : File` in their context.
+
+Notice what the checker *didn't* need to know: what a file is, or what `close` does. The types alone (`close` returns no handle, `write` returns one) are enough. This is why linear types are useful in practice: the rules are generic, and an interface designer only has to choose which operations consume a resource and which give it back.
+
+## Turning the rules back on
+
+What if you put back one structural rule? The menu above the editor checks the program with any combination of the two. Each structural rule that's allowed shows up in the derivation as a node of its own: **Weakening** adds a variable that goes unused, and **Contraction** lists a variable twice above its bar, one copy for each premise that uses it.
+
+The Disciplines tab of *Files, safely* shows all four at once:
+
+| | linear | affine | relevant | unrestricted |
+|---|---|---|---|---|
+| `good` | ✓ | ✓ | ✓ | ✓ |
+| `leak` | ✗ | ✓ | ✗ | ✓ |
+| `useAfterClose` | ✗ | ✗ | ✓ | ✓ |
+| `doubleClose` | ✗ | ✗ | ✓ | ✓ |
+
+- **Affine** types (weakening, no contraction) catch the double uses, but not the leak. Switch the menu to affine and look at the derivation of `leak`: the body `()` gets a Weakening node, *f unused*, which adds `f : File` to its context. This is where **Rust** stands (chapter 24): a value can be moved at most once, and a value that's never used is fine, because the compiler inserts the call to its destructor (`drop`) itself, which closes the file. The leak is fixed by the compiler, not ruled out by the types.
+- **Relevant** types (contraction, no weakening) catch the leak, but not the double uses. They are rarer as a programming discipline; in logic, they are the basis of *relevance logic*, where an implication $A \to B$ must actually use $A$.
+- **Unrestricted** is the STLC: every program is accepted. Look at the derivation of `doubleClose`: a Contraction node, *f used twice*, turns `f : File` into `f : File, f : File`, and T-LetUnit gives one copy to each `close f`. That's what the STLC does without saying so.
+
+Back in *Each variable, exactly once*, `dup` is relevant but not affine, and `kill` is affine but not relevant.
+
+<Insight title="Why the derivation only lists used variables">
+In chapter 3, every node of a derivation had the whole context: all the variables in scope. Here, each node lists only the linear variables its term uses. Without weakening, that's not a choice of presentation: a derivation of $\Delta \vdash t : A$ *must* use every variable of $\Delta$, so $\Delta$ is exactly the free variables of $t$. With weakening, a variable can appear without being used, and the Lab adds it where it's needed, with an explicit Weakening node, so that you can see each place where the STLC would have dropped a variable silently.
+</Insight>
+
+## Two kinds of "and"
+
+In the STLC, there's one way to have "an A and a B": a pair. With resources, there are two, and the difference is the difference between a **meal deal** and a **menu**. Here, one coin buys one drink:
+
+<LinLab tabs="types,tree,disc" example="lin-with" />
+
+- `menu` takes a coin and offers a coffee *or* a tea: `<coffee c, tea c>`, of type `Coffee & Tea`. Both components use the same coin `c`. That's not contraction: only one of the two will ever be computed, because whoever gets the menu must **choose**, with `fst` or `snd`. `breakfast` chooses the coffee.
+- `both` gives a coffee *and* a tea, `(coffee c, tea d)`, of type `Coffee ⊗ Tea`: you get both, so it takes two coins.
+- `cheat` tries to get both drinks with one coin, and is rejected: `c` would go to both premises of T-Pair.
+
+The rules for $\mathbin{\&}$ say it: the two premises of T-With **share** their context instead of splitting it.
+
+$$
+\textsf{T-With}\ \dfrac{\Delta \vdash a : A \quad \Delta \vdash b : B}{\Delta \vdash \langle a, b \rangle : A \mathbin{\&} B}
+\qquad
+\textsf{T-Fst}\ \dfrac{\Delta \vdash p : A \mathbin{\&} B}{\Delta \vdash \mathsf{fst}\ p : A}
+\qquad
+\textsf{T-Snd}\ \dfrac{\Delta \vdash p : A \mathbin{\&} B}{\Delta \vdash \mathsf{snd}\ p : B}
+$$
+
+In the derivation of `menu`, both premises of T-With have `c : Coin` in their context. Since each branch is checked on its own, both must use **the same** variables: a branch that used fewer would drop them, which is weakening.
+
+The connectives that split the context ($\otimes$, $\multimap$) are called **multiplicative**, and the ones that share it ($\mathbin{\&}$, $\oplus$) **additive**. In the STLC, with weakening and contraction, the two kinds of "and" are the same: from a pair you can get either component (by weakening the other), and from a choice you can get a pair (by contracting the context, and computing both).
+
+### One or the other: ⊕ and if
+
+Sums work the same way. `case` takes apart an `A ⊕ B`, which *was built* as one of the two, and the program must be ready for either:
+
+$$
+\textsf{T-Case}\ \dfrac{\Delta_1 \vdash s : A \oplus B \quad \Delta_2, x : A \vdash t : C \quad \Delta_2, y : B \vdash u : C}{\Delta_1, \Delta_2 \vdash \mathsf{case}\ s\ \mathsf{of}\ \mathsf{inl}\ x \Rightarrow t \mid \mathsf{inr}\ y \Rightarrow u : C}
+$$
+
+The scrutinee gets its own part of the context, $\Delta_1$, and the two branches **share** the rest, $\Delta_2$: only one of them runs. `if` is the same, with a `Bool`.
+
+<LinLab tabs="types,tree,disc" example="lin-plus" />
+
+`maybeWrite` closes the file in both branches (after writing to it in one). `forget` closes it in one branch and not the other: *the then branch uses f, the else branch doesn't: both must use the same linear variables (no weakening)*. As affine types, `forget` is fine, and its derivation has a Weakening node on the `else` branch. `finish` gets either a file or nothing (`File ⊕ Unit`), and in both cases leaves nothing open.
+
+So the rule for branches is: **each branch uses the variables exactly once, on its own**. That's step 4 of the recipe:
+
+4. **In `if`, `case` and `<a, b>`**, count the uses in each branch separately: every branch must use each variable exactly once.
+
+## ! : as many as you like
+
+A linear language where *every* variable is used once is too strict for most programs. A function you want to call twice, a configuration you read in many places, a number: these are not resources. The type $!A$ ("of course A") is an A that can be **copied and dropped**: the structural rules come back, for one value at a time.
+
+The context gets a second part: **unrestricted** variables, written $\Gamma$, before a semicolon. A judgment is now $\Gamma ; \Delta \vdash t : A$. Every premise of every rule gets all of $\Gamma$ (as in the STLC), and only $\Delta$ is split. The two rules for $!$:
+
+$$
+\textsf{T-Bang}\ \dfrac{\Gamma ; \cdot \vdash t : A}{\Gamma ; \cdot \vdash\ !t : {!A}}
+\qquad
+\textsf{T-LetBang}\ \dfrac{\Gamma ; \Delta_1 \vdash b : {!A} \quad \Gamma, x : A ; \Delta_2 \vdash t : B}{\Gamma ; \Delta_1, \Delta_2 \vdash \mathsf{let}\ {!x} = b\ \mathsf{in}\ t : B}
+$$
+
+- **T-Bang** makes a value unrestricted, but only if it uses **no linear variable** ($\cdot$, the empty $\Delta$). Otherwise, copying the value would copy the resources inside it.
+- **T-LetBang** uses an unrestricted value: it binds `x` in $\Gamma$, where it may be used any number of times, including zero.
+- An unrestricted variable is used by **T-UVar**, $\Gamma ; \cdot \vdash x : A$ for $x : A \in \Gamma$.
+
+<LinLab tabs="types,tree,disc" example="lin-bang" />
+
+`twice` takes an unrestricted function, `f : !(A ⊸ A)`, and applies it twice. In its derivation, `g` is in $\Gamma$ (before the `;`) at every node of the body of the `let !`, and both uses of `g` are T-UVar leaves, with nothing in $\Delta$. `copy` and `drop` copy and drop a `!A`. `promote` is rejected: `!x` uses the linear `x`, *!x can be copied, so it may only use unrestricted variables, and x is linear*.
+
+<Insight title="The STLC inside linear types">
+Girard noticed that the ordinary function type can be written with $!$:
+
+$$
+A \to B \;=\; {!A} \multimap B
+$$
+
+A function that may use its argument any number of times is a linear function that takes an unrestricted argument. Translating every type this way (and every λ into a λ followed by a `let !`) turns any STLC program into a linear one. So linear types don't lose anything: they split the STLC's arrow into two finer pieces, the linear function $\multimap$ and the permission to copy $!$.
+</Insight>
+
+## Linear logic
+
+Chapter 6 read types as propositions and programs as proofs. The same reading works here, and gives **linear logic**, introduced by Jean-Yves Girard in 1987. Its propositions are about **resources**: a proof of $A \multimap B$ consumes an A to produce a B, and a hypothesis can't be used twice or thrown away.
+
+<LinLab tabs="types,disc" example="lin-logic" />
+
+Each item is a proof of its type:
+
+- `comm`: $A \otimes B \multimap B \otimes A$, the tensor is commutative.
+- `pick`: $A \mathbin{\&} B \multimap A$, from a choice you can pick one.
+- `curry`: $(A \otimes B \multimap C) \multimap A \multimap B \multimap C$.
+- `distrib`: $A \otimes (B \oplus C) \multimap (A \otimes B) \oplus (A \otimes C)$, the tensor distributes over plus.
+
+And two of chapter 6's tautologies are not provable: `contract`, $A \multimap A \otimes A$, would duplicate an A, and `weaken`, $A \otimes B \multimap A$, would throw a B away. In the Disciplines tab, each is accepted exactly by the systems that have its structural rule.
+
+A classic way to read the connectives, from Girard, is with money and a vending machine. Say `A` is "I have a dollar", `C` "I have a coffee", `T` "I have a tea":
+
+| Proposition | Reading |
+|---|---|
+| $A \multimap C$ | a dollar buys a coffee (and the dollar is gone) |
+| $C \otimes T$ | a coffee and a tea, both |
+| $C \mathbin{\&} T$ | a coffee or a tea, **my** choice |
+| $C \oplus T$ | a coffee or a tea, **the machine's** choice |
+| $!A$ | an endless supply of dollars |
+| `Unit` (written $1$ in logic) | nothing at all: no resource |
+
+### The rest of linear logic
+
+The Lab has **intuitionistic** linear logic: one conclusion per judgment, as in chapter 6. Girard's full, **classical** linear logic has more:
+
+- **Linear negation** $A^\perp$: the *dual* of A, a consumer of A. It's involutive, $A^{\perp\perp} = A$, without any of the problems of chapter 7: no classical axiom is needed.
+- **Par**, written A ⅋ B, the dual of $\otimes$: the negation of $A \otimes B$ is $A^\perp$ ⅋ $B^\perp$. Linear implication is defined from it: $A \multimap B$ is $A^\perp$ ⅋ B. Par is hard to read as a type of values; it makes sense in the reading of linear logic as **session types**, the types of communication protocols (chapter 27). There, a channel of type $A \otimes B$ *sends* an A and then behaves as B, and a channel of type A ⅋ B *receives* an A and then behaves as B (Luís Caires and Frank Pfenning, 2010; Philip Wadler, 2012).
+- **Why not**, $?A$, the dual of $!A$: $({!A})^\perp = {?}(A^\perp)$.
+- More units: $\bot$ for ⅋; $\top$ for &, which can be proved in any context, so it can absorb leftover resources; and $0$ for ⊕, the empty sum, which has no proof.
+
+The De Morgan laws all hold, as in classical logic, and yet proofs still compute: cut elimination, the logical side of β-reduction, works for classical linear logic too.
+
+## What linearity buys
+
+- **Resource safety**, as in this chapter: no leaks, no double frees, no use after close, checked by the types.
+- **Updates in place.** A value that's used exactly once has no other reference to it. So a function that takes it and returns a modified version can modify it *in place*, without copying, and nobody can tell. This is the idea of Philip Wadler's *Linear types can change the world!* (1990), and of the **uniqueness types** of the language Clean.
+- **Normalization for free.** With only $\multimap$ and $\otimes$, every variable occurs exactly once in its scope, so a β-step never copies an argument and never drops one. Every step makes the term strictly smaller, and every term reaches a normal form in fewer steps than its size. Chapter 5 needed logical relations to prove normalization for the STLC; here, counting is enough. (The branches of `&`, `case` and `if` may each mention the same variable, so substituting into them copies; and with $!$, copying is fully back. Then the proof needs more work.)
+
+Many recent languages have some form of substructural types:
+
+- **Rust**: affine types (ownership and moves), with borrowing to use a value without consuming it. Chapter 24.
+- **Haskell**, with the `LinearTypes` extension: a function `a %1 -> b` uses its argument exactly once.
+- **Idris 2**, based on **quantitative type theory**: each variable has a multiplicity, 0, 1 or "any". Chapter 27.
+- **Move**, a language for smart contracts, where a type has the *abilities* `copy` and `drop`, or not. They are exactly contraction and weakening, chosen type by type, so that a coin can't be copied or lost.
+- **Clean** (uniqueness types), **ATS** and **Austral**.
+
+### Going further: ordered types
+
+Dropping **Exchange** too gives **ordered** types, where the context is a sequence and each variable must be used exactly once, *in order*. The function type splits again, into two: one that takes its argument on the left, one on the right. That's the **Lambek calculus** (Joachim Lambek, 1958), invented to describe the grammar of natural languages: a transitive verb is something that takes a noun phrase on its right and then one on its left to make a sentence. Ordered types have also been used for stack-allocated memory, where the last thing allocated is the first freed.
+
+## What's next
+
+Threading a handle through every operation, `let f = write f in …`, is tedious, and most operations, like reading a file, don't consume the file at all. Chapter 24 adds **borrowing**: lending a value for a while without giving it away, which is how Rust gets away with affine types without returning every value. And chapter 26 will meet the tensor again, as the **separating conjunction** of separation logic: $P * Q$ holds of a heap that splits into two disjoint parts, one for $P$ and one for $Q$. That's T-Pair's context split, for memory.
+
+## Exercises
+
+<Exercise n="1" title="Linear or not?">
+Predict which of these are linear, then check your answers in *Each variable, exactly once*, by adding them as definitions.
+```
+let a = \f : A -o A -o B. \x : A. f x x
+let b = \p : A * A. let (x, y) = p in (y, x)
+let c = \p : A & B. (fst p, snd p)
+let d = \p : A & B. <snd p, fst p>
+```
+
+<Fragment slot="solution">
+`b` and `d` are linear; `a` and `c` are not. In `a`, `x` is used twice, by the two arguments of `f` (T-App splits the context). In `c`, `p` is used twice, by the two components of a ⊗ pair, which split the context too. `d` uses `p` once in each component of a `&` choice, which share their context: `d` swaps a choice, `A & B ⊸ B & A`. `a` is relevant, and `c` is relevant too: both are accepted when contraction is allowed.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Two files">
+In *Files, safely*, write `copyBoth`, which opens two files, writes to each, and closes both. Then try to write `closeIf`, which takes a `Bool` and a `File` and closes the file only when the `Bool` is `true`. Why is `\b : Bool. \f : File. if b then close f else f` rejected, and what type can `closeIf` have instead?
+
+<Fragment slot="solution">
+```
+let copyBoth = let f = open () in let g = open () in
+  let f = write f in let g = write g in
+  let () = close f in close g
+```
+Each handle is used once. `if b then close f else f` is ill typed for a different reason: its branches have different types, `Unit` and `File`. To close a file *or not*, the result has to say which happened, with a sum: `\b : Bool. \f : File. if b then inr (close f) as File + Unit else inl f as File + Unit`, of type `Bool ⊸ File ⊸ File ⊕ Unit`. The caller then has to `case` on it, and close the file in the `inl` branch: the obligation travels with the type.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="A proof with a choice">
+Prove $(A \multimap C) \mathbin{\&} (B \multimap C) \multimap (A \oplus B \multimap C)$ in *Provable, or not*. Then explain why the same with $\otimes$ instead of $\mathbin{\&}$, $(A \multimap C) \otimes (B \multimap C) \multimap (A \oplus B \multimap C)$, is not provable in linear logic, but is in affine logic.
+
+<Fragment slot="solution">
+```
+let cases = \h : (A -o C) & (B -o C). \s : A + B.
+  case s of inl a => fst h a | inr b => snd h b
+```
+`h` is used once in each branch, and the branches share their context. With ⊗, both functions arrive, and each branch can only use one of them: the other one would be dropped.
+```
+let cases2 = \h : (A -o C) * (B -o C). \s : A + B. let (f, g) = h in
+  case s of inl a => f a | inr b => g b
+```
+As linear types, `cases2` is rejected: the `inl` branch uses `f` and not `g`. As affine types, it's accepted, with a Weakening node on each branch, for the function it doesn't use.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Which discipline?">
+For each type, say which of linear, affine, relevant and unrestricted logic can prove it, then check with the Disciplines tab.
+```
+A -o B -o A        A -o A * A        A * A -o A        A -o B -o A * B
+```
+
+<Fragment slot="solution">
+- `A ⊸ B ⊸ A` drops `B`: affine and unrestricted (`\x : A. \y : B. x`).
+- `A ⊸ A ⊗ A` copies `A`: relevant and unrestricted (`\x : A. (x, x)`).
+- `A ⊗ A ⊸ A` drops one A: affine and unrestricted (`\p : A * A. let (x, y) = p in x`).
+- `A ⊸ B ⊸ A ⊗ B` uses each once: all four (`\x : A. \y : B. (x, y)`).
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="The K combinator, with !">
+Using Girard's translation $A \to B = {!A} \multimap B$, write the linear version of `λx. λy. x`, of type ${!A} \multimap {!B} \multimap A$, in *As many as you like*. Which variable ends up unused, and why is that allowed?
+
+<Fragment slot="solution">
+```
+let k = \x : !A. \y : !B. let !a = x in let !b = y in a
+```
+`x` and `y` are linear, and each is used once, by a `let !`. `b` is unused, but it's unrestricted (in Γ), so it may be dropped. The `!` on `B` is what gives the permission to throw the second argument away.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Jean-Yves Girard, *Linear logic* (Theoretical Computer Science, 1987): the original paper, with proof nets and the exponentials.
+- Philip Wadler, *A taste of linear logic* (MFCS 1993): a gentle introduction to intuitionistic linear logic and its λ-calculus, close to this chapter's.
+- David Walker, *Substructural type systems*, chapter 1 of *Advanced Topics in Types and Programming Languages* (Pierce, ed., 2005): linear, affine, relevant and ordered types, with an implementation in the style of TAPL.
+- Andrew Barber, *Dual intuitionistic linear logic* (Edinburgh, 1996): the Γ ; Δ contexts used here.
+- Philip Wadler, *Linear types can change the world!* (1990): updates in place.
+- Jean-Philippe Bernardy, Mathieu Boespflug, Ryan Newton, Simon Peyton Jones and Arnaud Spiwack, *Linear Haskell* (POPL 2018): linear types in an existing language, on the arrow.
+- Robert Atkey, *Syntax and semantics of quantitative type theory* (LICS 2018), and Edwin Brady, *Idris 2: quantitative type theory in practice* (ECOOP 2021).
+- Frank Pfenning, lecture notes on linear logic (Carnegie Mellon, 2012), for sequent calculus, proof search and the connection to session types.
+</Deeper>
+
+<InTheCode>
+- `src/lib/linear.ts`: the linear λ-calculus: parser, printer, and a checker parameterized by which structural rules it allows. Each premise's context is the variables its term uses; a rule with several premises splits it (`split`) or shares it (`share`), and adds a Contraction or Weakening node where the discipline allows one.
+- `src/scripts/linlab.ts`: the Lab of this chapter, with its Types, Derivation and Disciplines tabs.
+- `src/lib/linear.test.ts`: the tests, including every example of the chapter in the four disciplines, and the solutions to the exercises.
+</InTheCode>
