@@ -32,7 +32,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 20, part: V, slug: '20-inductive', title: 'Inductive types', blurb: 'Declaring types by their constructors: eliminators, where recursion and induction are the same thing, inductive families, and the positivity check.', ready: true },
   { n: 21, part: V, slug: '21-equality', title: 'Equality', blurb: 'One declaration for equality of every type: refl, the eliminator J, transport to rewrite types with proofs, proofs about proofs, and a glimpse of homotopy type theory.', ready: true },
   { n: 22, part: V, slug: '22-proof-assistant', title: 'A tiny proof assistant', blurb: 'Holes and goals, bidirectional checking, implicit arguments and motives found by unification, and a tower of universes: proving theorems in the browser.', ready: true },
-  { n: 23, part: VI, slug: '23-substructural', title: 'Substructural types', blurb: 'Drop weakening and contraction: linear and affine types, and linear logic.', ready: false },
+  { n: 23, part: VI, slug: '23-substructural', title: 'Substructural types', blurb: 'Types that count: drop weakening and contraction, and every variable is used exactly once. Linear and affine types for resources, two kinds of “and”, and linear logic.', ready: true },
   { n: 24, part: VI, slug: '24-ownership', title: 'Ownership and borrowing', blurb: 'Rust’s model as an affine type system with regions.', ready: false },
   { n: 25, part: VI, slug: '25-hoare', title: 'Hoare logic', blurb: 'Pre- and postconditions, weakest preconditions, and loop invariants.', ready: false },
   { n: 26, part: VI, slug: '26-separation', title: 'Separation logic', blurb: 'The separating conjunction and the frame rule: local reasoning about the heap.', ready: false },
