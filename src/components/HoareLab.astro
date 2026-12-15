@@ -1,0 +1,26 @@
+---
+// The Lab of Hoare logic (chapter 25): each procedure's verification conditions, proved or refuted,
+// its proof outline (an assertion between each two statements), and a run on one input.
+interface Props {
+  example?: string;
+  /** Comma-separated example ids for the menu; defaults to every example of chapter 25. */
+  examples?: string;
+  /** Comma-separated tabs among check, outline, run. */
+  tabs?: string;
+  tab?: string;
+  /** The procedure the Outline and Run tabs start with (default: the example's). */
+  proc?: string;
+  caption?: string;
+}
+const { example, examples, tabs, tab, proc, caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-hoarelab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-proc={proc}>
+    <noscript>This widget needs JavaScript.</noscript>
+  </tt-hoarelab>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/hoarelab';
+</script>
