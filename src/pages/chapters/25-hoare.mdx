@@ -1,0 +1,329 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 25-hoare
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import HoareLab from '../../components/HoareLab.astro';
+
+Chapter 24's borrow checker knows *who* may change a value, and when. It has no idea *what* the program does to it. Here is a function it accepts happily:
+
+```rust
+fn sum(n: Int) -> Int {
+  let mut i = 0;
+  let mut s = 0;
+  while i < n { s = s + i; i = i + 1; }
+  s
+}
+```
+
+It's meant to compute $1 + 2 + \dots + n$, and it doesn't: it adds $0 + 1 + \dots + (n-1)$. Every type is right. A test with `n = 0` passes. To catch this bug, the checker needs to know what the program is *supposed* to compute, and a way to check each statement against it.
+
+That's **Hoare logic**. You write what must be true before a piece of code, the **precondition**, and what will then be true after it, the **postcondition**. The logic gives one rule per kind of statement, and from them, a machine can check that the code keeps its promise, for *every* input, not just the ones you tested. Types, in the first 24 chapters, were a light version of this: a type is a postcondition that only talks about the *kind* of the result.
+
+This chapter builds a verifier for a small imperative language:
+
+1. First, **Hoare triples**, the statements of the logic: what $\{P\}\ c\ \{Q\}$ means.
+2. Then **assignment**, where the rule runs backward, and **weakest preconditions**, which turn checking a program into computing a formula and proving it.
+3. Then conditionals, and **loop invariants**, the one thing a verifier can't compute for you.
+4. Then **termination**, and what the verifier promises when you don't prove it.
+
+Each section has the idea, a short recipe, and one example worked step by step in the Lab.
+
+## The language
+
+The Lab's language has integer variables and nothing else:
+
+| The Lab | Means |
+|---|---|
+| `x := e;` | assignment; `e` uses `+`, `-`, `*`, numbers and variables |
+| `skip;` | do nothing |
+| `if c { … } else { … }` | the `else` part is optional |
+| `while c invariant I decreases e { … }` | a loop, with its annotations (below) |
+| `assert P;` | `P` must hold here |
+| `proc f(x, y) requires P ensures Q { … }` | a procedure, with its pre- and postcondition |
+
+Conditions and annotations are **formulas**: comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`, combined with `&&`, `||`, `!` and, in annotations only, `==>` (implies). Annotations can also say `old(x)`: the value the parameter `x` had when the procedure started. Variables don't need to be declared, and a variable that isn't a parameter has no known value until it's assigned. There are no arrays, no pointers and no procedure calls. Comments start with `//`.
+
+## Hoare triples
+
+<HoareLab example="hoare-swap" />
+
+The central statement of the logic is the **Hoare triple** (Tony Hoare, 1969):
+
+$$
+\{P\}\ c\ \{Q\}
+$$
+
+It says: **if** $P$ holds before $c$ runs, and $c$ terminates, **then** $Q$ holds after. $P$ and $Q$ are formulas about the program's variables. A procedure is a triple: `requires` is $P$, the body is $c$, `ensures` is $Q$.
+
+The first example swaps two numbers, and says so: `ensures x == old(y) && y == old(x)`. The **Proof obligations** tab lists, for each procedure, the formulas the verifier had to prove, called **goals**, with ✓ when it proved them. `swap` and `swapArith` are verified: for every pair of numbers, they swap them. The editor shows the verdict on the line of each `proc`.
+
+`swapWrong` overwrites `x` before saving it. The verifier says why it fails: the goal `y == old(x)` is false for *old(x) = 0, old(y) = -1, x = 0, y = -1*. That's a **counterexample**: start with `x = 0` and `y = -1`, and `swapWrong` ends with `y = -1`, not `0`. Open the **Run** tab, pick `swapWrong`, and run it on `x = 3, y = 5`: the last row says the postcondition is false, since both variables end up equal to 5.
+
+A run tests one input; the verifier covers them all. That's the difference between testing and proving, and the rest of the chapter is about how the verifier does it.
+
+Two things about the meaning of a triple:
+
+- **It promises nothing when $P$ is false.** If the precondition doesn't hold, the procedure may do anything. Run `inc` of the next example on `x = -5`: the Lab says the precondition is false, and that there's nothing to check.
+- **It promises nothing when $c$ doesn't terminate.** That's **partial correctness**, and it's the subject of the last section.
+
+## Assignment runs backward
+
+<HoareLab example="hoare-wp" proc="twoSteps" tab="outline" />
+
+What should the rule for `x := e` be? Take `inc`: `x := x + 1`, with postcondition `x > 0`. What must hold *before* the assignment, for `x > 0` to hold *after*? The new `x` is the old `x + 1`, so the old value must satisfy `x + 1 > 0`. The precondition is the postcondition with `x + 1` in place of `x`:
+
+$$
+\textsf{Assign}\ \dfrac{}{\{Q[e/x]\}\ x := e\ \{Q\}}
+$$
+
+$Q[e/x]$ is chapter 2's substitution: replace every `x` in $Q$ by $e$. The rule is an axiom, with no premise, and it goes **backward**: from the postcondition, it computes a precondition. There's no equally simple forward rule. Starting from `x > 5` and running `x := x * 0`, what's true after? Something about the old `x`, which is gone; you'd need "there exists an old value of `x` that was greater than 5". Backward, nothing is lost: the formula just talks about the expression instead of the variable.
+
+The **Proof outline** tab above shows `twoSteps` with an assertion in braces between each two statements. Read it from the bottom up:
+
+1. `{ z > x }`: the postcondition.
+2. `z := y + 1;` Replace `z` by `y + 1`: `{ y + 1 > x }`.
+3. `y := x*2;` Replace `y` by `x*2`: `{ x*2 + 1 > x }`.
+4. The top: `{ x >= 0 }`, the precondition, then an arrow `⇒ ✓` and `{ x*2 + 1 > x }`. The arrow is the only thing left to prove: the precondition must **imply** the formula computed at the top. Here, if `x >= 0`, then `2x + 1 > x`, so it's ✓.
+
+Steps 2 and 3 used a second rule, for sequences: to get through `c₁; c₂`, compute backward through `c₂`, then through `c₁`. Step 4 used a third, the **rule of consequence**: a precondition can always be made stronger, and a postcondition weaker.
+
+$$
+\textsf{Seq}\ \dfrac{\{P\}\ c_1\ \{R\} \quad \{R\}\ c_2\ \{Q\}}{\{P\}\ c_1;\ c_2\ \{Q\}}
+\qquad
+\textsf{Consequence}\ \dfrac{P \Rightarrow P' \quad \{P'\}\ c\ \{Q'\} \quad Q' \Rightarrow Q}{\{P\}\ c\ \{Q\}}
+$$
+
+Pick `tooWeak` in the menu. Its precondition is `x >= -1`, and the implication at the top is `x >= -1 ⇒ x + 1 > 0`, which fails for `x = -1`: the outline shows `⇒ ✗`, and the Proof obligations tab shows the counterexample.
+
+### Weakest preconditions
+
+The formula computed at the top has a name: the **weakest precondition** of the program for $Q$, written $\mathrm{wp}(c, Q)$ (Edsger Dijkstra, 1975). It's a precondition, $\{\mathrm{wp}(c, Q)\}\ c\ \{Q\}$, and it's the **weakest** one: every other precondition that works implies it. "Weak" means "asks for little": `x >= 0` is stronger than `x >= -1`, which is stronger than `true`.
+
+So checking a triple is a computation followed by one proof:
+
+$$
+\{P\}\ c\ \{Q\} \quad\text{holds exactly when}\quad P \Rightarrow \mathrm{wp}(c, Q)
+$$
+
+The implications that are left to prove are called **verification conditions**. The tool that computes them is a **verification condition generator**, and the tool that proves them is a **prover**. The Lab has both.
+
+### A recipe: checking a procedure without loops
+
+1. **Start from the postcondition**, at the bottom.
+2. **Go up one statement at a time.** For `x := e`, substitute `e` for `x` in the formula below. For `skip`, nothing changes. For `assert P`, add `P` with `&&`.
+3. **At the top, prove** that the precondition implies the formula you got.
+4. **If the proof fails, find values** that make the precondition true and the formula false: run the procedure on them, and the postcondition fails.
+
+<Insight title="Who proves the verification conditions?">
+The Lab's prover handles **linear arithmetic** over the integers: sums of variables times constants, compared with `<=` or `==`. Negate the goal, put it next to the hypotheses, and look for a contradiction: combine two inequalities to eliminate a variable, then the next one, until either `0 <= -1` appears (the goal is proved) or no variable is left. That's **Fourier–Motzkin elimination** (Fourier, 1826). Over the integers, one extra step helps: `2*x <= 1` becomes `x <= 0`, since `x` is a whole number.
+
+A product like `i*(i+1)` is not linear. The Lab expands it, `i*i + i`, and treats `i*i` as an unknown of its own. That's enough for this chapter's loops, but not for everything: it can't prove `x*x >= 0`. No prover can do everything: arithmetic with `+` and `*` is undecidable, by Gödel's incompleteness theorem. Real verifiers like Dafny, Why3 and Frama-C hand their verification conditions to an **SMT solver** such as Z3, which combines a SAT solver with decision procedures for arithmetic, arrays and more, and sometimes still needs a hint from the programmer.
+</Insight>
+
+## Conditionals
+
+<HoareLab example="hoare-if" proc="max" tab="outline" />
+
+Going backward through an `if`, the verifier doesn't know which branch will run. So it asks for both: if the condition is true, the precondition of the `then` branch must hold; if it's false, the one of the `else` branch.
+
+$$
+\mathrm{wp}(\texttt{if } b\ \{c_1\} \texttt{ else } \{c_2\},\ Q) \;=\; (b \Rightarrow \mathrm{wp}(c_1, Q)) \;\wedge\; (\lnot b \Rightarrow \mathrm{wp}(c_2, Q))
+$$
+
+The outline of `max` shows it: the postcondition at the end of each branch, the substitution `m := x` or `m := y` above it, and at the top, the two halves joined. Each half is trivial once you know which branch you're in: in the `then` branch, `x >= y` is a hypothesis, so `x >= x && x >= y` holds.
+
+`absWrong` forgot the `else` branch. Its outline has `{ r >= 0 && … }` at the start of the empty `else`, so the verifier must prove `r >= 0` knowing only that `!(x < 0)`. It can't: `r` was never assigned, and the counterexample says *r = -1, x = 0*. A variable that hasn't been assigned could hold anything, so the verifier treats it like an input. Run `absWrong` on `x = 3`: the run stops with *r is read before it is assigned*.
+
+## Loops need invariants
+
+For a loop, the recipe breaks. `wp(while b { c }, Q)` would have to say what holds before zero iterations, one iteration, two, and so on, with no bound: it's the limit of an infinite sequence of formulas, and in general it can't be written as a formula the verifier could compute. Abstract interpretation approximates such limits; Hoare logic asks the programmer instead.
+
+A **loop invariant** is a formula that holds every time the program reaches the loop's condition: before the first iteration, and after each one. With an invariant $I$, the loop needs three checks:
+
+1. **Entry**: $I$ holds when the program reaches the loop.
+2. **Preservation**: if $I$ holds and the condition $b$ is true, then after the body, $I$ holds again: $\{I \wedge b\}\ c\ \{I\}$.
+3. **Exit**: if $I$ holds and $b$ is false, the loop is done, and $I \wedge \lnot b$ must imply what comes next.
+
+$$
+\textsf{While}\ \dfrac{\{I \wedge b\}\ c\ \{I\}}{\{I\}\ \texttt{while } b\ \{c\}\ \{I \wedge \lnot b\}}
+$$
+
+That's the whole rule. The entry and exit checks come from the rule of consequence, around it. The verifier then treats the loop as a black box: going backward, the precondition of the loop is just $I$, and the loop's body is checked separately.
+
+<HoareLab example="hoare-loop" proc="sum" tab="outline" />
+
+`sum` adds $1 + 2 + \dots + n$, and promises `2*s == n*(n+1)` (Gauss's formula, without the division). Its invariant is in two clauses, which are joined with `&&`: `0 <= i && i <= n`, and `2*s == i*(i+1)`, the postcondition with `i` in place of `n`. Here are the three checks, as the outline shows them:
+
+1. **Entry.** From `{ 0 <= i && i <= n && 2*s == i*(i + 1) }` just before `while`, go up through `s := 0` and `i := 0`: at the top, `0 <= 0 && 0 <= n && 2*0 == 0*(0 + 1)`. The precondition `n >= 0` implies it: `⇒ ✓`.
+2. **Preservation.** Inside the loop, at the bottom of the body, the invariant again. Go up through `s := s + i` and `i := i + 1`: the first line of the body says `0 <= i + 1 && i + 1 <= n && 2*(s + (i + 1)) == (i + 1)*(i + 1 + 1)`. Above it, the hypotheses: the invariant and the condition `i < n`. Do they imply it? `i + 1 <= n` follows from `i < n` for integers. Expanding, the last part says `2s + 2i + 2 = i² + 3i + 2`, and since `2s = i² + i` by the invariant, that's true: `⇒ ✓`.
+3. **Exit.** After the loop: `{ … && !(i < n) }`, then `⇒ ✓ { 2*s == n*(n + 1) }`. From `i <= n` and `!(i < n)`, `i == n`, and then `2*s == i*(i+1)` is the postcondition.
+
+The Run tab runs `sum` on `n = 4`, and checks the invariant each time the program reaches the loop's condition: five times, for `i = 0, 1, 2, 3, 4`.
+
+### When an invariant fails
+
+The menu has two broken versions of `sum`, and they fail in different ways.
+
+**`sumWeak`'s invariant is too weak**: it forgot `i <= n`. Entry and preservation are ✓, but the exit check fails, with the counterexample *i = 1, n = -1, s = 1*. That's a state no run ever reaches: `n` is never negative. But the verifier knows nothing about the state after the loop except the invariant and `!(i < n)`, and those allow it. When a counterexample to a loop check looks impossible, the invariant is missing the fact that makes it impossible. Here, adding `i <= n` back says that the loop stops exactly at `i == n`.
+
+**`sumWrong`'s body is in the wrong order**: it's the program from the start of the chapter, `s := s + i` before `i := i + 1`. Now preservation fails: from `i = 0, s = 0`, one iteration gives `i = 1, s = 0`, and `2*0 == 1*2` is false. The Run tab agrees, on any `n >= 1`: the invariant fails at the second visit of the loop's condition. Is the invariant wrong, or the program? Exercise 2 finds out.
+
+### A recipe: finding an invariant
+
+1. **Generalize the postcondition**: what does the loop compute after $i$ iterations, instead of all of them? Often, replace the bound by the loop variable: `n` becomes `i`.
+2. **Add the bounds** of the loop variable: `0 <= i && i <= n`. The upper bound is what makes the exit check work.
+3. **Run it**: the Run tab checks the invariant on real states, which is quicker than a failed proof.
+4. **Read the counterexamples**: a failed exit or preservation check whose counterexample can't happen means a fact is missing from the invariant. Add it, and check again.
+
+<Insight title="An invariant is an induction">
+The loop rule is a proof by induction on the number of iterations, and the invariant is the property being proved. Entry is the base case: $I$ holds after 0 iterations. Preservation is the step: if $I$ holds after $k$ iterations and the loop goes on, it holds after $k + 1$. Compare with chapter 20's `elimNat`: the motive is the invariant, the base case is the entry check, and the step function is the preservation check. And as in chapter 20, the motive is the part a machine can't find: choosing what to prove by induction is the creative step, in a proof and in a loop. Tools infer simple invariants (with abstract interpretation, or with **Houdini**, which tries many candidates and drops those that fail), but in general, finding one is undecidable.
+</Insight>
+
+## Termination
+
+<HoareLab example="hoare-term" proc="forever" />
+
+`forever` loops until `x` is 42, doing nothing, so it loops forever on every other input. And it's verified: the invariant `true` holds on entry and is preserved, and at the exit, `!(x != 42)` gives the postcondition `x == 42`. This isn't a bug in the verifier. A triple says what holds *if* the program terminates, and when `forever` terminates, `x` is 42. The Lab says it: *verified, if it terminates (partial correctness)*. Run it on `x = 17`: the run gives up after 2000 steps.
+
+**Total correctness** also promises termination. It's written with square brackets, $[P]\ c\ [Q]$, and it needs one more annotation per loop: a **variant**, `decreases e`, an integer expression that is at least 0 whenever the body runs and goes down with each iteration. A number that stays ≥ 0 can't go down forever, so the loop stops. The verifier adds two goals: the variant is ≥ 0 when the condition holds, and after the body, it's smaller than its value before, written `v₀` in the outline.
+
+`divide` computes the quotient and remainder of `x` by `y`, by subtracting `y` until less than `y` is left. Its variant is `r`, which goes down by `y` each time. Yet one goal fails: *the body decreases the variant*, with the counterexample *y = 0*. Of course: when `y` is 0, `r - y` is not smaller than `r`. But the precondition says `y > 0`! The trouble is that the preservation check only knows the invariant and the condition, and the invariant doesn't mention `y > 0`. The precondition is not carried into the loop on its own. Add it:
+
+```
+    invariant x == q*y + r && 0 <= r && y > 0
+```
+
+and `divide` is verified, with total correctness: the Proof obligations tab now says *verified*, with no mention of partial correctness. A fact about a variable that the loop doesn't even change still has to be in the invariant, if the body needs it. Every verifier works this way, and it's the most common reason a correct loop fails to verify.
+
+$$
+\textsf{While-total}\ \dfrac{[I \wedge b \wedge e = v_0]\ c\ [I \wedge e < v_0] \qquad I \wedge b \Rightarrow e \geq 0}{[I]\ \texttt{while } b\ \{c\}\ [I \wedge \lnot b]}
+$$
+
+<Insight title="Sound, and complete relative to arithmetic">
+Is Hoare logic **sound**? Every triple that the rules prove should be true when the program runs: if $P$ holds at the start and the program terminates, $Q$ holds at the end. The proof is by induction on the derivation, against an operational semantics of the language, as for chapter 4's type safety. The Assign rule is the interesting case: substitution in the formula matches updating the variable in the state.
+
+Is it **complete**: can every true triple be proved? Not by a machine, because the verification conditions are arithmetic, and no algorithm proves every true statement of arithmetic. Stephen Cook (1978) showed the next best thing: the rules are **relatively complete**. Every true triple can be derived, if you have an oracle for the true formulas of arithmetic, and if the language of assertions can express the invariants that are needed. The rules never get in the way; the arithmetic does.
+</Insight>
+
+## Specifications, and types
+
+A type checker and a verifier are close cousins: both check every input without running the program, and both reject programs that would have been fine (chapter 1's conservativeness), because the information they need isn't written down. Chapters 16 to 22 went further, with types that state anything: `Eq Nat (plus n 0) n` is a postcondition, and its proof is a term. The difference is in who does the proving. With dependent types, the programmer writes every proof; a Hoare-style verifier proves the verification conditions automatically, and asks the programmer only for invariants and variants.
+
+Between the two, **refinement types** put a formula in a type, as in Liquid Haskell's `{v : Int | v >= 0}`, and prove the conditions with an SMT solver. **Hoare Type Theory** (Aleksandar Nanevski, Greg Morrisett and Lars Birkedal, 2006) goes the other way, and puts Hoare triples into dependent types, as the types of imperative programs.
+
+## When there are pointers
+
+The Assign rule substitutes one variable. It assumes that assigning `x` changes `x` and nothing else, which is true in the Lab's language, since it has no pointers. With pointers, it breaks. Write `*p := 1` for "store 1 where `p` points":
+
+$$
+\{y = 0\}\quad {*p} := 1 \quad\{y = 0\}
+$$
+
+`y` doesn't appear in the statement, so substitution leaves `y = 0` alone, and the rule would prove this triple. But if `p` points to `y`, the triple is false. Two names for one location, **aliasing**, break the rule. One fix is to model the whole heap as one big variable, a function from addresses to values, so that `*p := 1` assigns all of it. That's sound, but every assertion about memory must then say which pointers are different from which others, and what each assignment leaves unchanged: the assertions grow with the number of pointers, as `divide`'s invariant had to carry `y > 0`.
+
+That's the problem chapter 24's borrows solve for types: a `&mut` is the only way to reach its referent while it lives, so it can't alias. Chapter 26 brings the same idea to Hoare logic.
+
+## What's next
+
+**Separation logic** (John Reynolds, Peter O'Hearn, Samin Ishtiaq and Hongseok Yang, 2001) adds a new connective to assertions, the separating conjunction $P * Q$: $P$ and $Q$ hold of *disjoint* parts of the heap. A triple $\{P\}\ c\ \{Q\}$ then says that $c$ only touches the memory that $P$ describes, the memory it owns, like a `&mut`. And the **frame rule** makes the rest free: whatever $R$ says about other memory is still true after $c$, so it never needs to be mentioned. That's chapter 26, where $*$ turns out to be chapter 23's $\otimes$.
+
+## Exercises
+
+<Exercise n="1" title="A weakest precondition by hand">
+Compute $\mathrm{wp}(\texttt{x := x + y; y := x * 2},\ \texttt{y > x})$, then simplify it. Check your answer by writing a procedure with this body and your simplified formula as its `requires`, and also try a precondition that's slightly too weak.
+
+<Fragment slot="solution">
+From the bottom: `y := x * 2` gives `x*2 > x`. Then `x := x + y` replaces each `x`: `(x + y)*2 > x + y`. That's $2(x + y) > x + y$, which simplifies to `x + y > 0`. With `requires x + y > 0`, the procedure is verified; with `requires x + y >= 0`, the verifier finds the counterexample `x = 0, y = 0`, where both sides are 0. The simplified formula is equivalent to the weakest precondition, and the prover checks both directions of that equivalence if you ask it.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="The invariant, or the program?">
+In *Loop invariants*, `sumWrong` fails to preserve its invariant. Change its second invariant clause to `2*s == i*(i-1)`. What fails now, and what does the Run tab say `sumWrong` computes for `n = 4`? Then fix the *program*, by changing only its loop condition and the bound in its invariant, so that it computes `1 + 2 + … + n`.
+
+<Fragment slot="solution">
+With `2*s == i*(i-1)`, the invariant is preserved, and the exit check fails: *2\*s == n\*(n + 1) fails for i = 1, n = 1, s = 0*. That counterexample is a real run: for `n = 1`, the loop adds 0 and stops. On `n = 4`, the program computes `s = 6 = 0 + 1 + 2 + 3`. So the invariant was a correct description of a wrong program: the program adds `0 … n-1`. To fix it, loop one more time:
+```
+  while i <= n
+    invariant 0 <= i && i <= n + 1
+    invariant 2*s == i*(i-1)
+```
+At the exit, `i == n + 1`, and `2*s == (n+1)*n` is the postcondition. The verifier confirms it. A failed proof says that the program and its annotations disagree; it doesn't say which one is wrong.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Multiplication">
+Add this procedure to *Loop invariants*, and find an invariant and a variant that make it verified, with total correctness.
+```
+proc mult(a, b)
+  requires b >= 0
+  ensures p == a*b
+{
+  p := 0;
+  i := 0;
+  while i < b
+    invariant true
+  {
+    p := p + a;
+    i := i + 1;
+  }
+}
+```
+
+<Fragment slot="solution">
+Following the recipe: after `i` iterations, `p == a*i` (the postcondition with `i` for `b`), and the bounds `0 <= i && i <= b`. The variant is `b - i`, the number of iterations left:
+```
+  while i < b
+    invariant 0 <= i && i <= b && p == a*i
+    decreases b - i
+```
+With only `p == a*i`, the exit check fails, as in `sumWeak`: without `i <= b`, the loop could stop with `i > b`. Note that preservation needs `p + a == a*(i + 1)`, which the prover gets by expanding the product: `a*i + a`.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="The weakest precondition of an if">
+What is the weakest precondition that makes this procedure verified? Compute it by hand, then add the procedure to *Conditionals* with your answer as the `requires`, and check. Then try `x >= 1`.
+```
+proc f(x)
+  requires true
+  ensures y >= 10
+{
+  if x > 5 {
+    y := x * 2;
+  } else {
+    y := x + 8;
+  }
+}
+```
+
+<Fragment slot="solution">
+$\mathrm{wp} = (x > 5 \Rightarrow 2x \geq 10) \wedge (\lnot(x > 5) \Rightarrow x + 8 \geq 10)$. The first half is always true, since $x > 5$ gives $2x > 10$. The second says that if $x \leq 5$, then $x \geq 2$. Together: `x >= 2`. With `requires x >= 2`, the procedure is verified; with `requires x >= 1`, the goal `x + 8 >= 10` fails for `x = 1`, in the `else` branch.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Aliasing">
+Suppose the Lab had pointers, and the Assign rule were used, unchanged, for `*p := e`, treating `*p` as a variable named `*p`. Find a triple that this rule proves and that is false, using two pointers and no other variable. What would you have to add to the precondition to make it true?
+
+<Fragment slot="solution">
+$\{{*q} = 0\}\ {*p} := 1\ \{{*q} = 0\}$: the postcondition doesn't mention `*p`, so substitution leaves it unchanged, and the rule proves it. It's false when `p` and `q` point to the same place. It becomes true with `p != q` added to the precondition. With $n$ pointers, a precondition must say which of the $n^2$ pairs differ, which is why plain Hoare logic doesn't scale to heap-manipulating programs. In chapter 26's separation logic, the precondition $p \mapsto \_ * q \mapsto 0$ says it at once: `p` and `q` point to *separate* cells.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- C. A. R. Hoare, *An axiomatic basis for computer programming* (Communications of the ACM, 1969): six pages, and still a good read.
+- Robert W. Floyd, *Assigning meanings to programs* (1967): the same ideas, on flowcharts, two years earlier. The logic is sometimes called Floyd–Hoare logic.
+- Edsger W. Dijkstra, *Guarded commands, nondeterminacy and formal derivation of programs* (Communications of the ACM, 1975): weakest preconditions, and deriving programs from their specifications.
+- Stephen A. Cook, *Soundness and completeness of an axiom system for program verification* (SIAM Journal on Computing, 1978).
+- Krzysztof R. Apt, *Ten years of Hoare's logic: a survey* (TOPLAS, 1981), and Krzysztof Apt and Ernst-Rüdiger Olderog, *Fifty years of Hoare's logic* (Formal Aspects of Computing, 2019).
+- Benjamin Pierce et al., *Software Foundations*, volume 2, *Programming Language Foundations*, chapters *Hoare* and *Hoare2*: Hoare logic built and proved sound in Coq, with decorated programs like the Lab's outlines.
+- K. Rustan M. Leino, *Program Proofs* (MIT Press, 2023): writing verified programs in Dafny, a language built on these ideas.
+</Deeper>
+
+<InTheCode>
+- `src/lib/hoare.ts`: the language, the weakest preconditions and proof outlines, the verification conditions split into goals, the prover (polynomials, equalities substituted, then Fourier–Motzkin over the integers), the search for counterexamples, and the interpreter of the Run tab.
+- `src/scripts/hoarelab.ts`: the Lab of this chapter, with its Proof obligations, Proof outline and Run tabs.
+- `src/lib/hoare.test.ts`: the tests, including the outlines and counterexamples the chapter quotes and the solutions to the exercises.
+</InTheCode>

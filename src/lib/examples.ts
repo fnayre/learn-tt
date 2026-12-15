@@ -2657,6 +2657,163 @@ fn one(x: &Str) -> &Str {
 `, 'local'),
 ];
 
+/** Chapter 25: procedures of a small imperative language, with Hoare-logic annotations. */
+export interface HoareExample { id: string; title: string; source: string; proc?: string; args?: string }
+const hex = (id: string, title: string, source: string, proc?: string, args?: string): HoareExample =>
+  ({ id, title, source: source.trim() + '\n', ...(proc ? { proc } : {}), ...(args ? { args } : {}) });
+
+export const HOARE_EXAMPLES: HoareExample[] = [
+  hex('hoare-swap', 'Swapping', `
+// Swap two numbers. old(x) is the value x had when the procedure started.
+proc swap(x, y)
+  ensures x == old(y) && y == old(x)
+{
+  t := x;
+  x := y;
+  y := t;
+}
+// The same, without a temporary variable.
+proc swapArith(x, y)
+  ensures x == old(y) && y == old(x)
+{
+  x := x + y;
+  y := x - y;
+  x := x - y;
+}
+proc swapWrong(x, y)
+  ensures x == old(y) && y == old(x)
+{
+  x := y;
+  y := x;
+}
+`, 'swap', 'x = 3, y = 5'),
+  hex('hoare-wp', 'Assignments', `
+proc inc(x)
+  requires x >= 0
+  ensures x > 0
+{
+  x := x + 1;
+}
+proc twoSteps(x)
+  requires x >= 0
+  ensures z > x
+{
+  y := x * 2;
+  z := y + 1;
+}
+proc tooWeak(x)
+  requires x >= -1
+  ensures x > 0
+{
+  x := x + 1;
+}
+`, 'twoSteps', 'x = 4'),
+  hex('hoare-if', 'Conditionals', `
+proc max(x, y)
+  ensures m >= x && m >= y
+  ensures m == x || m == y
+{
+  if x >= y {
+    m := x;
+  } else {
+    m := y;
+  }
+}
+proc abs(x)
+  ensures r >= 0 && (r == x || r == -x)
+{
+  if x < 0 {
+    r := -x;
+  } else {
+    r := x;
+  }
+}
+// Forgot the else branch.
+proc absWrong(x)
+  ensures r >= 0 && (r == x || r == -x)
+{
+  if x < 0 {
+    r := -x;
+  }
+}
+`, 'max', 'x = 3, y = 7'),
+  hex('hoare-loop', 'Loop invariants', `
+// s = 1 + 2 + … + n, so that 2*s == n*(n+1).
+proc sum(n)
+  requires n >= 0
+  ensures 2*s == n*(n+1)
+{
+  i := 0;
+  s := 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant 2*s == i*(i+1)
+  {
+    i := i + 1;
+    s := s + i;
+  }
+}
+// The invariant forgets that i <= n.
+proc sumWeak(n)
+  requires n >= 0
+  ensures 2*s == n*(n+1)
+{
+  i := 0;
+  s := 0;
+  while i < n
+    invariant 2*s == i*(i+1)
+  {
+    i := i + 1;
+    s := s + i;
+  }
+}
+// The two lines of the body are swapped.
+proc sumWrong(n)
+  requires n >= 0
+  ensures 2*s == n*(n+1)
+{
+  i := 0;
+  s := 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant 2*s == i*(i+1)
+  {
+    s := s + i;
+    i := i + 1;
+  }
+}
+`, 'sum', 'n = 4'),
+  hex('hoare-term', 'Termination', `
+// Proved, and yet it loops forever when x != 42.
+proc forever(x)
+  ensures x == 42
+{
+  while x != 42
+    invariant true
+  {
+    skip;
+  }
+}
+// Integer division: x == q*y + r, with 0 <= r < y.
+proc divide(x, y)
+  requires x >= 0 && y > 0
+  ensures x == q*y + r && 0 <= r && r < y
+{
+  q := 0;
+  r := x;
+  while r >= y
+    invariant x == q*y + r && 0 <= r
+    decreases r
+  {
+    r := r - y;
+    q := q + 1;
+  }
+}
+`, 'divide', 'x = 17, y = 5'),
+];
+
+export const hoareExampleById = (id: string) => HOARE_EXAMPLES.find((e) => e.id === id);
+
 export const ownExampleById = (id: string) => OWN_EXAMPLES.find((e) => e.id === id);
 
 export const linExampleById = (id: string) => LIN_EXAMPLES.find((e) => e.id === id);
