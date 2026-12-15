@@ -1,0 +1,353 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 24-ownership
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import OwnLab from '../../components/OwnLab.astro';
+
+Chapter 23 ended with a complaint. In a linear language, every operation that keeps a file open must take the handle and give it back: `let f = write f in let f = write f in …`. Reading a file doesn't change it, yet `read` would have to consume the handle and return it too. Linear types are safe, but they make you pass every resource around by hand.
+
+Rust solves this with two ideas. **Ownership**: each value has one owner, and using it by value *moves* it to a new owner, after which the old name can't be used. That's chapter 23's affine types. And **borrowing**: you can lend a value for a while, with a reference `&f`, without giving it away. The compiler's **borrow checker** makes sure that the loan ends before the owner does anything that would surprise the borrower, like closing the file, or freeing it.
+
+This chapter builds a borrow checker for a small Rust-like language:
+
+1. First, ownership and moves, and how they are chapter 23's affine types with the variables' names kept.
+2. Then borrowing, and the rule at the heart of Rust: **one writer, or many readers**.
+3. Then how the checker enforces it: each borrow creates a **loan**, and a loan is live from the borrow to the last use of the reference. The set of places where a loan is live is its **region**, also called its **lifetime**.
+4. Then lifetimes in function signatures, `fn longest<'a>(x: &'a Str, y: &'a Str) -> &'a Str`: what they promise, and how the checker holds the caller and the function to that promise.
+
+Each section has the idea, a short recipe, and one example worked step by step in the Lab.
+
+## The language
+
+The Lab's language is a small part of Rust:
+
+| Rust | The Lab |
+|---|---|
+| `fn f(x: T) -> U { … }` | the same, with lifetime parameters `fn f<'a>(…)` |
+| a function from a library | `extern fn open() -> File;`: only its signature is known |
+| `let x = e;`, `let mut x = e;` | the same, without type annotations |
+| `x = e;`, `*r = e;` | the same |
+| `&x`, `&mut x`, `*r` | the same; only a variable can be borrowed |
+| `if c { … } else { … }`, blocks `{ … }` | the same |
+| `i32`, `bool`, `()` | `Int`, `Bool`, `()` |
+| `File`, `String`, `Vec<i32>` | any name with a capital letter: `File`, `Str`, `Vec` |
+
+There are no structs, no loops, no closures and no generics. Comments start with `//`. The types with a capital letter stand for **owned resources**, like a file or a heap-allocated string: what they contain doesn't matter, only that each one has one owner.
+
+## Ownership is affine types
+
+<OwnLab example="own-move" fn="twice" tab="timeline" />
+
+The Lab checks each function of the program; the **Functions** tab lists them, and the editor marks each line the checker rejects. The **Timeline** tab shows how the checker sees one function: one row per statement, what the statement does to each variable, and the state of each variable after it. Here is the timeline of `twice`, which closes a file twice:
+
+1. `let f = open()`: `f` now **owns** a file. Its column says *owned*.
+2. `close(f)`: `close` takes its argument by value, `f: File`, not `f: &File`. So passing `f` **moves** the file into `close`, and the *what happens* column says *move f*. After the move, `f` no longer owns anything: its column says *moved*.
+3. `close(f)`: a second move of `f`. The row is red, with *cannot use f: it was moved on line 12*. That's the double close of chapter 23.
+4. `}`: the end of the function, where each variable goes out of scope. `f` owns nothing any more, so nothing happens to it: *f goes out of scope*.
+
+So **a variable of an owned type can be used by value at most once**. That's affine types: no contraction. `alias` shows that `let g = f` moves too: the file now belongs to `g`, and `close(f)` is rejected.
+
+What about weakening? `forget` opens a file and never closes it. In chapter 23's linear types, that was a leak, and an error. Rust accepts it: look at its timeline, the last row says *drop f*. When an owner goes out of scope still owning its value, the compiler inserts a call to the value's destructor, `drop`, which for a file closes it. Weakening is allowed, and the compiler makes it safe by cleaning up. That's why Rust's ownership is affine and not linear.
+
+Finally, `numbers` uses `n` twice, and the *what happens* column says *copy n*, not *move n*. Numbers are not resources: their type is **Copy**, so a use copies them and leaves the variable usable. In the Lab, `Int`, `Bool`, `()` and shared references (below) are Copy; everything else moves.
+
+| Chapter 23 | Rust and the Lab |
+|---|---|
+| affine variable: used at most once | a value of an owned type: moved at most once |
+| no contraction | *use of moved value* |
+| weakening | an unused value is **dropped** at the end of its scope |
+| `!A`: may be copied and dropped | a **Copy** type, like `Int` |
+
+<Insight title="A context that changes as the program runs">
+Chapter 23's rules split the context between the premises of a rule: each linear variable goes to one premise. Rust's checker does the same, in order. A statement starts with a context and leaves a new one, where the variables it moved are marked as moved. The judgment has two contexts, before and after:
+
+$$
+\textsf{T-Move}\ \dfrac{T \text{ not Copy}}{\Gamma, x : T \vdash x : T \dashv \Gamma, x : \dagger T}
+\qquad
+\textsf{T-Copy}\ \dfrac{T \text{ Copy}}{\Gamma, x : T \vdash x : T \dashv \Gamma, x : T}
+$$
+
+$$
+\textsf{T-Seq}\ \dfrac{\Gamma_0 \vdash s_1 \dashv \Gamma_1 \quad \Gamma_1 \vdash s_2 \dashv \Gamma_2}{\Gamma_0 \vdash s_1;\ s_2 \dashv \Gamma_2}
+$$
+
+$\dagger T$ marks a variable whose value has moved: no rule can use it. Each row of the timeline is one of these contexts, the one after the row's statement. Threading a context through a sequence, rather than splitting it, is called **flow-sensitive** typing; it's also how TypeScript narrows the type of a variable after an `if (x !== null)`.
+</Insight>
+
+## Borrowing
+
+To read a file without consuming it, Rust lends it: `read(&f)` passes a **reference** to `f`. A reference points to a value without owning it, so when the function returns, the caller still owns `f`. There are two kinds:
+
+| Type | Written | Can | Copy? |
+|---|---|---|---|
+| `&T` | `&x` | read the value | yes: share it with as many readers as you like |
+| `&mut T` | `&mut x` | read and change the value | no: there is only one at a time |
+
+Reading through a reference is written `*r`; writing is `*r = e`. Borrowing with `&mut` requires the owner to be declared `let mut`.
+
+<OwnLab example="own-borrow" fn="readers" tab="timeline" />
+
+`copyTwice` reads a number from a file and writes it twice, without ever threading the handle: `read(&f)`, `write(&mut f, n)`, `write(&mut f, n)`, `close(f)`. Compare with chapter 23's `let f = write f in let f = write f in close f`. Each `&f` and `&mut f` creates a **loan**, named `L1`, `L2`… in the *what happens* column, and each loan has a column of its own on the right. A loan's column is filled on the rows where the loan is **live**: here, each loan lives only during its call, so each column is filled on one row.
+
+`readers`, shown above, keeps two references to the same file in variables:
+
+1. `let r1 = &f`: loan **L1**. The column of `r1` says *→ L1*: `r1` holds the loan L1. The column of `f` says *borrowed by L1*.
+2. `let r2 = &f`: loan **L2**. Two shared loans of `f` are live at once, which is fine: both only read.
+3. `let n = read(r1)`: the last use of `r1`. Its column turns grey: `r1` is not used again, so L1 is no longer needed, and `f` is *borrowed by L2* only.
+4. `let m = read(r2)`: the last use of `r2`. Now `f` is *owned* again, with no loan.
+5. `close(f)`: moves `f`. That's allowed, because no loan of `f` is live any more.
+
+`notMut` is rejected for a simpler reason: `&mut f` needs `let mut f`.
+
+## One writer, or many readers
+
+Why can't you have a `&mut` and a `&` at the same time? Here is the classic bug that Rust's rule prevents. A vector stores its elements in a block of memory; when `push` finds the block full, it allocates a bigger one, moves the elements there, and frees the old one. A reference to an element, taken before the `push`, now points into freed memory.
+
+<OwnLab example="own-conflict" fn="invalidate" tab="timeline" />
+
+`get(&v, 0)` returns a reference to the first element. Its signature, `fn get(v: &Vec, i: Int) -> &Int`, says that the result borrows from `v` (*Lifetimes in signatures* explains how). The timeline of `invalidate`:
+
+1. `let mut v = newVec()`: `v` owns a vector.
+2. `push(&mut v, 1)`: loan **L1**, mutable, live during the call only.
+3. `let r = get(&v, 0)`: loan **L2**, shared. Since the result of `get` borrows from its argument, `r` holds L2: *r: → L2*, and *v: borrowed by L2*.
+4. `push(&mut v, 2)`: loan **L3**, mutable, while L2 is live, since `r` is used on the next line. The row is red: *cannot borrow v as mutable, because it is also borrowed as shared: L2, &v on line 9, is used later, on line 11*.
+5. `let x = *r`: the last use of `r`, the one that would read freed memory. L2's column ends here.
+
+L2's column is filled from line 9 to line 11: that's L2's **region**, and the error is the row inside the region where `v` is borrowed again, mutably.
+
+`fine` does the same with the last two lines swapped: it reads `*r` before the second `push`. Look at its timeline: L2's region ends at `let x = *r`, before `push(&mut v, x)`, so there's no conflict. The region of a loan ends at the last use of the reference, not at the end of the reference's scope. Until 2018, Rust used the scope, and rejected `fine`; the current checker, called **NLL** (non-lexical lifetimes), uses the last use, as the Lab does.
+
+### A recipe: checking borrows by hand
+
+1. **Name each borrow.** Each `&x` or `&mut x` creates a loan of `x`.
+2. **Follow the references.** A variable that receives a reference holds its loans; copying it, or passing it to a function whose result borrows from that argument, passes the loans on.
+3. **Find each loan's region**: from the borrow to the last use of any variable that holds it.
+4. **Check every action on a borrowed variable** against the loans of it that are live at that point:
+
+| Action on `x` | while a shared loan of `x` is live | while a mutable loan of `x` is live |
+|---|---|---|
+| read `x`, or `&x` | ✓ | ✗ |
+| `&mut x`, assign `x = …`, move `x` | ✗ | ✗ |
+| `x` goes out of scope | ✗ | ✗ |
+
+The first line is "many readers": reading doesn't disturb other readers. The second is "one writer": a write, a mutable borrow or a move must be alone. The last line is the next section.
+
+In the same example, `twoWriters` takes two `&mut v` at once, and `moveBorrowed` moves `v` while `r` still points to it. In `twoWriters`, notice the loans **L3** = `&mut *a` and **L4** = `&mut *b`: when a `&mut` reference is passed to a function, Rust doesn't move it, it lends it again (a **reborrow**), so that `a` can still be used after the call.
+
+## Lifetimes are regions
+
+A reference must not outlive what it points to. In C, nothing checks it:
+
+```c
+int *r;
+{ int s = 5; r = &s; }
+printf("%d", *r);    // s is gone: r dangles
+```
+
+In Rust, a variable dies at the end of its block, and the borrow checker treats that like any other action on the variable (the last line of the table above): it's an error if a loan of the variable is still live.
+
+<OwnLab example="own-scope" fn="dangling" tab="timeline" />
+
+The timeline of `dangling`:
+
+1. `let r = {`: the value of `r` is computed by the block.
+2. `let s = newStr()`: inside the block, `s` owns a string.
+3. `&s`: the block's value, a reference to `s`: loan **L1**.
+4. `}`: the block ends. Its value goes to `r` (*r: → L1*), and `s` goes out of scope, so the string is dropped (*drop s*). But L1 is live, since `r` is used on the next line. The row is red: *s does not live long enough: it goes out of scope here, but it is still borrowed: L1, &s on line 7, is used later, on line 9*.
+5. `len(r)`: the use that would read the dropped string.
+
+In `fine`, `s` is declared outside the block, so it lives until the end of the function, past every use of `r`.
+
+This is what a **lifetime** is: the region of a loan, the set of program points where a reference holding it may still be used. The rule "a reference must not outlive its referent" becomes: **the region of a loan of `x` must not contain the point where `x` dies**. Rust writes `'a: 'b`, "`'a` outlives `'b`", when region `'a` contains region `'b`; here, the life of `s` must outlive L1.
+
+<Insight title="Regions, before Rust">
+The word comes from **region-based memory management**. Mads Tofte and Jean-Pierre Talpin (1994) gave ML programs regions: each value is allocated in a region, regions are nested like blocks, and a whole region is freed at once when its block ends. Their type system annotates each type with the region of its values and infers the annotations, so that no pointer into a freed region is ever followed; the ML Kit compiler used it instead of a garbage collector. **Cyclone** (Trevor Jim, Greg Morrisett, Dan Grossman and others, 2002), a safe dialect of C, added regions written by the programmer, and borrowing from them. Rust's lifetimes descend from Cyclone's regions, with ownership instead of a garbage collector.
+</Insight>
+
+## Lifetimes in signatures
+
+Inside a function, the checker can follow each reference from borrow to use. But when a function returns a reference, the caller needs to know what the result borrows from, without reading the function's body (for an `extern fn`, there is no body to read). That's what the lifetimes of a signature say:
+
+```rust
+fn first<'a>(x: &'a Str, y: &Str) -> &'a Str
+fn longest<'a>(x: &'a Str, y: &'a Str) -> &'a Str
+```
+
+`'a` is a **lifetime parameter**. `first` says: the result has the lifetime of `x`, so it may borrow from `x`, and not from `y`. `longest` says: the result may borrow from `x` *or* `y`, so both must live as long as the result is used. The checker uses the signature on both sides: the caller must keep alive what the result may borrow from, and the body must return only what the signature allows.
+
+### At the call
+
+<OwnLab example="own-lifetimes" fn="useLongest" tab="timeline" />
+
+`useFirst` and `useLongest` are the same program, with `first` and `longest`. In both, `a` lives until the end of the function and `b` only until the end of the inner block, while the result `r` is used after the block. Compare their timelines on the row of the call:
+
+- `first(&a, &b)`: loans **L1** = `&a` and **L2** = `&b`. On the next row, `}`, `r` holds **L1 only**: *r: → L1*. The result of `first` has the lifetime of its first argument, so it holds the loans of the first argument. L2 ends with the call, and `b` can be dropped: `useFirst` is accepted.
+- `longest(&a, &b)`: the same two loans, but now *r: → L1, L2*, since the result may come from either argument. At `}`, `b` is dropped while L2 is live: *b does not live long enough*.
+
+`longest` may well return `a` at run time, if `a` is the longer string. The checker doesn't know, and doesn't run the program: the signature says the result may borrow from `b`, so it treats it as if it did. As in chapter 1, a type system is conservative: it rejects programs that would have run fine, to guarantee that none of the programs it accepts goes wrong.
+
+So **a call's result holds the loans of the arguments that share a lifetime with the result**. Lifetime parameters are a kind of polymorphism, as in chapter 9: `first` works for every lifetime `'a`, and each call picks one, the region where its result is used.
+
+### In the body
+
+<OwnLab example="own-bodies" tab="check" />
+
+The **Functions** tab lists each function with its verdict. Inside a body, each parameter holds a loan named after its lifetime: in `wrong`, the timeline shows *x: → 'a* and *y: → 'b*. These are loans made by the caller, of variables the function can't see. At the end of the function, the result may hold only the loans of the lifetimes in its type:
+
+- `wrong` promises a result of lifetime `'a`, and returns `y`, of lifetime `'b`: *the result may borrow from y, whose lifetime is 'b, but the signature says it lives for 'a*.
+- `local` returns a reference to its own local variable `s`, which dies when the function returns: *cannot return a reference to s*. In the timeline, the error is on the last row, `}`, where `s` goes out of scope while the result still holds L1. It's the same error as `dangling`, at the end of a function.
+- `unnamed` doesn't name its lifetimes at all, and is rejected before any borrow checking: *missing lifetime*.
+- `one` doesn't name them either, and is accepted.
+
+The difference between the last two is **lifetime elision**: Rust lets you leave lifetimes out of a signature when there's an obvious choice. Without methods, the rules are:
+
+1. Each elided lifetime of a parameter is a new lifetime of its own.
+2. If the parameters have exactly one lifetime in all, the result's elided lifetimes are that one.
+3. Otherwise, the result's lifetimes must be written.
+
+The Functions tab shows the full signature after elision, with the new lifetimes named `'1`, `'2`…: `one` is `fn one<'1>(x: &'1 Str) -> &'1 Str`, and in the previous example, `get` was `fn get<'1>(v: &'1 Vec, i: Int) -> &'1 Int`, which is why `r` held the loan of `&v`. `unnamed` has two lifetimes, `'1` for `x` and `'2` for `y`, so rule 2 doesn't apply: the result could borrow from either, and Rust doesn't guess.
+
+<Insight title="Lifetimes and subtyping">
+A reference with a longer lifetime can be used where a shorter one is expected: if `'a: 'b`, then `&'a T` is a subtype of `&'b T`. This is chapter 13's subtyping, with the lifetime as the thing that varies, and chapter 13's variance applies:
+
+- `&'a T` is **covariant** in `T`: a `&'a &'long Str` can be used as a `&'a &'short Str`. A shared reference only reads, so a more precise type is fine.
+- `&'a mut T` is **invariant** in `T`. Through a `&mut &'short Str`, you could write a short-lived reference where a long-lived one is expected. That's chapter 13's mutable arrays again: writable means invariant.
+
+Rust infers these lifetimes, so that they're rarely written, but the variance rules are part of the language, and a bug in them would be a soundness hole.
+</Insight>
+
+## What the Lab leaves out
+
+Rust's checker does a lot more, and the Lab's is a small model of it:
+
+- **Loops.** The Lab has no loops, so it computes liveness in one pass over the program. With loops, the checker iterates to a fixed point, as the dataflow analyses of abstract interpretation do.
+- **Paths.** Rust tracks loans of parts of a value, like a field `p.x`, so that two fields can be borrowed mutably at once. The Lab borrows whole variables.
+- **Escape hatches.** `Rc` gives shared ownership, with a reference count; `RefCell` checks the one-writer rule at run time instead of compile time; `unsafe` code is trusted by the checker, and libraries like `Vec` are written with it.
+- **Precision.** Some safe programs are still rejected, such as a function that returns a borrow in one branch and borrows again in the other (*NLL problem case #3*). **Polonius**, a new formulation of the checker, accepts it. Polonius represents a lifetime as a set of loans, rather than a set of program points: that's what the Lab shows in a reference's column, *r: → L1, L2*.
+
+Is the borrow checker sound: does every accepted program avoid use after free and data races? **RustBelt** (Ralf Jung, Jacques-Henri Jourdan, Robbert Krebbers and Derek Dreyer, 2018) proved it for a core of Rust, including libraries written with `unsafe`, using a separation logic called Iris. That's the logic of chapters 26 and 27.
+
+## What's next
+
+Ownership says who may change a value, and when. It doesn't say *what* the program does to it: that `push` adds an element, or that a function sorts its vector. Chapter 25 turns to **Hoare logic**, which proves properties of imperative programs, statement by statement. Chapter 26 then combines it with ownership: in **separation logic**, a proof owns the part of the heap it talks about, exactly as a `&mut` owns its referent for the length of a loan, and the **frame rule** says that what a function doesn't own, it doesn't change.
+
+## Exercises
+
+<Exercise n="1" title="Live or not?">
+Predict which of these functions the checker accepts, then check by adding them to *Borrowing*.
+```rust
+fn e1() {
+  let mut f = open();
+  let r = &mut f;
+  write(r, 1);
+  let n = read(&f);
+  close(f);
+}
+fn e2() {
+  let mut f = open();
+  let r = &mut f;
+  let n = read(&f);
+  write(r, 1);
+  close(f);
+}
+fn e3() {
+  let f = open();
+  let r = &f;
+  close(f);
+}
+fn e4() {
+  let f = open();
+  let r = &f;
+  close(f);
+  read(r);
+}
+```
+
+<Fragment slot="solution">
+`e1` and `e3` are accepted; `e2` and `e4` are rejected. In `e1`, the last use of `r` is `write(r, 1)`, so the mutable loan has ended when `read(&f)` borrows `f` again. `e2` swaps the two lines: the shared borrow `&f` happens while the mutable loan is live, since `r` is used on the next line, and the checker says *cannot borrow f as shared, because it is also borrowed as mutable*. In `e3`, `r` is never used, so its loan is not live when `close(f)` moves the file. In `e4`, it is: *cannot move f while it is borrowed*.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="Maybe moved">
+Add this to *Moves*, and look at the timeline. What is the state of `f` after the `if`, and why is the second `close` rejected?
+```rust
+fn maybe(c: Bool) {
+  let f = open();
+  if c {
+    close(f);
+  }
+  close(f);
+}
+```
+Then delete the last `close(f)`. The function is accepted: what does the last row of its timeline say, and how can a compiled program do that?
+
+<Fragment slot="solution">
+After the `if`, `f` is *maybe moved*: moved if the `then` branch ran, owned if it didn't. The checker doesn't know which, so it rejects any use: *cannot use f: it may have been moved on line …, in one branch of an if*. To fix it, give the `if` an `else` branch that closes the file too, or close it only in the `else` branch.
+
+Without the last `close`, the last row says *drop f if it wasn't moved*. Rust compiles this with a **drop flag**: a hidden boolean, set when `f` is moved, and tested at the end of the scope before calling the destructor.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="A signature for choose">
+Write a signature for `choose`, so that this body is accepted. Why is `fn choose(c: Bool, x: &Str, y: &Str) -> &Str` rejected?
+```rust
+fn choose(c: Bool, x: &Str, y: &Str) -> &Str {
+  if c { x } else { y }
+}
+```
+
+<Fragment slot="solution">
+```rust
+fn choose<'a>(c: Bool, x: &'a Str, y: &'a Str) -> &'a Str {
+  if c { x } else { y }
+}
+```
+The result may be either argument, so both need the lifetime of the result, as in `longest`. Without names, elision gives `x` and `y` two different lifetimes; `c` has none, since it isn't a reference. Two lifetimes in the parameters: rule 2 of elision doesn't apply, and the checker reports a *missing lifetime*.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Returning the other one">
+In *Lifetimes in signatures*, change the body of `first` to return `y`. What does the error say, and what is `'1`? Why would accepting this body make `useFirst` unsafe?
+
+<Fragment slot="solution">
+*the result may borrow from y, whose lifetime is '1, but the signature says it lives for 'a*. `'1` is the name elision gave the lifetime of `y` (the Functions tab shows `fn first<'a, '1>(x: &'a Str, y: &'1 Str) -> &'a Str`). If the body could return `y`, `useFirst` would get a reference to `b`, while the checker, trusting the signature, thinks the result borrows only from `a`: it lets `b` be dropped at the end of the block, and `len(r)` reads a dropped string. The caller's check is only sound because the body's check holds the function to its signature.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Replacing a borrowed value">
+Add these to *Checking a signature*. `reset` is accepted, and `take` is not: what does the timeline of `reset` say happens to the old vector, and why can't `take` move the vector out?
+```rust
+fn reset(v: &mut Vec) {
+  *v = newVec();
+}
+fn take(v: &mut Vec) -> Vec {
+  let w = *v;
+  w
+}
+```
+(You'll need `extern fn newVec() -> Vec;` at the top.)
+
+<Fragment slot="solution">
+The row of `*v = newVec()` says *drop the old \*v, write \*v*: the old vector is dropped, and the new one takes its place, so that the caller's variable always owns exactly one vector. `take` is rejected with *cannot move out of \*v: Vec is not Copy, and a reference only lends its value*. A `&mut` gives the right to change the value, not to own it: after `let w = *v`, the caller's variable would own nothing, and drop a moved vector at the end of its scope. Rust's library has a function for what `take` wants, `std::mem::replace(v, newVec())`: it moves the old value out *and* puts a new one in, in one step.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Steve Klabnik and Carol Nichols, *The Rust Programming Language*, chapter 4, *Understanding Ownership*, and chapter 10.3, *Validating References with Lifetimes*.
+- Niko Matsakis, *Non-lexical lifetimes* (Rust RFC 2094, 2017): the design of the checker this chapter implements, with its problem cases.
+- Mads Tofte and Jean-Pierre Talpin, *Region-based memory management* (Information and Computation, 1997).
+- Dan Grossman, Greg Morrisett, Trevor Jim, Michael Hicks, Yanling Wang and James Cheney, *Region-based memory management in Cyclone* (PLDI 2002).
+- Aaron Weiss, Olek Gierczak, Daniel Patterson and Amal Ahmed, *Oxide: the essence of Rust* (2019): a formal model of Rust's type system, with regions as sets of loans.
+- Ralf Jung, Jacques-Henri Jourdan, Robbert Krebbers and Derek Dreyer, *RustBelt: securing the foundations of the Rust programming language* (POPL 2018).
+- David Walker, *Substructural type systems*, chapter 1 of *Advanced Topics in Types and Programming Languages* (Pierce, ed., 2005), and Fluet, Morrisett and Ahmed, *Linear regions are all you need* (ESOP 2006), for regions as linear capabilities.
+</Deeper>
+
+<InTheCode>
+- `src/lib/ownership.ts`: the language and its borrow checker. Each function body is lowered to a control-flow graph, one action per point; liveness is computed backward, the state of each variable (moved or not, the loans it holds) forward, and each action is checked against the loans live at its point.
+- `src/scripts/ownlab.ts`: the Lab of this chapter, with its Functions and Timeline tabs.
+- `src/lib/ownership.test.ts`: the tests, including the timelines the chapter walks through and the solutions to the exercises.
+</InTheCode>
