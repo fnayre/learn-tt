@@ -2493,6 +2493,172 @@ let weaken = \\p : A * B. let (a, b) = p in a
 `),
 ];
 
+/** Chapter 24: programs of the ownership language, a small Rust-like language with a borrow checker. */
+export interface OwnExample { id: string; title: string; source: string; fn?: string }
+const oex = (id: string, title: string, source: string, fn?: string): OwnExample => ({ id, title, source: source.trim() + '\n', ...(fn ? { fn } : {}) });
+
+export const OWN_EXAMPLES: OwnExample[] = [
+  oex('own-move', 'Moves', `
+// Functions we only know by their signatures.
+extern fn open() -> File;
+extern fn close(f: File);
+extern fn add(x: Int, y: Int) -> Int;
+
+fn good() {
+  let f = open();
+  close(f);
+}
+fn twice() {
+  let f = open();
+  close(f);
+  close(f);
+}
+fn alias() {
+  let f = open();
+  let g = f;
+  close(f);
+}
+fn forget() {
+  let f = open();
+}
+fn numbers() {
+  let n = 1;
+  let m = n;
+  add(n, m);
+}
+`, 'twice'),
+  oex('own-borrow', 'Borrowing', `
+extern fn open() -> File;
+extern fn read(f: &File) -> Int;
+extern fn write(f: &mut File, n: Int);
+extern fn close(f: File);
+
+fn copyTwice() {
+  let mut f = open();
+  let n = read(&f);
+  write(&mut f, n);
+  write(&mut f, n);
+  close(f);
+}
+fn readers() {
+  let f = open();
+  let r1 = &f;
+  let r2 = &f;
+  let n = read(r1);
+  let m = read(r2);
+  close(f);
+}
+fn notMut() {
+  let f = open();
+  write(&mut f, 1);
+  close(f);
+}
+`, 'readers'),
+  oex('own-conflict', 'One writer or many readers', `
+extern fn newVec() -> Vec;
+extern fn push(v: &mut Vec, n: Int);
+// The result borrows from v: it points inside the vector.
+extern fn get(v: &Vec, i: Int) -> &Int;
+
+fn invalidate() {
+  let mut v = newVec();
+  push(&mut v, 1);
+  let r = get(&v, 0);
+  push(&mut v, 2);
+  let x = *r;
+}
+fn fine() {
+  let mut v = newVec();
+  push(&mut v, 1);
+  let r = get(&v, 0);
+  let x = *r;
+  push(&mut v, x);
+}
+fn twoWriters() {
+  let mut v = newVec();
+  let a = &mut v;
+  let b = &mut v;
+  push(a, 1);
+  push(b, 2);
+}
+fn moveBorrowed() {
+  let v = newVec();
+  let r = &v;
+  let w = v;
+  let x = *get(r, 0);
+}
+`, 'invalidate'),
+  oex('own-scope', 'Dangling references', `
+extern fn newStr() -> Str;
+extern fn len(s: &Str) -> Int;
+
+fn dangling() {
+  let r = {
+    let s = newStr();
+    &s
+  };
+  len(r);
+}
+fn fine() {
+  let s = newStr();
+  let r = {
+    let t = &s;
+    t
+  };
+  len(r);
+}
+`, 'dangling'),
+  oex('own-lifetimes', 'Lifetimes in signatures', `
+extern fn newStr() -> Str;
+extern fn len(s: &Str) -> Int;
+extern fn longer(x: &Str, y: &Str) -> Bool;
+
+// The result borrows from x only.
+fn first<'a>(x: &'a Str, y: &Str) -> &'a Str {
+  x
+}
+// The result borrows from x or from y.
+fn longest<'a>(x: &'a Str, y: &'a Str) -> &'a Str {
+  if longer(x, y) { x } else { y }
+}
+fn useFirst() {
+  let a = newStr();
+  let r = {
+    let b = newStr();
+    first(&a, &b)
+  };
+  len(r);
+}
+fn useLongest() {
+  let a = newStr();
+  let r = {
+    let b = newStr();
+    longest(&a, &b)
+  };
+  len(r);
+}
+`, 'useLongest'),
+  oex('own-bodies', 'Checking a signature', `
+extern fn newStr() -> Str;
+
+fn wrong<'a, 'b>(x: &'a Str, y: &'b Str) -> &'a Str {
+  y
+}
+fn local<'a>(x: &'a Str) -> &'a Str {
+  let s = newStr();
+  &s
+}
+fn unnamed(x: &Str, y: &Str) -> &Str {
+  x
+}
+fn one(x: &Str) -> &Str {
+  x
+}
+`, 'local'),
+];
+
+export const ownExampleById = (id: string) => OWN_EXAMPLES.find((e) => e.id === id);
+
 export const linExampleById = (id: string) => LIN_EXAMPLES.find((e) => e.id === id);
 
 export const depExampleById = (id: string) => DEP_EXAMPLES.find((e) => e.id === id);

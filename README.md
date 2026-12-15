@@ -36,7 +36,8 @@ yourself. See [PLAN.md](PLAN.md) for the full curriculum and design.
 | 21 | Equality | ✅ |
 | 22 | A tiny proof assistant | ✅ |
 | 23 | Substructural types | ✅ |
-| 24–27 | Ownership and borrowing … beyond | planned (see PLAN.md) |
+| 24 | Ownership and borrowing | ✅ |
+| 25–27 | Hoare logic … beyond | planned (see PLAN.md) |
 
 ## Development
 
@@ -78,6 +79,7 @@ src/lib/              the languages, framework-free TypeScript with tests
   consistency.ts      gradual typing: consistency and ground types (chapter 15)
   pi.ts               λΠ (chapter 16): one syntax for terms and types, normalization, a checker with conversion
   linear.ts           the linear λ-calculus (chapter 23): Γ ; Δ contexts, and a checker with or without weakening and contraction
+  ownership.ts        a small Rust and its borrow checker (chapter 24): moves, loans, liveness, lifetimes as regions
   examples.ts         every example program used by the chapters
 src/scripts/          browser widgets (custom elements)
   lab.ts              editor + Run / Strategies / Types / Derivation / de Bruijn / Safety / Normalize / CPS / Unify / Erase /
@@ -90,8 +92,9 @@ src/scripts/          browser widgets (custom elements)
   prover.ts           the natural deduction prover of chapter 6
   deplab.ts           the Lab of the dependently typed languages (chapter 16 on): Types / Derivation / Conversion / Run
   linlab.ts           the Lab of the linear λ-calculus (chapter 23): Types / Derivation / Disciplines
+  ownlab.ts           the Lab of the ownership language (chapter 24): Functions / Timeline
   tree.ts             derivation tree rendering
   editor.ts           CodeMirror setup
-src/components/       Astro wrappers: Lab, DepLab, LinLab, SafetyGrid, RuleGame, BreakIt, Reduce, Prover, Insight, Exercise, Proof, Deeper, InTheCode
+src/components/       Astro wrappers: Lab, DepLab, LinLab, OwnLab, SafetyGrid, RuleGame, BreakIt, Reduce, Prover, Insight, Exercise, Proof, Deeper, InTheCode
 src/pages/chapters/   the chapters, in MDX
 ```

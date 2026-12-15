@@ -1,0 +1,26 @@
+---
+// The Lab of the ownership language (chapter 24): each function checked by the borrow checker, and
+// a timeline of one function with the state of each variable and the region of each loan.
+interface Props {
+  example?: string;
+  /** Comma-separated example ids for the menu; defaults to every example of chapter 24. */
+  examples?: string;
+  /** Comma-separated tabs among check, timeline. */
+  tabs?: string;
+  tab?: string;
+  /** The function whose timeline the Timeline tab starts with (default: the example's). */
+  fn?: string;
+  caption?: string;
+}
+const { example, examples, tabs, tab, fn, caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-ownlab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-fn={fn}>
+    <noscript>This widget needs JavaScript.</noscript>
+  </tt-ownlab>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/ownlab';
+</script>
