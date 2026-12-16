@@ -35,7 +35,7 @@ export const CHAPTERS: Chapter[] = [
   { n: 23, part: VI, slug: '23-substructural', title: 'Substructural types', blurb: 'Types that count: drop weakening and contraction, and every variable is used exactly once. Linear and affine types for resources, two kinds of “and”, and linear logic.', ready: true },
   { n: 24, part: VI, slug: '24-ownership', title: 'Ownership and borrowing', blurb: 'Rust’s ownership as affine types, and a borrow checker: loans, one writer or many readers, and lifetimes as the regions where a loan is live.', ready: true },
   { n: 25, part: VI, slug: '25-hoare', title: 'Hoare logic', blurb: 'Proving what an imperative program computes: pre- and postconditions, assignment run backward, weakest preconditions, loop invariants and variants, and a verifier that finds counterexamples.', ready: true },
-  { n: 26, part: VI, slug: '26-separation', title: 'Separation logic', blurb: 'The separating conjunction and the frame rule: local reasoning about the heap.', ready: false },
+  { n: 26, part: VI, slug: '26-separation', title: 'Separation logic', blurb: 'Assertions that own memory: the separating conjunction, small axioms that rule out faults and leaks, the frame rule, list predicates, and a verifier that reverses a list in place.', ready: true },
   { n: 27, part: VI, slug: '27-beyond', title: 'Beyond', blurb: 'Effects, session types, quantitative type theory, Iris, and where to go next.', ready: false },
 ];
 

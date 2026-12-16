@@ -2812,6 +2812,180 @@ proc divide(x, y)
 `, 'divide', 'x = 17, y = 5'),
 ];
 
+/** Chapter 26: procedures over a heap, with separation-logic annotations. */
+export interface SepExample { id: string; title: string; source: string; proc?: string }
+const sex = (id: string, title: string, source: string, proc?: string): SepExample =>
+  ({ id, title, source: source.trim() + '\n', ...(proc ? { proc } : {}) });
+
+export const SEP_EXAMPLES: SepExample[] = [
+  sex('sep-cells', 'Cells', `
+// p and q point to two separate cells.
+proc setP(p, q)
+  requires p |-> 0 * q |-> 0
+  ensures p |-> 1 * q |-> 0
+{
+  *p := 1;
+}
+// Here p and q are the same address: one cell, two names.
+proc setAlias(p, q)
+  requires p |-> 0 * q == p
+  ensures p |-> 1 * q |-> 0
+{
+  *p := 1;
+}
+// a and b are logical variables: whatever the cells hold at the start.
+proc swap(p, q)
+  requires p |-> a * q |-> b
+  ensures p |-> b * q |-> a
+{
+  x := *p;
+  y := *q;
+  *p := y;
+  *q := x;
+}
+`, 'swap'),
+  sex('sep-faults', 'Memory errors', `
+proc useAfterFree(p)
+  requires p |-> 5
+  ensures emp
+{
+  free p;
+  x := *p;
+}
+proc doubleFree(p)
+  requires p |-> 5
+  ensures emp
+{
+  free p;
+  free p;
+}
+proc nullDeref()
+  requires emp
+  ensures emp
+{
+  p := null;
+  *p := 1;
+}
+proc leak()
+  requires emp
+  ensures emp
+{
+  p := new(1);
+}
+proc ok()
+  requires emp
+  ensures emp
+{
+  p := new(1);
+  *p := 2;
+  free p;
+}
+`, 'useAfterFree'),
+  sex('sep-frame', 'The frame rule', `
+proc incr(p)
+  requires p |-> v
+  ensures p |-> v + 1
+{
+  x := *p;
+  *p := x + 1;
+}
+proc incrBoth(p, q)
+  requires p |-> a * q |-> b
+  ensures p |-> a + 1 * q |-> b + 1
+{
+  incr(p);
+  incr(q);
+}
+// The same cell, twice?
+proc incrTwice(r)
+  requires r |-> c
+  ensures r |-> c + 2
+{
+  incrBoth(r, r);
+}
+`, 'incrBoth'),
+  sex('sep-lists', 'Lists', `
+// Add a cell in front of a list.
+proc push(x, k) returns y
+  requires list(x)
+  ensures list(y)
+{
+  y := new {val: k, next: x};
+}
+// Walk to the end of a list, without changing it.
+proc length(x) returns n
+  requires list(x)
+  ensures list(x) * n >= 0
+{
+  n := 0;
+  p := x;
+  while p != null
+    invariant lseg(x, p) * list(p) * n >= 0
+  {
+    p := p.next;
+    n := n + 1;
+  }
+}
+// Free every cell.
+proc freeList(x)
+  requires list(x)
+  ensures emp
+{
+  p := x;
+  while p != null
+    invariant list(p)
+  {
+    t := p.next;
+    free p;
+    p := t;
+  }
+}
+// Drop the first cell, and forget to free it.
+proc dropHead(x) returns y
+  requires list(x) * x != null
+  ensures list(y)
+{
+  y := x.next;
+}
+`, 'length'),
+  sex('sep-reverse', 'Reversing a list', `
+// Reverse a list in place: turn each next pointer around.
+proc reverse(x) returns y
+  requires list(x)
+  ensures list(y)
+{
+  p := x;
+  y := null;
+  while p != null
+    invariant list(p) * list(y)
+  {
+    t := p.next;
+    p.next := y;
+    y := p;
+    p := t;
+  }
+}
+// The same, with the first two lines of the body swapped.
+proc reverseBug(x) returns y
+  requires list(x)
+  ensures list(y)
+{
+  p := x;
+  y := null;
+  while p != null
+    invariant list(p) * list(y)
+  {
+    p.next := y;
+    t := p.next;
+    y := p;
+    p := t;
+  }
+}
+`, 'reverse'),
+];
+
+export const sepExampleById = (id: string) => SEP_EXAMPLES.find((e) => e.id === id);
+
 export const hoareExampleById = (id: string) => HOARE_EXAMPLES.find((e) => e.id === id);
 
 export const ownExampleById = (id: string) => OWN_EXAMPLES.find((e) => e.id === id);

@@ -1,0 +1,28 @@
+---
+// The Lab of separation logic (chapter 26): each procedure verified by symbolic execution, and the
+// symbolic heap after each statement of one procedure, drawn as boxes and arrows.
+interface Props {
+  example?: string;
+  /** Comma-separated example ids for the menu; defaults to every example of chapter 26. */
+  examples?: string;
+  /** Comma-separated tabs among check, trace. */
+  tabs?: string;
+  tab?: string;
+  /** The procedure the Heaps tab starts with (default: the example's). */
+  proc?: string;
+  /** The line of that procedure whose heap is drawn first (default: the first problem, or the end). */
+  line?: string;
+  caption?: string;
+}
+const { example, examples, tabs, tab, proc, line, caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-seplab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-proc={proc} data-line={line}>
+    <noscript>This widget needs JavaScript.</noscript>
+  </tt-seplab>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/seplab';
+</script>
