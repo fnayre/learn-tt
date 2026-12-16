@@ -1,0 +1,441 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 26-separation
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import SepLab from '../../components/SepLab.astro';
+
+Chapter 25 ended on a broken rule. With pointers, Hoare logic's assignment rule proves this triple:
+
+$$
+\{y = 0\}\quad {*p} := 1 \quad\{y = 0\}
+$$
+
+and it's false when `p` points to `y`. Two names for one memory cell, **aliasing**, break every rule that assumes a statement only changes what it names. The fix that keeps plain Hoare logic, a precondition listing which pointers differ from which, grows with the square of the number of pointers, and every procedure's specification has to say what it *doesn't* change.
+
+**Separation logic** (John Reynolds, Peter O'Hearn, Samin Ishtiaq and Hongseok Yang, 2001) takes the opposite view. An assertion describes the part of memory that the code **owns**, and nothing else. A new connective, the **separating conjunction** $P * Q$, says that the memory splits into two parts that don't overlap, one described by $P$ and the other by $Q$. Two cells joined by $*$ are different cells, without saying so. And the **frame rule** says that what a piece of code doesn't own, it doesn't change, so a specification only mentions the cells the code touches.
+
+This chapter builds a verifier for a small language with a heap:
+
+1. First, **heaps and $*$**: what an assertion about memory means, and why $*$ rules out aliasing.
+2. Then rules that only look at **one cell**, and what a triple now promises: no use after free, no null dereference, no leak.
+3. Then the **frame rule**, which makes procedure calls cheap to verify.
+4. Then **lists**, described by a recursive assertion, and a worked example: reversing a list in place.
+5. And last, why $*$ is chapter 23's $\otimes$: separation logic is a linear logic of memory.
+
+Each section has the idea, a short recipe, and one example worked step by step in the Lab.
+
+## The language
+
+The Lab's language extends chapter 25's with a **heap**: a collection of **cells**, each at an **address**, each holding one value or a record of named fields. Variables hold integers and addresses; `null` is the address of no cell.
+
+| The Lab | Means |
+|---|---|
+| `x := e;` | assignment; `e` uses `+`, `-`, numbers, variables and `null` |
+| `x := new(e);` | allocate a cell holding `e`, and put its address in `x` |
+| `x := *p;` and `*p := e;` | read and write the cell at `p` |
+| `x := new {val: e, next: e};` | allocate a cell with fields |
+| `x := p.next;` and `p.next := e;` | read and write a field of the cell at `p` |
+| `free p;` | deallocate the cell at `p` |
+| `f(a, b);` and `x := f(a, b);` | call a procedure, and keep its result |
+| `if`, `while c invariant A { … }`, `assert A;`, `skip;` | as in chapter 25 |
+| `proc f(x, y) returns r requires A ensures B { … }` | a procedure; `r` is its result |
+
+Reading the heap is a statement of its own: `x := p.next + 1` must be written `t := p.next; x := t + 1;`, and a condition can't read the heap either. That keeps expressions free of memory, so they mean the same thing everywhere. There's no multiplication, since `*` is busy. Parameters can't be assigned: copy one into a local variable to change it. Comments start with `//`.
+
+Assertions, in `requires`, `ensures`, `invariant` and `assert`, are items joined by `*`:
+
+| Assertion | Holds of a heap that… |
+|---|---|
+| `emp` | is empty |
+| `p \|-> v`, written $p \mapsto v$ | is exactly one cell, at address `p`, holding `v` |
+| `p \|-> {val: v, next: n}` | is exactly one cell at `p`, with these fields (`_` for any value) |
+| `A * B` | splits into two separate parts, `A` holds of one and `B` of the other |
+| `x == y`, `n >= 0`, … | is any heap, if the fact is true: a pure fact, about values only |
+| `list(x)`, `lseg(x, y)` | is a list starting at `x`; later in the chapter |
+
+Names in a specification that aren't variables of the procedure are **logical variables**: `requires p |-> v` names the value of the cell `v`, so that `ensures p |-> v + 1` can talk about it.
+
+## Heaps, and the separating conjunction
+
+<SepLab example="sep-cells" proc="setP" />
+
+The first example is chapter 25's problem, solved. `setP` writes 1 at `p`, and promises that `q` still points to 0:
+
+```
+proc setP(p, q)
+  requires p |-> 0 * q |-> 0
+  ensures p |-> 1 * q |-> 0
+```
+
+The precondition says the heap is made of two separate cells, one at `p` and one at `q`, both holding 0. Since they're separate, `p` and `q` are different addresses, and writing at `p` can't change the cell at `q`. The Verification tab says ✓.
+
+`setAlias` has the same body and postcondition, but its precondition is `p |-> 0 * q == p`: one cell, with two names. The verifier rejects it: *q ↦ 0: the cell at q is already used for p ↦ 1, and \* needs separate parts of the heap*. The postcondition asks for two cells, and there's only one. In plain Hoare logic, `setP` would have needed `p != q` in its precondition; here, the $*$ says it.
+
+That's the whole idea of $*$. Three facts about it:
+
+- **$P * Q$ holds when the heap splits in two**: $P$ holds of one part, $Q$ of the other, and the parts share no address. A heap that is exactly the cells at `p` and `q` satisfies `p |-> 0 * q |-> 0`; a heap with a third cell doesn't, since `p |-> 0` describes *exactly* one cell. An assertion describes all of the memory it talks about.
+- **$p \mapsto 1 * p \mapsto 1$ is false.** A cell can't be in both parts. Compare with chapter 25's $\wedge$: $p \mapsto 1 \wedge p \mapsto 1$ would just say the same thing twice.
+- **Pure facts hold of any heap**, so `x == 3 * p |-> 1` is `p |-> 1`, plus the fact `x == 3`.
+
+A good way to read $p \mapsto v$ is as **ownership**: *I own the cell at `p`, and it holds `v`*. Owning a cell gives the right to read it, write it and free it. A precondition is what a procedure needs to own when it starts, and $*$ adds up ownership the way chapter 23 added up linear resources.
+
+### Reading the Heaps tab
+
+<SepLab example="sep-cells" proc="swap" tab="trace" line="22" />
+
+`swap` exchanges the contents of two cells. Its specification uses two logical variables, `a` and `b`, for whatever the cells hold at the start:
+
+```
+  requires p |-> a * q |-> b
+  ensures p |-> b * q |-> a
+```
+
+The **Heaps** tab runs the procedure on the precondition, statement by statement, and shows what the verifier knows after each one: a **symbolic heap**, which is an assertion. Below it, the heap after the selected line is drawn, with one box per separate part. Follow it:
+
+1. `proc swap(p, q)`: the precondition, `p ↦ a * q ↦ b`. Two boxes, one per cell.
+2. `x := *p;`: reading needs the cell at `p`, which the heap has. Now `x == a`.
+3. `y := *q;`: likewise, `y == b`.
+4. `*p := y;`: writing also needs the cell at `p`. The box changes to `p ↦ y`, and the box of `q` doesn't move.
+5. `*q := x;`: `q ↦ x`.
+6. At the end, the verifier **matches** the postcondition with the heap, atom by atom: `p ↦ b` with `p ↦ y`, since `y == b`, and `q ↦ a` with `q ↦ x`. Nothing is left over: ✓.
+
+The verifier works **forward**, from the precondition, unlike chapter 25's weakest preconditions. Chapter 25 said that forward reasoning about `x := e` needs to remember the old value of `x`. The Lab does exactly that: it gives the old value a fresh name, like `x₁`, which you'll see in later traces. This is called **symbolic execution**: running the program on symbolic values instead of numbers. Separation logic has backward rules too, but most of its tools run forward, because a symbolic heap is easy to read and to draw.
+
+## Rules that look at one cell
+
+Here are the rules for the heap statements, one per statement:
+
+$$
+\begin{array}{ll}
+\textsf{Read} & \{p \mapsto v\}\ \ x := {*p}\ \ \{p \mapsto v * x = v\} \\[4pt]
+\textsf{Write} & \{p \mapsto \_\}\ \ {*p} := e\ \ \{p \mapsto e\} \\[4pt]
+\textsf{New} & \{\mathsf{emp}\}\ \ x := \texttt{new}(e)\ \ \{x \mapsto e\} \\[4pt]
+\textsf{Free} & \{p \mapsto \_\}\ \ \texttt{free}\ p\ \ \{\mathsf{emp}\}
+\end{array}
+$$
+
+(Read assumes that `x` doesn't appear in `p` or `v`; the Lab renames the old `x` when it does.) Each rule mentions only the cell that the statement touches, its **footprint**. These are called **small axioms**: the precondition asks for one cell and nothing more. They look too small to be useful, since a real heap has many cells. The frame rule, in the next section, adds the rest.
+
+The small axioms change what a triple promises. $\{P\}\ c\ \{Q\}$ now says: if $P$ holds at the start, then $c$ **doesn't fault**, meaning it never reads, writes or frees a cell that the current assertion doesn't own, and if it terminates, $Q$ holds. There's no rule for `*p := e` without $p \mapsto \_$ in the precondition, so a verified program never writes through a dangling or null pointer.
+
+<SepLab example="sep-faults" />
+
+The **Memory errors** example has one procedure per classic bug:
+
+- `useAfterFree`: after `free p`, the heap is `emp`, and `x := *p` has no cell to read: *the heap has no cell there (it was never allocated, or it was freed)*.
+- `doubleFree`: the second `free p` has nothing to free.
+- `nullDeref`: after `p := null`, the verifier knows `p == null`, and no cell is at `null`.
+- `leak`: allocates a cell and forgets it. The procedure ends owning `p ↦ 1`, which the postcondition `emp` doesn't mention: *nobody can free it any more*.
+- `ok` allocates, writes, and frees: ✓.
+
+The last bug is the interesting one. Faults come from the small axioms, but leaks come from the **end** of the procedure: the heap must match the postcondition *exactly*, with nothing left over. If something is left over, the caller doesn't know it exists, so nobody will free it. In a garbage-collected language, leftover cells would be fine, and some versions of separation logic, called *intuitionistic* or *affine*, allow them. The last section shows that this is the same choice as between linear and affine types.
+
+### A recipe: checking a procedure with no loops or calls
+
+1. **Start from the precondition**, as the symbolic heap.
+2. **Go forward one statement at a time.** For a read, a write or a `free`, find the cell at that address in the heap; if there's none, it's a fault. For `x := e`, rename the old `x` and add `x == e`.
+3. **At the end, match the postcondition** with the heap: each cell of the postcondition with a cell at the same address, and each pure fact proved from the facts of the heap.
+4. **Whatever is left over is a leak.**
+
+## The frame rule
+
+<SepLab example="sep-frame" proc="incrBoth" tab="trace" line="12" />
+
+`incr` adds one to a cell, and its specification mentions only that cell:
+
+```
+proc incr(p)
+  requires p |-> v
+  ensures p |-> v + 1
+```
+
+`incrBoth` calls it twice, on two cells. At the first call, the heap is `p ↦ a * q ↦ b`, which is more than `incr` asks for. The **frame rule** says that the extra part comes through untouched:
+
+$$
+\textsf{Frame}\ \dfrac{\{P\}\ c\ \{Q\}}{\{P * R\}\ c\ \{Q * R\}}\quad c \text{ assigns no variable of } R
+$$
+
+$R$ is the **frame**: memory that $c$ doesn't own, so it can't touch it. Why is the rule sound? Because $\{P\}\ c\ \{Q\}$ promises that $c$ doesn't fault, starting from a heap described by $P$: it only accesses cells of $P$, or cells it allocates itself. Cells of $R$ are neither, so they're still there at the end, with the same contents.
+
+Here's how the verifier uses it at a call, in the Heaps tab above:
+
+1. **At `incr(p);`**, the callee's precondition, with its parameter replaced by the argument, is `p ↦ v`. The verifier looks for it in the heap: it finds `p ↦ a`, so `v` is `a`.
+2. **What's left is the frame**: `q ↦ b`. The trace says *frame: q ↦ b*, and the drawing greys out its box.
+3. **After the call**, the heap is the callee's postcondition, `p ↦ a + 1`, next to the frame.
+4. **At `incr(q);`**, the same thing with roles swapped: the frame is `p ↦ a + 1`. At the end, the heap is `p ↦ a + 1 * q ↦ b + 1`, the postcondition.
+
+Finding the frame is called **frame inference**: the verifier proves "heap ⊢ precondition $*\ F$" and computes $F$ at the same time.
+
+Now `incrTwice`, which calls `incrBoth(r, r)` with the same cell twice. `incrBoth`'s precondition becomes `r ↦ a * r ↦ b`: two separate cells, both at `r`. The heap has one, and the verifier says *the cell at r is already used for r ↦ a₁*. That's the right answer: `incrBoth` was proved for two different cells, and nothing says what it does on one. (It happens to add 2, but a procedure that swaps its two cells would leave a single cell unchanged, against its specification.) Chapter 24's borrow checker rejects `incr_both(&mut x, &mut x)` for the same reason: two mutable borrows of `x` at once.
+
+### A recipe: verifying a call
+
+1. **Replace** the callee's parameters by the arguments in its pre- and postcondition.
+2. **Find the precondition in the heap**, atom by atom, which gives values to the callee's logical variables. If an atom isn't there, the call isn't allowed: it would touch memory the caller doesn't own.
+3. **The rest is the frame.** It stays as it is.
+4. **The new heap** is the postcondition, with the same values for the logical variables, next to the frame.
+
+<Insight title="Local reasoning">
+O'Hearn's slogan for separation logic: *to understand how a program works, it should be possible for reasoning and specification to be confined to the cells that the program actually accesses.* `incr`'s specification is one cell, and it works in any heap, however large, without listing what it doesn't change. In plain Hoare logic, a procedure's postcondition must say what it leaves alone (the "frame problem" of artificial intelligence, from 1969), and every caller has to check it. With the frame rule, that comes for free, and specifications stay as small as the code's footprint.
+</Insight>
+
+## Lists
+
+A list is a chain of cells, each with a `val` and a `next` field, ending in `null`. Its assertion is **recursive**: a **list segment** from `x` to `y` is either empty, or a first cell followed by a segment from its `next` to `y`:
+
+$$
+\mathrm{lseg}(x, y) \;=\; (x = y * \mathsf{emp}) \;\vee\; (x \neq y * \exists v, n.\ x \mapsto \{val: v, next: n\} * \mathrm{lseg}(n, y))
+$$
+
+and $\mathrm{list}(x)$ is $\mathrm{lseg}(x, \texttt{null})$, a segment that ends in `null`. The two cases are like the two constructors of chapter 20's lists: empty, or a cell in front of a smaller list. Because each cell is joined by $*$, all the cells are different, so a segment is never a cycle.
+
+The verifier uses the definition in both directions:
+
+- **Unfold**: when a statement needs the cell at `x`, and the heap has `lseg(x, y)` with `x != y` known, it replaces the segment by its first cell and the rest: `x ↦ {val: v₁, next: n₁} * lseg(n₁, y)`, with fresh names for the unknown contents. If `x != y` isn't known, the list might be empty, and reading `x.next` might fault.
+- **Fold**: when an assertion asks for `lseg(x, y)`, the verifier accepts an empty segment if `x == y`, or a cell at `x` followed by a segment from its `next`.
+
+<SepLab example="sep-lists" proc="length" tab="trace" line="20" />
+
+`push` allocates a cell in front of a list: at the end, `y ↦ {val: k, next: x} * list(x)` folds into `list(y)`. `length` walks to the end of a list without changing it, and its invariant draws the list in two parts:
+
+```
+    invariant lseg(x, p) * list(p) * n >= 0
+```
+
+`lseg(x, p)` is the part already visited, and `list(p)` the part still to visit. Here's the body, as the Heaps tab shows it:
+
+1. **Loop body starts**: the invariant, and the condition `p != null`.
+2. **`p := p.next;`** needs the cell at `p`. The heap has `list(p)`, and `p != null`, so the verifier unfolds it. Then the old `p` becomes `p₁`: `lseg(x, p₁) * p₁ ↦ {val: v₁, next: p} * list(p)`. In the drawing, the visited segment, the cell just passed, and the rest of the list.
+3. **`n := n + 1;`**: the fact `n >= 0` about the old `n` becomes `n >= 1`.
+4. **Back to the condition**: the invariant must hold again. `list(p)` is in the heap as it is. `lseg(x, p)` is built from `lseg(x, p₁)` followed by the cell at `p₁`, folded in. And `n >= 1` implies `n >= 0`, which chapter 25's prover checks.
+
+At the exit, `p == null`, so `lseg(x, p)` is `list(x)`: the postcondition, with nothing left over, which says that `length` neither changes nor frees the list. `freeList` frees each cell as it goes, with invariant `list(p)`, and ends with `emp`. `dropHead` returns the tail of a list and forgets the first cell: the verifier finds it at the end, a leak.
+
+<Insight title="Appending segments">
+Two segments in a row, $\mathrm{lseg}(x, y) * \mathrm{lseg}(y, z)$, look like one segment from $x$ to $z$. They aren't always: if $z$ is one of the cells of the first segment, the walk from $x$ stops at $z$ before reaching $y$, and the result would be a cycle, not a segment. The Lab glues two segments only when $z$ is `null`, or the address of another cell or list of the heap, so that it can't be inside the first segment. That's why `length`'s invariant needs `list(p)` and not just `lseg(x, p)`: the rest of the list is what tells the verifier where `p` isn't.
+</Insight>
+
+## A worked example: reversing a list
+
+<SepLab example="sep-reverse" tab="trace" line="15" />
+
+`reverse` turns a list around in place, by turning each `next` pointer around:
+
+```
+proc reverse(x) returns y
+  requires list(x)
+  ensures list(y)
+{
+  p := x;
+  y := null;
+  while p != null
+    invariant list(p) * list(y)
+  {
+    t := p.next;
+    p.next := y;
+    y := p;
+    p := t;
+  }
+}
+```
+
+The invariant says that in the middle of the loop, the heap is two separate lists: `list(p)`, what's left to reverse, and `list(y)`, the cells already reversed. Here's the body, step by step:
+
+1. **Loop body starts**: `list(p) * list(y) * p != null`.
+2. **`t := p.next;`** needs the cell at `p`. Unfold `list(p)`, which isn't empty: `p ↦ {val: v₁, next: t} * list(t) * list(y)`.
+3. **`p.next := y;`**: the cell now points to the reversed part: `p ↦ {val: v₁, next: y}`.
+4. **`y := p;`**: the old `y` becomes `y₁`: `p ↦ {val: v₁, next: y₁} * list(t) * list(y₁)`, and `y == p`.
+5. **`p := t;`**: now the cell is `y`'s: `y ↦ {val: v₁, next: y₁} * list(t) * list(y₁)`, and `p == t`.
+6. **Back to the condition**: is it `list(p) * list(y)`? `list(p)` is `list(t)`, since `p == t`. `list(y)` folds: a cell at `y` whose `next` is `y₁`, followed by `list(y₁)`. Nothing is left over: ✓.
+
+At the exit, `p == null` makes `list(p)` empty, and the heap is `list(y)`, the postcondition. The verifier proved that `reverse` never dereferences `null`, never loses a cell, and returns a list, for every list. It didn't prove that the list is reversed: the assertions only describe the **shape** of the heap, not its contents. Exercise 6 sketches how to add them.
+
+`reverseBug` swaps the first two lines of the body: it writes `p.next` before reading it. Pick it in the menu. Now `t := p.next` reads back `y`, and the rest of the original list is lost. The verifier fails at the end of the body: *list(t): the list at t is already used for list(p)*. In the heap at that point, `p` and `y`'s list share cells, and `list(n₁)`, the rest of the input, is still there with nothing pointing to it.
+
+### A recipe: finding a heap invariant
+
+1. **Draw the heap in the middle of the loop**, after a few iterations. Which separate parts are there? A visited segment, the cell being worked on, the rest of a list, a list being built.
+2. **Write one atom per part, joined by $*$**, with the loop's variables at the boundaries: `lseg(x, p) * list(p)`.
+3. **Add the facts that the exit needs**, as in chapter 25.
+4. **Read the Heaps tab** at the end of the body: the heap there must fold back into the invariant. A part that doesn't fit is either missing from the invariant, or lost by the body.
+
+## Separation logic is linear logic
+
+Chapter 23 promised that $*$ would turn out to be $\otimes$. Here's the correspondence:
+
+| Linear types (chapter 23) | Separation logic |
+|---|---|
+| $A \otimes B$: a pair, its two halves built from separate parts of the context | $P * Q$: a heap split into separate parts |
+| `Unit`, the empty context | $\mathsf{emp}$, the empty heap |
+| a linear variable: used exactly once | a cell $p \mapsto v$: owned by exactly one part of the assertion |
+| no Contraction: a variable can't be used twice | $p \mapsto v * p \mapsto v$ is false: a cell can't be owned twice |
+| no Weakening: a linear variable must be used | no leaks: what's left at the end must be in the postcondition |
+| the part of the context a subterm doesn't use | the frame |
+| $A \mathbin{\&} B$: one resource, viewed two ways | $P \wedge Q$: both describe the same heap |
+| $A \multimap B$ | the **magic wand** $P \mathrel{-\!\!*} Q$: give me a separate $P$, and together we'll make $Q$ |
+
+The table isn't an analogy, it's the same logic. O'Hearn and David Pym's **logic of bunched implications** (1999), which separation logic's assertions come from, has both families of connectives side by side: the ordinary $\wedge$ and $\to$, which share, and the multiplicative $*$ and $\mathrel{-\!\!*}$, which split. The choice about leaks is the choice between linear and affine types: in an affine (intuitionistic) separation logic, cells may be forgotten, which is right for garbage-collected languages, and wrong when every `malloc` needs a `free`.
+
+Chapter 24's ownership fits in the same picture. Calling `incr(p)` lends it the cell at `p`: the call takes `p ↦ v` from the caller's heap and gives back `p ↦ v + 1`, like a `&mut` borrow that ends when the call returns. While it lasts, the caller can't touch that cell, because it isn't in the caller's part of the heap any more: that's the frame rule. **RustBelt** (chapter 24) proved Rust's type system sound by reading each Rust type as a separation-logic assertion about who owns what.
+
+<Insight title="Why the frame rule needs faults">
+The frame rule is only sound because a triple promises that the program doesn't fault. Suppose triples were only about results, as in chapter 25, and a fault counted as not terminating, so that a triple promises nothing about a run that faults. Then $\{\mathsf{emp}\}\ {*p} := 1\ \{\mathsf{emp}\}$ would be true: from an empty heap, the write faults. Add the frame $p \mapsto 0$, and the frame rule gives $\{p \mapsto 0\}\ {*p} := 1\ \{p \mapsto 0\}$, which is false.
+
+The proof of soundness (Yang and O'Hearn, 2002) rests on two properties of every statement. **Safety monotonicity**: if it runs without faulting in a heap, it also does in a bigger heap. **The frame property**: in the bigger heap, it changes only what it would have changed in the smaller one, plus what it allocates. The small axioms have both properties, and the rules preserve them.
+</Insight>
+
+## Going further
+
+This section is not needed for the rest of the course.
+
+**Concurrency.** Separation logic's best-known rule is for threads. If two threads own separate parts of the heap, they can't race:
+
+$$
+\dfrac{\{P_1\}\ c_1\ \{Q_1\} \qquad \{P_2\}\ c_2\ \{Q_2\}}{\{P_1 * P_2\}\ c_1 \parallel c_2\ \{Q_1 * Q_2\}}
+$$
+
+That's **concurrent separation logic** (O'Hearn, 2004; soundness by Stephen Brookes), and it won the Gödel prize in 2016. Locks hold resources, too: a lock's **invariant** describes the cells it protects, and acquiring the lock adds them to the thread's heap.
+
+**Sharing.** With **fractional permissions** (John Boyland, 2003; Richard Bornat and others, 2005), a cell can be split into shares, $p \overset{1/2}{\mapsto} v * p \overset{1/2}{\mapsto} v$. A share lets you read, only the whole lets you write, and shares add back up to the whole. That's chapter 24's shared borrows: many readers, or one writer.
+
+**Tools.** Smallfoot (Josh Berdine, Cristiano Calcagno and O'Hearn, 2005) was the first verifier of this kind, working on symbolic heaps like the Lab. **Infer**, at Meta, runs separation logic on millions of lines of code each day, and guesses specifications by **bi-abduction**: when a precondition is missing, it infers the missing part, as frame inference infers the leftover part. VeriFast, Viper and Prusti (for Rust) verify programs with specifications like the Lab's. **Iris**, a separation logic built in Coq, is the logic of RustBelt and of chapter 27.
+
+## What's next
+
+Part VI has been about resources: linear types count them, ownership tracks who holds them, and separation logic proves what code does with them. Chapter 27 looks beyond: effects and monads, **session types**, which give communication channels a linear protocol (with linear logic's ⅋), **quantitative type theory**, which combines dependent and linear types in Idris 2, and Iris, where separation logic meets the proof assistants of Part V.
+
+## Exercises
+
+<Exercise n="1" title="One cell or two?">
+Which of these preconditions can be true? Check your answers in the Lab with `proc f(p, q) requires … ensures false { skip; }`: the verifier accepts `ensures false` exactly when the precondition is impossible, since then there's nothing to check.
+
+1. `p |-> 1 * p |-> 1`
+2. `p |-> 1 * q |-> 1 * p == q`
+3. `p |-> 1 * p == null`
+4. `p |-> 1 * q |-> 1`
+
+<Fragment slot="solution">
+The first three are impossible, and the verifier accepts `ensures false` for each. (1): one cell can't be in two separate parts. (2): the same, with the alias spelled out. (3): a cell is never at `null`. (4) is possible, with two different addresses, and the verifier says *false can't be proved*. Every cell in an assertion is a fact about addresses: $p \mapsto \_ * q \mapsto \_$ implies $p \neq q$, $p \neq \texttt{null}$ and $q \neq \texttt{null}$, which the Lab uses without being told.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="The side condition of the frame rule">
+The frame rule requires that $c$ assigns no variable that appears in $R$. Find a triple $\{P\}\ c\ \{Q\}$, true, and a frame $R$, such that $\{P * R\}\ c\ \{Q * R\}$ is false because of a variable. Where does the Lab deal with this?
+
+<Fragment slot="solution">
+$\{p \mapsto 1\}\ x := {*p}\ \{p \mapsto 1 * x = 1\}$ is true. With the frame $x = 0$, the rule would give $\{p \mapsto 1 * x = 0\}\ x := {*p}\ \{p \mapsto 1 * x = 1 * x = 0\}$, whose postcondition is false. The frame rule is about memory: it says nothing about variables, which the code may change. The Lab handles it by renaming: before it assigns `x`, the old `x` becomes `x₁` everywhere in the heap, frame included, so the frame says `x₁ == 0` and the new fact is `x == 1`.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Pop">
+Fix `dropHead`, in *Lists*, so that it frees the first cell. Then remove `* x != null` from its precondition: what does the verifier say, and why?
+
+<Fragment slot="solution">
+```
+proc pop(x) returns y
+  requires list(x) * x != null
+  ensures list(y)
+{
+  y := x.next;
+  free x;
+}
+```
+is verified: after `y := x.next`, the heap is `x ↦ {val: v₁, next: y} * list(y)`, and `free x` leaves `list(y)`. Without `x != null`, the verifier reports a memory fault at `y := x.next`: *x might be null: list(x) might be empty, so there may be no cell at x*. The empty list has no first cell.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Append">
+This procedure appends the list `y` at the end of the list `x`, by walking to the last cell of `x`. Its invariant is wrong. Add the procedure to *Lists*, read what the verifier says, and find an invariant that works.
+```
+proc append(x, y) returns z
+  requires list(x) * list(y)
+  ensures list(z)
+{
+  if x == null {
+    z := y;
+  } else {
+    p := x;
+    t := p.next;
+    while t != null
+      invariant list(t) * list(y)
+    {
+      p := t;
+      t := p.next;
+    }
+    p.next := y;
+    z := x;
+  }
+}
+```
+
+<Fragment slot="solution">
+With `list(t) * list(y)`, the body leaks: the cell at `p` that it walks past isn't in the invariant, so the verifier says *the body leaves p ↦ \{…\}, which the invariant doesn't mention*. And after the loop, `p.next := y` faults, since the invariant doesn't own the cell at `p`. Following the recipe, the heap in the middle of the loop has four parts: the cells already passed, the cell at `p`, the rest of `x` after it, and `y`:
+```
+      invariant lseg(x, p) * p |-> {val: _, next: t} * list(t) * list(y)
+```
+The cell at `p` is kept apart from the segment, because after the loop, `p.next := y` writes it. At the end, `lseg(x, p)`, the cell at `p` now pointing to `y`, and `list(y)` fold into `list(z)`.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Where is the frame?">
+Procedures can call themselves. Check both of these in the Lab, and find the frame of each recursive call in the Heaps tab.
+```
+proc freeRec(x)
+  requires list(x)
+  ensures emp
+{
+  if x != null {
+    t := x.next;
+    free x;
+    freeRec(t);
+  }
+}
+proc freeRec2(x)
+  requires list(x)
+  ensures emp
+{
+  if x != null {
+    t := x.next;
+    freeRec2(t);
+    free x;
+  }
+}
+```
+
+<Fragment slot="solution">
+Both are verified. In `freeRec`, the call happens after `free x`, the heap is `list(t)`, exactly the precondition, and the frame is `emp`. In `freeRec2`, the heap at the call is `x ↦ {val: v₁, next: t} * list(t)`: the call takes `list(t)` and the frame is the first cell, which comes back untouched, ready for `free x`. The recursive call is verified with the procedure's own specification, as for any call: the proof assumes it, which is fine for partial correctness. (Proving termination needs a measure that decreases, like chapter 25's variants, here the length of the list.)
+</Fragment>
+</Exercise>
+
+<Exercise n="6" title="Lists with contents">
+The Lab's `list(x)` says nothing about the values in the list. Define, on paper, a predicate $\mathrm{list}(x, \alpha)$ where $\alpha$ is a mathematical sequence of values, by the same two cases as `lseg`. Then write the invariant of `reverse` that proves it reverses: its specification is $\{\mathrm{list}(x, \alpha)\}\ \texttt{reverse}(x)\ \{\mathrm{list}(y, \mathrm{rev}(\alpha))\}$.
+
+<Fragment slot="solution">
+$\mathrm{list}(x, []) = (x = \texttt{null} * \mathsf{emp})$, and $\mathrm{list}(x, a :: \alpha) = \exists n.\ x \mapsto \{val: a, next: n\} * \mathrm{list}(n, \alpha)$. The invariant of `reverse` is
+$$
+\exists \beta, \gamma.\ \mathrm{list}(p, \beta) * \mathrm{list}(y, \gamma) * \mathrm{rev}(\alpha) = \mathrm{rev}(\beta) \mathbin{+\!\!+} \gamma
+$$
+At the start, $\beta = \alpha$ and $\gamma = []$. Each iteration moves the head $a$ of $\beta$ to the front of $\gamma$, and $\mathrm{rev}(a :: \beta') \mathbin{+\!\!+} \gamma = \mathrm{rev}(\beta') \mathbin{+\!\!+} (a :: \gamma)$. At the exit, $\beta = []$, so $\gamma = \mathrm{rev}(\alpha)$. The heap part is the Lab's invariant; the new part is a pure fact about sequences, which is where a verifier would call a prover that knows about lists, or ask for a lemma, as in chapter 22.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- John C. Reynolds, *Separation logic: a logic for shared mutable data structures* (LICS 2002): the survey that named the logic, with lists, trees and the magic wand.
+- Peter O'Hearn, John Reynolds and Hongseok Yang, *Local reasoning about programs that alter data structures* (CSL 2001): the frame rule and the small axioms.
+- Peter O'Hearn, *Separation logic* (Communications of the ACM, 2019): a short history, from the first papers to Infer.
+- Hongseok Yang and Peter O'Hearn, *A semantic basis for local reasoning* (FoSSaCS 2002): why the frame rule is sound.
+- Josh Berdine, Cristiano Calcagno and Peter O'Hearn, *Symbolic execution with separation logic* (APLAS 2005): the algorithm of the Lab, symbolic heaps, unfolding and frame inference.
+- Peter O'Hearn and David Pym, *The logic of bunched implications* (Bulletin of Symbolic Logic, 1999).
+- Arthur Charguéraud, *Separation Logic Foundations* (Software Foundations, volume 6): separation logic built and proved sound in Coq.
+- Ralf Jung and others, *Iris from the ground up* (Journal of Functional Programming, 2018).
+</Deeper>
+
+<InTheCode>
+- `src/lib/seplogic.ts`: the language and its assertions, symbolic heaps and their tidying, the entailment prover with unfolding, folding and frame inference, symbolic execution of each statement, loop and call, and the data for the heap diagrams.
+- `src/scripts/seplab.ts`: the Lab of this chapter, with its Verification and Heaps tabs.
+- `src/lib/seplogic.test.ts`: the tests, including the verdicts, messages and traces the chapter quotes and the solutions to the exercises.
+</InTheCode>
