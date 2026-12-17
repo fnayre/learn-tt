@@ -1,0 +1,426 @@
+---
+layout: ../../layouts/Chapter.astro
+slug: 27-beyond
+---
+import Insight from '../../components/Insight.astro';
+import Exercise from '../../components/Exercise.astro';
+import Deeper from '../../components/Deeper.astro';
+import InTheCode from '../../components/InTheCode.astro';
+import Proof from '../../components/Proof.astro';
+import Lab from '../../components/Lab.astro';
+import SessLab from '../../components/SessLab.astro';
+
+Every chapter of this course added one idea to a type checker. This last one looks at four directions the course didn't take, each of them an active area with tools you can use today:
+
+1. **Effects.** A function's type says what it returns. It doesn't say whether it reads a file, throws an exception or changes a variable. **Monads** and **effect handlers** put that in the type.
+2. **Session types.** Chapter 23's linear types count uses of a resource. Session types give a *channel* a protocol, and check that two processes talking over it follow the protocol, step by step. This is where linear logic's ⅋ finally makes sense, and the one section with a Lab of its own.
+3. **Quantitative type theory**, which puts chapter 23's counting inside the dependent types of Part V. It's the type theory of Idris 2.
+4. **Iris**, where chapter 26's separation logic becomes a framework, built in a proof assistant, for proving that concurrent programs and whole languages are safe. It's the logic behind RustBelt.
+
+The chapter ends with a map: what to read next, depending on what you liked.
+
+## Effects
+
+A Haskell function of type `Int -> Int` can't print, read a file or change a global variable: it can only compute its result. A Java method of type `int → int` can do all of that, and its type doesn't say. Chapter 1's promise, *well-typed programs don't go wrong*, was about the result. Types that also describe what a program *does* on the way, its **effects**, are the subject of this section.
+
+### Monads
+
+The simplest way to make an effect visible is to make it a value. A computation that reads and writes a counter of type S, and returns an A, is a function
+
+$$
+\mathsf{State}\ S\ A \;=\; S \to A \times S
+$$
+
+It takes the counter's value before, and returns its result and the counter's value after. Nothing is hidden: the effect is in the type. What's left is to make such computations easy to combine, and that needs two operations, for any **type operator** M (chapter 12):
+
+- `ret : ∀A. A → M A` turns a value into a computation that does nothing and returns it;
+- `bind : ∀A B. M A → (A → M B) → M B` runs one computation, then passes its result to the next.
+
+A type operator with these two operations is a **monad** (Eugenio Moggi, 1989, who used monads to describe the meaning of programs with effects; Philip Wadler, 1992, who brought them into functional programming). Here is the state monad, in chapter 12's Fω:
+
+<Lab level="fomega" tabs="types,run" example="eff-state" examples="eff-state" />
+
+The Types tab says `stateM : Monad (State Nat)`: `State Nat` is a type operator of kind $* \Rightarrow *$, partly applied, and the record has the two operations. `get` and `put` are the effect's own operations. `fresh` reads the counter, writes it back plus one, and returns the old value: its type `State Nat Nat` says that it uses the counter, and the Run tab shows `two 5` returning `((5, 6), 7)`: two fresh numbers, and the counter at the end.
+
+The same two operations describe many effects, each with its own M:
+
+| Effect | M A | bind runs the first, then… |
+|---|---|---|
+| state | $S \to A \times S$ | passes the new state on |
+| failure (exceptions) | $1 + A$ | stops at the first failure |
+| several results (nondeterminism) | lists of A | runs the rest for each result |
+| continuations (chapter 7) | $(A \to R) \to R$ | passes the rest as the continuation |
+| input and output | `IO A` in Haskell | performs the actions in order |
+
+The last row is how Haskell does input and output: a program is a value of type `IO ()`, built with `bind`, and only the runtime performs it. The fourth row is chapter 6's exercise on double negation: $\lnot\lnot A$ with $\bot$ replaced by R is the continuation monad, and chapter 7's CPS transform is the same thing, done by a compiler.
+
+Monads come with three **laws**: `bind (ret a) k` is `k a`, `bind m ret` is `m`, and bind is associative. They say that `ret` does nothing and that only the order of computations matters, not how they're grouped, which is what lets Haskell's `do` notation read like a sequence of statements.
+
+<Insight title="A monad is an effect described in the type">
+A function $A \to B$ that may have an effect E becomes a pure function $A \to M_E\,B$. Moggi's insight was that the meaning of the effect lives entirely in M, ret and bind: change the monad, and the same program, written with bind, means something else. Logically, monads are a **modality** (like chapter 23's !), and the computational λ-calculus corresponds to a modal logic, **lax logic**, where $\bigcirc A$ reads "A holds, under some constraint".
+</Insight>
+
+### Effect handlers
+
+Monads have a cost: two monads don't combine into one automatically. A computation with state *and* failure needs a third monad, built by hand or by stacking **monad transformers**, and every function in between must agree on the stack.
+
+**Algebraic effects and handlers** (Gordon Plotkin and John Power, 2002; Plotkin and Matija Pretnar, 2009) split the two halves of a monad. A program **performs** operations, declared by an effect, without saying what they do. A **handler** gives them their meaning, like a `try`/`catch` for exceptions, with one difference: the handler receives the rest of the computation, the **continuation** `k` of chapter 7, and may resume it, with a value. In a made-up syntax close to Koka's:
+
+```
+effect ask { ask() : Int }
+
+// The type says: returns an Int, and may perform ask.
+fun addTwo() : <ask> Int
+  ask() + ask()
+
+// The handler gives ask its meaning: here, always 10.
+with handler { ask() -> resume(10) }
+addTwo()                          // 20
+```
+
+A handler that never resumes is an exception handler. One that resumes with a state it keeps is a state, and one that resumes **twice**, once with each answer, gives every result of a nondeterministic program. Each of the monads in the table is a handler.
+
+The type `<ask> Int` is the second half of the idea: an **effect system** (John Lucassen and David Gifford, 1988) lists the effects a computation may perform, and a handler removes from the list the effect it handles. Koka (Daan Leijen) infers these lists with row polymorphism, a cousin of chapter 13's records; a function polymorphic in its effects, like `map`, works with any. OCaml 5 has effect handlers without effect types, and uses them for concurrency: a scheduler is a handler for "yield" and "fork". Effekt, Eff, Unison and Frank are other languages built on them.
+
+## Session types
+
+The rest of Part VI was about resources used one at a time. A communication channel is such a resource, with a twist: its type changes as you use it. Here is a calculator service, described as a **protocol**: the server waits for a choice between `add`, `neg` and `quit`; for `add`, it receives two numbers and sends their sum; for `neg`, it receives one number and sends its opposite. Then the conversation ends:
+
+```
+type Calc = &{add: ?Int. ?Int. !Int. end, neg: ?Int. !Int. end, quit: end};
+```
+
+That's a **session type** (Kohei Honda, 1993; Honda, Vasco Vasconcelos and Makoto Kubo, 1998). It's the type of the server's end of the channel, and it's a sequence of steps:
+
+| The Lab | Means |
+|---|---|
+| `!T. S` | send a value of type T, then continue with S |
+| `?T. S` | receive a value of type T, then continue with S |
+| `+{l₁: S₁, …}` | **select**: choose one of the labels, tell the other end, and continue with its protocol |
+| `&{l₁: S₁, …}` | **offer**: wait for the other end's choice, and continue with the chosen protocol |
+| `end` | the session is over: close the channel |
+| `dual S` | the other end of a channel of type S |
+
+Messages are `Int`s and `Bool`s. A type can name itself, as in `type Sum = &{next: ?Int. Sum, total: !Int. end}`, for protocols that loop.
+
+### Duality
+
+The client's end of the same channel must do the opposite at every step: where the server receives, the client sends; where the server offers a choice, the client makes it. That's the **dual** protocol:
+
+$$
+\overline{!T.\,S} = {?T}.\,\overline{S} \qquad \overline{?T.\,S} = {!T}.\,\overline{S} \qquad \overline{\&\{l_i : S_i\}} = {+}\{l_i : \overline{S_i}\} \qquad \overline{+\{l_i : S_i\}} = \&\{l_i : \overline{S_i}\} \qquad \overline{\mathsf{end}} = \mathsf{end}
+$$
+
+So `dual Calc` is `+{add: !Int. !Int. ?Int. end, neg: !Int. ?Int. end, quit: end}`. Duality is what makes a channel safe: if one end follows S and the other end follows its dual, then whenever one end sends, the other is about to receive a value of the same type, and whenever one makes a choice, the other is about to offer it.
+
+### The language
+
+The Lab's processes are procedures with channel ends as parameters:
+
+| The Lab | Means |
+|---|---|
+| `new (a, b) : S;` | create a channel: `a` is the end with protocol S, `b` the end with `dual S` |
+| `send c e;` and `x := recv c;` | send the value of `e` on `c`; receive a value into `x` |
+| `select c l;` | make the choice `l` |
+| `offer c { l₁ => { … } l₂ => { … } }` | wait for the other end's choice, and run its branch |
+| `close c;` | end the session on `c` |
+| `spawn f(a, …);` | start `f` as a new process, running alongside |
+| `f(a, …);` | call `f` in this process |
+| `x := e;`, `if e { … } else { … }`, `print e;` | as usual, on integers and booleans |
+
+The program runs `main`. Comments start with `//`.
+
+### Checking a protocol, step by step
+
+<SessLab example="sess-calc" tab="steps" proc="client" />
+
+The Procedures tab says that `server`, `client` and `main` all follow their protocols. The Protocol steps tab shows how the checker knows, for `client`. It works like chapter 24's borrow checker, statement by statement, and like chapter 23's linear types, it treats each channel end as a resource that can't be copied or dropped:
+
+1. At the start, `c` has the type of the parameter, `dual Calc`.
+2. Each statement must be the **first step** of the protocol left on its channel, and it **removes** that step. `select c add` is allowed because the protocol starts with a choice that includes `add`; after it, `c` is at `!Int. !Int. ?Int. end`. `send c 2` is allowed because the protocol starts with `!Int` and `2` is an Int; after it, `c` is at `!Int. ?Int. end`. And so on.
+3. `close c` is allowed only at `end`, and after it, `c` can't be used.
+4. At the end of the procedure, every channel end must be closed, or given to another procedure, at the type it expects. Giving it away is how `main` finishes with `a` and `b`: `spawn server(a)` checks that `a` is at `Calc`, the type of `server`'s parameter, and `client(b)` checks that `b` is at `dual Calc`.
+
+For `offer`, each branch starts with the protocol of its label: in `server`, the `add` branch starts with `c` at `?Int. ?Int. !Int. end`. After an `offer` or an `if`, every branch must leave each channel in the same state, as with chapter 4's `if`.
+
+That's all: one rule per kind of step, and linearity. The Lab's *Clients that break the protocol* example gets one thing wrong in each client:
+
+<SessLab example="sess-bugs" tabs="check,steps" />
+
+- `tooEarly` receives before sending the numbers: *c is at !Int. !Int. ?Int. end: the next step is to send an Int, not to receive*.
+- `notANumber` sends a boolean where the protocol says Int.
+- `noSuchChoice` selects `mul`: *c can choose add, neg, quit, not mul*.
+- `leaves` stops halfway: *c is still at ?Int. end at the end of leaves: its session isn't finished*. Without this check, the server would wait forever for its caller to read the answer: that's chapter 23's missing weakening, a leak.
+- `twice` uses `c` after closing it: chapter 23's missing contraction.
+
+After an error, the checker stops following that channel, so one mistake gives one message.
+
+### What goes wrong without types
+
+The checker's promise is that processes never disagree about what comes next on a channel. Run a program it rejects, to see what that rules out:
+
+<SessLab example="sess-wrong" tab="run" />
+
+The client chose `neg`, then sent two numbers. The server read one, sent its opposite, and tried to close the channel with a number still waiting, unread: *server closes a, but the value 4 is waiting there, unread*. In a real system this could be a server that interprets 4 as the start of the next request, or a client that hangs. With session types, the Procedures tab rejects the client at its second `send`, before anything runs.
+
+The Run tab shows one column per process and one row per event. Messages wait in a queue at the receiving end, so a send never waits.
+
+### Protocols that loop
+
+<SessLab example="sess-loop" tab="steps" proc="adder" />
+
+`Sum` refers to itself: after `next` and a number, the protocol is `Sum` again. `adder` handles it by recursion: in the `next` branch, after `recv`, the channel is back at `Sum`, and `adder(c, acc + x)` gives it to a new call of `adder`, which expects a `Sum`. The client, `count`, does the same on `dual Sum`, until it selects `total`.
+
+To compare protocols that name themselves, the checker unfolds names as needed, and treats a pair it is already comparing as equal. That's the **coinductive** equality of chapter 14's equi-recursive types: `type A = !Int. A` and `type B = !Int. !Int. B` are the same protocol, an endless stream of Ints.
+
+### Session types are linear logic
+
+Chapter 23 promised that ⅋ makes sense as a type of channels. Here is the correspondence, found by Luís Caires and Frank Pfenning (2010) and by Philip Wadler (2012):
+
+| Session type | Linear logic | Reading |
+|---|---|---|
+| `!T. S` | $T \otimes S$ | provide a T, **and** continue as S |
+| `?T. S` | $T ⅋ S$ | receive a T, then continue as S |
+| `+{l: S, …}` | $S \oplus \dots$ | I choose |
+| `&{l: S, …}` | $S \mathbin{\&} \dots$ | the other end chooses |
+| `end` | $1$ (one side) and $\bot$ (the other) | nothing more |
+| `dual S` | $S^\perp$ | the other end |
+| `new (a, b)` and `spawn` | the cut rule | connect two processes by one channel |
+
+The Procedures tab writes each named protocol in linear logic, too. Duality is linear negation, $A^{\perp\perp} = A$, and the dual of the table's first row is its second, $(T \otimes S)^\perp = T^\perp ⅋ S^\perp$: one end sends what the other receives. (In Wadler's calculus CP, what's sent is itself a channel, of type T, and the receiver gets the other end, of type $T^\perp$; the Lab only sends numbers and booleans, which hides that detail.) And cut elimination, the logical side of β-reduction, is communication: a cut between a proof of $A \otimes B$ and one of $A^\perp ⅋ B^\perp$ reduces when the first sends and the second receives.
+
+### Deadlock
+
+Session types guarantee that a message is always the one expected. They don't guarantee that it ever comes:
+
+<SessLab example="sess-deadlock" tab="run" />
+
+`left` and `right` share two channels. Each waits on one before sending on the other, so each waits for the other, forever: *Deadlock: every process is waiting*. Both protocols are followed (the Procedures tab says ✓ to all three procedures) but the two protocols are on different channels, and nothing relates their orders.
+
+The logic says how to rule this out. In linear logic, the only way to connect two proofs is the cut rule, and a cut connects them by exactly **one** formula. Read as processes: two processes share at most one channel, and the processes and channels always form a **tree**, never a cycle. Choose *session types + tree check* in the menu: the checker now also rejects
+
+- a process holding **both ends** of a channel when it uses one: it would talk to itself;
+- a spawn that would share **two or more** channels between the new process and the one that spawns it.
+
+`main` is rejected: *left would share 2 channels with this process (a–b, c–d): in a tree of processes, two processes share at most one channel*.
+
+<Proof title="Why a tree of processes can't deadlock">
+Suppose every unfinished process is waiting, on a channel end it holds. Take one, P₁, waiting on a channel shared with P₂. By duality, the protocol on P₂'s end says P₂ sends next. P₂ isn't finished: by linearity, a finished process has used each of its ends to the end of its protocol. So P₂ is waiting too, on another channel: not its channel with P₁, where its next step is to send, and the tree has only one channel between P₁ and P₂, so it's a channel shared with a third process P₃. Repeat: P₁, P₂, P₃, … is a walk in the tree that never goes back along the channel it just came from. In a finite tree, such a walk can't go on forever without repeating a process, and it can't repeat one without a cycle. Contradiction: some process can move. The same argument, in Wadler's CP, is cut elimination: every cut can be reduced, so a well-typed process can always communicate, unless it computes forever without communicating.
+</Proof>
+
+Like every type system of this course, the tree check is sound but not complete. The *Two channels, no deadlock* example uses two channels between two processes in the same order on both sides; it runs fine, and the tree check rejects it anyway: a false alarm, as in chapter 1. The fix is to send both messages on one channel, with one protocol saying in which order (exercise 3). More precise checks exist: Naoki Kobayashi's type systems annotate each step with a priority, and accept cycles whose waits are ordered.
+
+<SessLab example="sess-pipeline" tab="run" mode="tree" />
+
+A **pipeline** is a tree: `produce` sends numbers to `double`, which sends twice each number to `main`. Three processes, two channels, no cycle. With the tree check on, everything is accepted, and the Run tab shows the numbers flowing through, and which processes each channel joins.
+
+### Where session types are used
+
+Session types exist as libraries in Rust, Haskell, Scala, OCaml and others, usually encoding the protocol in the host language's types, with linearity enforced by the language (Rust's ownership, chapter 24) or checked at run time. **Multiparty session types** (Honda, Nobuko Yoshida and Marco Carbone, 2008) describe a conversation between several roles as one **global type**, and project it to one protocol per role; the Scribble language and its tools generate code from them. Links and Ferrite are languages and libraries with session types built in.
+
+## Quantitative type theory
+
+Part V gave types that depend on values, and chapter 23 gave types that count. Putting them together is harder than it looks. In a dependent type like `Vect n A`, the variable `n` appears in the *type*: does that count as a use? If it does, a linear `n` can't appear in the types of the things that use it. If it doesn't, what does?
+
+**Quantitative type theory** (Conor McBride, 2016; Robert Atkey, 2018) answers with a **multiplicity** on each variable: how many times the *running program* uses it.
+
+| Multiplicity | Means |
+|---|---|
+| 0 | not used at run time: it may only appear in types, or in other 0 positions. It is **erased** when compiling. |
+| 1 | used exactly once: linear, as in chapter 23 |
+| ω | used any number of times: unrestricted |
+
+Multiplicities add up along a program: a variable used once in each half of a pair is used $1 + 1 = \omega$ times. And they multiply: an argument passed to a function that uses its parameter $\pi$ times is used $\pi$ times as much. Types, being checked rather than run, are checked at multiplicity 0, so a variable can appear in as many types as it likes. That settles the question above: `n` in `Vect n A` is a 0 use, and costs nothing.
+
+**Idris 2** (Edwin Brady, 2021) is built on QTT. In Idris 2 syntax (not checked by this course's Labs):
+
+```idris
+-- n is bound implicitly: its multiplicity is 0, erased at run time.
+-- This is rejected: "n is not accessible in this context".
+vlength : Vect n a -> Nat
+vlength {n} xs = n
+
+-- With multiplicity ω, n is passed at run time, and this is accepted.
+vlength' : {n : Nat} -> Vect n a -> Nat
+vlength' {n} xs = n
+
+-- A door that must be used exactly once in each state.
+openDoor : (1 d : Door Closed) -> Door Opened
+```
+
+The first is the multiplicity 0 at work: Idris 2 knows the length is erased and refuses to return it, so types never cost anything at run time. The last is chapter 23's linear resource, with a dependent type that tracks the door's state, the way a session type tracks a channel's. With both, a protocol can depend on the values exchanged: "receive a number n, then send n items".
+
+<Insight title="Counting, generalized">
+Chapter 23's disciplines (linear, affine, relevant, unrestricted) chose which structural rules to keep. QTT replaces the choice by arithmetic: multiplicities form a **semiring** (with + for using a variable in two places and · for using it inside something used several times), and any semiring gives a type system. With $\{0, 1, \omega\}$, it's linear types with erasure; with $\{0, \omega\}$, erasure alone; with intervals of numbers, it bounds uses, "at most 3 times". Linear Haskell (2018) puts multiplicities on arrows (`a %1 -> b`) with the same idea, and Granule explores **graded** types, where the grades can also be security levels or privacy budgets.
+</Insight>
+
+## Iris
+
+Chapter 26's separation logic proves single programs correct, one procedure at a time. **Iris** (Ralf Jung, Robbert Krebbers, Lars Birkedal, Derek Dreyer and others, from 2015) is separation logic turned into a framework for building program logics, implemented in the Coq proof assistant, with its proofs checked by Coq's kernel (chapter 22's de Bruijn criterion). Three ideas carry most of its weight:
+
+- **Ghost state.** Besides the real heap, a proof can own pieces of **ghost** state that exist only in the proof: a counter that can only go up, a token that says "I'm the only one who may write", a fraction of a permission (chapter 26's fractional permissions). Iris generalizes the heap to any **resource algebra**, an algebra of pieces that combine, like $*$ combines heaps.
+- **Invariants.** An assertion that holds forever, shared by all threads. A thread may **open** an invariant for one atomic step, use the resources it describes, and must restore it before anyone else runs. Locks, chapter 26's concurrent separation logic, and lock-free data structures are all proved with invariants.
+- **Step-indexing.** Chapter 5's logical relations defined "a good term of type A" by induction on A. With recursive types or a heap that can store functions, that induction breaks, since a type refers to itself (chapter 14). The fix, **step-indexing** (Andrew Appel and David McAllester, 2001; Amal Ahmed), counts steps of computation instead: "good for k more steps". Iris hides the counting behind a **later** modality, $\triangleright P$, "P holds one step from now", which makes recursive definitions well-founded: a definition may refer to itself, but only one step later.
+
+Iris's best-known use is to prove that **type systems** are sound, **semantically**: a type becomes an Iris predicate on values, "the values that behave as an A", as in chapter 5, and the typing rules become lemmas about these predicates. Unlike progress and preservation (chapter 4), this also covers code that the type checker can't check but a person proves safe by hand. That's how **RustBelt** (2018) proved Rust's ownership sound, including libraries like `Mutex` or `Rc` written with `unsafe` (chapter 24). Other projects built on Iris verify concurrent storage systems that must survive crashes (Perennial), C programs (RefinedC), and session-typed channels (Actris), where each protocol step can carry a separation-logic assertion: this chapter's session types, made into proofs.
+
+## Where to go next
+
+The course is over. Here are paths, by what you liked most. Books and papers are listed in each chapter's *Go deeper* box; these are places to start.
+
+**Proving things with a proof assistant** (Part V). The Lab's tiny proof assistant has the same core as the real ones. Pick one and do its tutorial: **Lean 4** (*Theorem Proving in Lean 4*, and *Functional Programming in Lean*), **Agda** (*Programming Language Foundations in Agda*, by Wadler, Wen Kokke and Jeremy Siek, which proves many of this course's theorems), **Rocq**, formerly Coq (*Software Foundations*, by Pierce and others), or **Idris 2** (Brady's *Type-Driven Development with Idris*, for Idris 1, still the best introduction to programming with dependent types).
+
+**Building type checkers** (all of it). *Types and Programming Languages* (Pierce) covers Parts I to IV with full proofs and OCaml implementations. For dependent types: *A tutorial implementation of a dependently typed lambda calculus* (Andres Löh, Conor McBride and Wouter Swierstra, 2010), David Christiansen's *Checking dependent types with normalization by evaluation*, *The Little Typer* (Daniel Friedman and David Christiansen), and András Kovács's *elaboration-zoo*, a series of small elaborators, each adding one feature, as in chapter 22.
+
+**The theory** (Parts II, III and V). Robert Harper's *Practical Foundations for Programming Languages*, Sørensen and Urzyczyn's *Lectures on the Curry–Howard Isomorphism*, *The HoTT Book* for chapter 21's glimpse of homotopy type theory, and Rob Nederpelt and Herman Geuvers's *Type Theory and Formal Proof* for the λ-cube.
+
+**Verifying real programs** (Part VI). **Dafny** and **Why3** for Hoare logic with an SMT solver (chapter 25), **F\*** and **Liquid Haskell** for refinement types, **Verus**, **Prusti** and **Creusot** for Rust, **VeriFast** and **Viper** for separation logic (chapter 26), and, for concurrency, the *Lecture Notes on Iris* (Lars Birkedal and Aleš Bizjak) and *Iris from the ground up*.
+
+**Effects and concurrency** (this chapter). Koka's and Effekt's documentation for effect handlers; Matija Pretnar's *An introduction to algebraic effects and handlers* (2015); and, for session types, Wadler's *Propositions as Sessions* (2012) and *Behavioural Types: from Theory to Tools* (Simon Gay and António Ravara, eds., 2017).
+
+## Exercises
+
+<Exercise n="1" title="The failure monad">
+Write a monad for failure in the Lab's Fω, with `type Maybe A = Unit + A` (no result, or a result), using the `Monad` type of the state example. Then write `predM : Nat → Maybe Nat`, which fails on 0, and `minus2`, which subtracts 2 by calling `predM` twice with `bind`. What does `(minus2 5, minus2 1)` return?
+
+<Fragment slot="solution">
+```
+type Monad (M :: * -> *) = {ret: forall A. A -> M A, bind: forall A B. M A -> (A -> M B) -> M B}
+type Maybe A = Unit + A
+
+let maybeM = {
+  ret = /\A. \a:A. inr a as Maybe A,
+  bind = /\A B. \m:Maybe A. \k:A -> Maybe B.
+    case m of inl u => inl unit as Maybe B | inr a => k a}
+
+let fail = /\A. inl unit as Maybe A
+let predM = \n:Nat. if iszero n then fail [Nat] else maybeM.ret [Nat] (pred n)
+let minus2 = \n:Nat. maybeM.bind [Nat] [Nat] (predM n) predM
+(minus2 5, minus2 1)
+```
+The Types tab says `maybeM : Monad Maybe`, and the result is `(inr 3 as Maybe Nat, inl unit as Maybe Nat)`: 3, and a failure, since the second call to `predM` gets 0. `bind` stops at the first failure without calling `k`: that's an exception, and `fail` is `throw`.
+</Fragment>
+</Exercise>
+
+<Exercise n="2" title="A guessing game">
+Write a protocol `Game` where the client may `guess` a number or `quit`; after a guess, the server answers `low` (the guess is too low), `high`, or `right`, which ends the game. Write the server `host(c : Game, secret : Int)` and a client `player(c : dual Game, g : Int)` that guesses g, then g + 1 or g − 1 depending on the answer, and prints the right number. What does the checker say if `player` forgets the `high` branch?
+
+<Fragment slot="solution">
+```
+type Game = &{guess: ?Int. +{low: Game, high: Game, right: end}, quit: end};
+
+proc host(c : Game, secret : Int) {
+  offer c {
+    guess => {
+      g := recv c;
+      if g < secret {
+        select c low;
+        host(c, secret);
+      } else {
+        if g > secret {
+          select c high;
+          host(c, secret);
+        } else {
+          select c right;
+          close c;
+        }
+      }
+    }
+    quit => {
+      close c;
+    }
+  }
+}
+
+proc player(c : dual Game, g : Int) {
+  select c guess;
+  send c g;
+  offer c {
+    low => {
+      player(c, g + 1);
+    }
+    high => {
+      player(c, g - 1);
+    }
+    right => {
+      print g;
+      close c;
+    }
+  }
+}
+
+proc main() {
+  new (a, b) : Game;
+  spawn host(a, 3);
+  player(b, 0);
+}
+```
+It prints 3. The server's answer is a choice *it* makes, so inside `Game` it's a `+`, and the client sees it as `&`, an `offer`. Without the `high` branch, the checker says *the offer on c has no branch for high: the other end may choose it*. The client may never receive `high` when it starts below the secret, but the protocol allows it, and the checker only knows the protocol.
+</Fragment>
+</Exercise>
+
+<Exercise n="3" title="Fixing the deadlock">
+Rewrite *A deadlock* with one channel between `left` and `right`, so that the tree check accepts it, and `right` sends 1 and prints the answer, which `left` computes by adding 1. What happens if you make both `left` and `right` receive first, as in the deadlock?
+
+<Fragment slot="solution">
+```
+proc left(a : ?Int. !Int. end) {
+  x := recv a;
+  send a x + 1;
+  close a;
+}
+
+proc right(b : !Int. ?Int. end) {
+  send b 1;
+  y := recv b;
+  print y;
+  close b;
+}
+
+proc main() {
+  new (a, b) : ?Int. !Int. end;
+  spawn left(a);
+  right(b);
+}
+```
+It prints 2, and the tree check accepts it. With one channel, one protocol says who goes first. If both receive first, `right`'s parameter becomes `?Int. !Int. end`, which isn't the dual of `left`'s, and `main` is rejected: *right expects b at ?Int. !Int. end, but b is at !Int. ?Int. end*. The deadlock is now a type error: duality forbids two ends waiting on each other.
+</Fragment>
+</Exercise>
+
+<Exercise n="4" title="Duals of recursive protocols">
+What is the dual of `Sum = &{next: ?Int. Sum, total: !Int. end}`? The checker never builds an infinite type: how does it write it, and why is it enough to unfold `dual Sum` one step at a time?
+
+<Fragment slot="solution">
+`dual Sum` unfolds to `+{next: !Int. dual Sum, total: ?Int. end}`: the client chooses, sends the numbers and receives the total. Duality is pushed through one layer of the protocol at a time, and stops at names, leaving `dual Sum` for the rest. The checker only ever looks at the first step of a protocol, so one layer is all it needs; when it reaches `dual Sum` again, it unfolds it again. Comparing two such types terminates because there are finitely many pairs of (unfolded) types to compare, and a pair seen before counts as equal: the coinductive argument of chapter 14.
+</Fragment>
+</Exercise>
+
+<Exercise n="5" title="Counting uses">
+In quantitative type theory, what is the least multiplicity (0, 1 or ω) of each variable in these functions, with types as in chapter 16?
+1. `λ(A : Type). λ(x : A). x`, for A and for x
+2. `λ(n : Nat). λ(v : Vec Nat n). v`, for n
+3. `λ(x : Nat). (x, x)`
+4. `λ(f : Nat → Nat). λ(x : Nat). f (f x)`, for f and for x, if f uses its argument once
+
+<Fragment slot="solution">
+(1) A: 0, since it only appears in a type; x: 1. That's why the identity can be erased to `λx. x` at run time. (2) n: 0, the same reason. (3) ω: x is used twice, $1 + 1 = \omega$. (4) f: ω, it's called twice; x: 1, since the inner call uses it once and the outer call uses the result once, $1 \cdot 1 = 1$. Linear code can call a linear function many times: what counts is how each *value* is used.
+</Fragment>
+</Exercise>
+
+<Deeper>
+- Eugenio Moggi, *Notions of computation and monads* (Information and Computation, 1991), and Philip Wadler, *The essence of functional programming* (POPL 1992).
+- Gordon Plotkin and Matija Pretnar, *Handlers of algebraic effects* (ESOP 2009); Matija Pretnar, *An introduction to algebraic effects and handlers* (MFPS 2015); Daan Leijen, *Type directed compilation of row-typed algebraic effects* (POPL 2017).
+- Kohei Honda, Vasco Vasconcelos and Makoto Kubo, *Language primitives and type discipline for structured communication-based programming* (ESOP 1998).
+- Simon Gay and Malcolm Hole, *Subtyping for session types in the pi calculus* (Acta Informatica, 2005): recursive session types and their coinductive equality.
+- Luís Caires and Frank Pfenning, *Session types as intuitionistic linear propositions* (CONCUR 2010), and Philip Wadler, *Propositions as sessions* (ICFP 2012).
+- Kohei Honda, Nobuko Yoshida and Marco Carbone, *Multiparty asynchronous session types* (POPL 2008).
+- Conor McBride, *I got plenty o' nuttin'* (2016), and Robert Atkey, *Syntax and semantics of quantitative type theory* (LICS 2018); Edwin Brady, *Idris 2: quantitative type theory in practice* (ECOOP 2021).
+- Ralf Jung and others, *Iris from the ground up* (Journal of Functional Programming, 2018), and *RustBelt: securing the foundations of the Rust programming language* (POPL 2018).
+- Jonas Kastberg Hinrichsen, Jesper Bengtson and Robbert Krebbers, *Actris: session-type based reasoning in separation logic* (POPL 2020).
+</Deeper>
+
+<InTheCode>
+- `src/lib/sessions.ts`: the language of processes, session types with duality, unfolding and coinductive equality, the checker (the protocol left on each channel end after each statement, linearity, and the tree check), and an interpreter with one queue per channel end and a fixed scheduler that detects deadlocks.
+- `src/scripts/sesslab.ts`: the Lab of this chapter, with its Procedures, Protocol steps and Run tabs.
+- `src/lib/sessions.test.ts`: the tests, including the verdicts, messages and runs the chapter quotes and the solutions to the exercises. The state monad example is checked with chapter 12's tests, in `src/lib/lib.test.ts`.
+</InTheCode>
