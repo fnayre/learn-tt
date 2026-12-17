@@ -394,6 +394,10 @@ describe('the data level', () => {
 });
 
 describe('type safety, with and without bugs', () => {
+  // These two run thousands of seeded random programs: a fixed amount of work that takes
+  // about 3–6 s, so on a slower machine they can pass vitest's default 5 s timeout.
+  const SLOW = 60_000;
+
   it('random well-typed programs of the data level are safe', () => {
     const r = srng(7);
     let typed = 0;
@@ -405,7 +409,7 @@ describe('type safety, with and without bugs', () => {
       expect(['safe', 'unknown'], print(t) + ' ' + a.verdict).toContain(a.verdict);
     }
     expect(typed).toBeGreaterThan(1000);
-  });
+  }, SLOW);
 
   it("each unsafe bug's counterexample goes wrong the way it says", () => {
     for (const b of BUGS.filter((b) => !b.safe)) {
@@ -423,7 +427,7 @@ describe('type safety, with and without bugs', () => {
       expect(res.found !== null, `${b.id}: ${res.found && print(res.found)}`).toBe(!b.safe);
       if (res.found) expect(size(res.found), print(res.found)).toBeLessThan(12);
     }
-  });
+  }, SLOW);
 });
 
 // ---------- chapter 5: normalization ----------
