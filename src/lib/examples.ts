@@ -837,6 +837,33 @@ let sym = /\\A B. \\e:Eq A B. e [\\X. Eq X A] (refl [A])
 
 cast [Nat] [Nat] (sym [Nat] [Nat] (refl [Nat])) 5
 `),
+  // chapter 27: a monad, in Fω
+  ex('fomega', 'eff-state', 'A monad of state (chapter 27)', `
+-- A computation that reads and writes a counter of type S:
+-- it takes the counter, and returns a result and the new counter.
+type State S A = S -> A * S
+
+-- A monad for M: return a value, and run one computation, then the next.
+type Monad (M :: * -> *) = {ret: forall A. A -> M A, bind: forall A B. M A -> (A -> M B) -> M B}
+
+let stateM = {
+  ret = /\\A. \\a:A. \\s:Nat. (a, s),
+  bind = /\\A B. \\m:State Nat A. \\k:A -> State Nat B. \\s:Nat.
+    let r = m s in k (fst r) (snd r)}
+
+-- The two operations of the effect: read the counter, and replace it.
+let get = \\s:Nat. (s, s)
+let put = \\n:Nat. \\s:Nat. (unit, n)
+
+-- Return a fresh number, and add one to the counter.
+let fresh = stateM.bind [Nat] [Nat] get (\\n:Nat.
+  stateM.bind [Unit] [Nat] (put (succ n)) (\\u:Unit. stateM.ret [Nat] n))
+
+-- Two fresh numbers, starting from 5.
+let two = stateM.bind [Nat] [Nat * Nat] fresh (\\a:Nat.
+  stateM.bind [Nat] [Nat * Nat] fresh (\\b:Nat. stateM.ret [Nat * Nat] (a, b)))
+two 5
+`),
 
   // ---------- chapter 13: subtyping ----------
   // (an example whose id contains "-bad" is meant to be rejected by the type checker)
@@ -3044,3 +3071,248 @@ export const PROP_PUZZLES: { prop: string; name: string; classical?: boolean }[]
   { prop: '((A -> B) -> A) -> A', name: "Peirce's law", classical: true },
   { prop: '~(A * B) -> ~A + ~B', name: 'De Morgan, the hard converse', classical: true },
 ];
+
+// ---------- chapter 27: session types ----------
+
+export interface SessExample { id: string; title: string; source: string; proc?: string }
+const ssx = (id: string, title: string, source: string, proc?: string): SessExample =>
+  ({ id, title, source: source.trim() + '\n', ...(proc ? { proc } : {}) });
+
+const CALC = `type Calc = &{add: ?Int. ?Int. !Int. end, neg: ?Int. !Int. end, quit: end};
+
+// The server follows Calc: it waits for a choice, then does what the choice says.
+proc server(c : Calc) {
+  offer c {
+    add => {
+      x := recv c;
+      y := recv c;
+      send c x + y;
+      close c;
+    }
+    neg => {
+      x := recv c;
+      send c 0 - x;
+      close c;
+    }
+    quit => {
+      close c;
+    }
+  }
+}`;
+
+export const SESS_EXAMPLES: SessExample[] = [
+  ssx('sess-calc', 'A calculator', `
+// A server that adds or negates numbers, and a client.
+${CALC}
+
+// The client follows dual Calc: it makes the choice, sends, then receives.
+proc client(c : dual Calc) {
+  select c add;
+  send c 2;
+  send c 3;
+  r := recv c;
+  print r;
+  close c;
+}
+
+proc main() {
+  new (a, b) : Calc;
+  spawn server(a);
+  client(b);
+}
+`, 'client'),
+  ssx('sess-bugs', 'Clients that break the protocol', `
+// Each client gets one thing wrong. The server is the one of the first example.
+${CALC}
+
+proc tooEarly(c : dual Calc) {
+  select c add;
+  r := recv c;
+  close c;
+}
+
+proc notANumber(c : dual Calc) {
+  select c neg;
+  send c true;
+  r := recv c;
+  close c;
+}
+
+proc noSuchChoice(c : dual Calc) {
+  select c mul;
+  close c;
+}
+
+proc leaves(c : dual Calc) {
+  select c neg;
+  send c 7;
+}
+
+proc twice(c : dual Calc) {
+  select c quit;
+  close c;
+  select c quit;
+}
+`, 'tooEarly'),
+  ssx('sess-wrong', 'Running a wrong program', `
+// The type checker rejects this client. Run it anyway: the server
+// negates one number and closes, and the second number is never read.
+${CALC}
+
+proc client(c : dual Calc) {
+  select c neg;
+  send c 3;
+  send c 4;
+  r := recv c;
+  close c;
+}
+
+proc main() {
+  new (a, b) : Calc;
+  spawn server(a);
+  client(b);
+}
+`, 'client'),
+  ssx('sess-loop', 'A protocol that loops', `
+// Sum is recursive: the client sends numbers, as many as it likes,
+// then asks for the total.
+type Sum = &{next: ?Int. Sum, total: !Int. end};
+
+proc adder(c : Sum, acc : Int) {
+  offer c {
+    next => {
+      x := recv c;
+      adder(c, acc + x);
+    }
+    total => {
+      send c acc;
+      close c;
+    }
+  }
+}
+
+// Sends i, i + 1, …, n, then asks for the total.
+proc count(c : dual Sum, i : Int, n : Int) {
+  if i <= n {
+    select c next;
+    send c i;
+    count(c, i + 1, n);
+  } else {
+    select c total;
+    t := recv c;
+    print t;
+    close c;
+  }
+}
+
+proc main() {
+  new (a, b) : Sum;
+  spawn adder(a, 0);
+  count(b, 1, 4);
+}
+`, 'adder'),
+  ssx('sess-deadlock', 'A deadlock', `
+// Two channels between the same two processes. Each process waits
+// on one channel before sending on the other: both wait forever.
+proc left(a : ?Int. end, d : !Int. end) {
+  x := recv a;
+  send d x + 1;
+  close a;
+  close d;
+}
+
+proc right(b : !Int. end, c : ?Int. end) {
+  y := recv c;
+  send b y + 1;
+  close b;
+  close c;
+}
+
+proc main() {
+  new (a, b) : ?Int. end;
+  new (c, d) : ?Int. end;
+  spawn left(a, d);
+  right(b, c);
+}
+`, 'main'),
+  ssx('sess-false-alarm', 'Two channels, no deadlock', `
+// Two channels between the same two processes, used in the same order
+// by both: this program never deadlocks. The tree check rejects it anyway.
+proc ping(a : !Int. end, d : ?Int. end) {
+  send a 1;
+  x := recv d;
+  print x;
+  close a;
+  close d;
+}
+
+proc pong(b : ?Int. end, c : !Int. end) {
+  y := recv b;
+  send c y + 1;
+  close b;
+  close c;
+}
+
+proc main() {
+  new (a, b) : !Int. end;
+  new (c, d) : !Int. end;
+  spawn ping(a, d);
+  pong(b, c);
+}
+`, 'main'),
+  ssx('sess-pipeline', 'A pipeline', `
+// Three processes in a line: a producer, a doubler in the middle, and
+// a consumer. Each channel joins two of them: a tree.
+type Nums = +{more: !Int. Nums, done: end};
+
+proc produce(out : Nums, i : Int) {
+  if i <= 3 {
+    select out more;
+    send out i;
+    produce(out, i + 1);
+  } else {
+    select out done;
+    close out;
+  }
+}
+
+proc double(inp : dual Nums, out : Nums) {
+  offer inp {
+    more => {
+      x := recv inp;
+      select out more;
+      send out 2 * x;
+      double(inp, out);
+    }
+    done => {
+      close inp;
+      select out done;
+      close out;
+    }
+  }
+}
+
+proc consume(inp : dual Nums) {
+  offer inp {
+    more => {
+      x := recv inp;
+      print x;
+      consume(inp);
+    }
+    done => {
+      close inp;
+    }
+  }
+}
+
+proc main() {
+  new (p, q) : Nums;
+  new (r, s) : Nums;
+  spawn produce(p, 1);
+  spawn double(q, r);
+  consume(s);
+}
+`, 'double'),
+];
+
+export const sessExampleById = (id: string) => SESS_EXAMPLES.find((e) => e.id === id);

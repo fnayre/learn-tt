@@ -1123,6 +1123,26 @@ describe('chapter 12: type operators and kinds', () => {
     expect(f('Nat')).toBe('Nat');
   });
 
+  it('chapter 27, exercise 1: the failure monad', () => {
+    const src = `
+type Monad (M :: * -> *) = {ret: forall A. A -> M A, bind: forall A B. M A -> (A -> M B) -> M B}
+type Maybe A = Unit + A
+
+let maybeM = {
+  ret = /\\A. \\a:A. inr a as Maybe A,
+  bind = /\\A B. \\m:Maybe A. \\k:A -> Maybe B.
+    case m of inl u => inl unit as Maybe B | inr a => k a}
+
+let fail = /\\A. inl unit as Maybe A
+let predM = \\n:Nat. if iszero n then fail [Nat] else maybeM.ret [Nat] (pred n)
+let minus2 = \\n:Nat. maybeM.bind [Nat] [Nat] (predM n) predM
+(minus2 5, minus2 1)
+`;
+    const { p, tds, items, defs } = prog(src);
+    expect(items.map((it) => it.type ? printType(foldDefs(it.type, tds)) : 'error')).toEqual(['Monad Maybe', '∀A. Maybe A', 'Nat → Maybe Nat', 'Nat → Maybe Nat', 'Maybe Nat × Maybe Nat']);
+    expect(print(run(p.main!.term, 'cbv', defs, { maxSteps: 20000 }).final)).toBe('(inr 3 as Maybe Nat, inl unit as Maybe Nat)');
+  });
+
   it('runs the examples', () => {
     const expected: Record<string, [string, string]> = {
       'ko-list': ['Nat × Nat', '(3, 1)'],
@@ -1131,6 +1151,7 @@ describe('chapter 12: type operators and kinds', () => {
       'ko-functor': ['Nat × Nat', '(2, 42)'],
       'ko-stack': ['Nat × Nat', '(2, 2)'],
       'ko-leibniz': ['Nat', '5'],
+      'eff-state': ['(Nat × Nat) × Nat', '((5, 6), 7)'],
     };
     const badKinds: Record<string, string[]> = { 'ko-kinds': ['Bad', 'Worse'], 'ko-omega': ['Omega', 'Omega2'] };
     const badTypes: Record<string, (string | null)[]> = { 'ko-kinds': ['f', 'g'] };

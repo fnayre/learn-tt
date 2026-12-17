@@ -1,0 +1,28 @@
+---
+// The Lab of session types (chapter 27): each procedure checked against the protocols of its
+// channel ends, the protocol left on each end after each statement, and a run of the program.
+interface Props {
+  example?: string;
+  /** Comma-separated example ids for the menu; defaults to every example of chapter 27. */
+  examples?: string;
+  /** Comma-separated tabs among check, steps, run. */
+  tabs?: string;
+  tab?: string;
+  /** sessions (the default), or tree: also check that the processes form a tree. */
+  mode?: string;
+  /** The procedure the Protocol steps tab starts with (default: the example's). */
+  proc?: string;
+  caption?: string;
+}
+const { example, examples, tabs, tab, mode, proc, caption } = Astro.props;
+---
+<figure class="pg-figure wide">
+  <tt-sesslab data-example={example} data-examples={examples} data-tabs={tabs} data-tab={tab} data-mode={mode} data-proc={proc}>
+    <noscript>This widget needs JavaScript.</noscript>
+  </tt-sesslab>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  import '../scripts/sesslab';
+</script>
